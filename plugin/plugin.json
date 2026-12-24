@@ -4,6 +4,12 @@
   "version": "0.2.0",
   "description": "Local multi-provider AI model gateway and protocol router.",
   "license": "MIT",
+  "author": {
+    "name": "FJCPC-EDU",
+    "url": "https://github.com/FJCPC-EDU"
+  },
+  "homepage": "https://github.com/FJCPC-EDU/kettu-gateway",
+  "repository": "https://github.com/FJCPC-EDU/kettu-gateway",
   "keywords": [
     "kettu-gateway",
     "gateway",
@@ -70,7 +76,7 @@
         "start": true
       },
       "native": {
-        "source": "https://github.com/kettu-plugins/kettu-gateway",
+        "source": "https://github.com/FJCPC-EDU/kettu-gateway",
         "start": "demand",
         "headless": true,
         "programs": [
