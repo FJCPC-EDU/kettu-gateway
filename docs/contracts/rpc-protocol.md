@@ -1,4 +1,4 @@
-# Kettu Model Router 协议契约（RPC / 消息桥）
+# Kettu Gateway 协议契约（RPC / 消息桥）
 
 本文冻结网关（Go）与插件 Tier 2 脚本（`plugin/sh.kettu/main.js`）、插件页面（`plugin/sh.kettu/ui/*.html`）之间的全部通信格式。
 `docs/contracts/config-schema.json` 定义配置数据；本文定义**方法、参数、返回值与事件**。两条轨道都不得偏离本文；需要变更时先改本文再改实现。
@@ -13,7 +13,7 @@
 |---|---|---|
 | Tier 1 页面 | `plugin/sh.kettu/ui/*.html` | 插件自己的 HTML 面板（`custom` 视图）。页面里只有一个全局 `kettu`：没有网络、没有 `kettu.call`。 |
 | Tier 2 脚本 | `plugin/sh.kettu/main.js` | Kettu 沙盒脚本，持有 `kettu.call` / `kettu.on`。负责与宿主和网关通信。 |
-| 网关 | `gateway/`（Go 标准库） | 本机 HTTP 网关 + JSON-RPC 控制面。作为插件的 `native` 程序运行。 |
+| 网关 | `gateway/`（Go 标准库） | 本机 HTTP 网关 + JSON-RPC 控制面。作为插件的 `native` 程序运行（Windows x64 二进制名：`kettu-gateway-win32-x64.exe`）。 |
 
 ```
 页面  ── kettu.postMessage ──▶  Tier 2  ── native.send ──▶  网关 stdin   (JSON-RPC 请求，每行一个 JSON)
@@ -180,6 +180,30 @@
 - `Model` 结构同 config-schema.json；`alias` 在这里总是省略。
 - 失败时返回 `-32003`（`data.status`、`data.body` 摘要）。
 
+### 3.6 `upstreams.fetchIcon`
+
+根据供应商的 API `baseUrl` 或官网地址自动抓取网站 Favicon/Icon 并转为 `data:` URL 返回，供 UI 渲染和缓存在 `Upstream.iconDataUrl` 中（因 Kettu UI 的 CSP 为 `connect-src 'none'` 且 `img-src data: blob:`，无法由前端直接拉取外链图标）。
+
+- 参数：`{ url: string }`（例如 `https://api.example.com/v1` 或 `https://example.com`）。
+- 返回：
+
+```json
+{
+  "ok": true,
+  "iconDataUrl": "data:image/png;base64,iVBORw0KGgo...",
+  "sourceUrl": "https://example.com/favicon.ico",
+  "detail": ""
+}
+```
+
+- 语义与约束：
+  - 由 Go 网关发起带 5 秒总超时的轻量 HTTP 请求；解析输入 URL 的 origin 及其主域名（父域名），依次尝试：
+    1. `<origin>/favicon.ico`
+    2. 请求官网 HTML 并解析 `<link rel="icon">` / `<link rel="shortcut icon">` / `<link rel="apple-touch-icon">`
+    3. 主域名 `<rootOrigin>/favicon.ico`
+  - 限制单次下载体积 ≤ 32 KB（32768 字节），校验合法图片 MIME（`image/png`、`image/x-icon`、`image/vnd.microsoft.icon`、`image/svg+xml`、`image/webp`、`image/jpeg`）后编码为 `data:<mime>;base64,...`。
+  - 抓取失败或图标不合规时仍返回正常 JSON-RPC 结果 `{ ok: false, detail: "..." }`（不返回 JSON-RPC 错误）；仅当 `url` 缺失或非法时返回 `-32602`。
+
 ---
 
 ## 4. OAuth 订阅登录流
@@ -314,8 +338,8 @@
 ### 5.5 `keys.create`
 
 - 参数：`{ name: string, allowedModels: string[], rpmLimit?: number, dailyTokenLimit?: number }`。
-- 返回 `{ key: "sk-kmr-a1b2c3d4e5f6…9f2a", gatewayKey: GatewayKey }`。**明文 `key` 只在这一次返回**，之后任何方法都不再给出明文；`gatewayKey` 是落盘的记录，只含哈希。
-- 明文格式：`sk-kmr-` + 32 位小写字母数字（`[0-9a-z]`），由 `crypto/rand` 生成。
+- 返回 `{ key: "sk-kgw-…", gatewayKey: GatewayKey }`。**明文 `key` 只在这一次返回**，之后任何方法都不再给出明文；`gatewayKey` 是落盘的记录，只含哈希。
+- 明文格式：`sk-kgw-` + 32 位小写字母数字（`[0-9a-z]`），由 `crypto/rand` 生成。
 
 ### 5.6 `keys.update`
 
@@ -402,15 +426,15 @@
 ```json
 {
   "provider": {
-    "id": "model-router-anthropic",
-    "name": "Kettu Model Router",
+    "id": "kettu-gateway-anthropic",
+    "name": "Kettu Gateway",
     "protocol": "anthropic",
     "baseUrl": "http://127.0.0.1:18425",
     "models": [ { "id": "group/main", "name": "主力组", "contextWindow": 400000, "reasoning": true } ],
     "keySetting": "loopbackKey",
     "auth": "bearer"
   },
-  "loopbackKey": "sk-kmr-…",
+  "loopbackKey": "sk-kgw-…",
   "importLinks": {
     "anthropic": "kettu://provider/import?data=…",
     "chat": "kettu://provider/import?data=…",
@@ -423,7 +447,7 @@
 
 字段约定：
 
-- `provider.id`：`model-router-<protocol>`（示例为 `model-router-anthropic`）。每个协议一个供应商，ID 注册后不再改变。
+- `provider.id`：`kettu-gateway-<protocol>`（示例为 `kettu-gateway-anthropic`）。每个协议一个供应商，ID 注册后不再改变。
 - `loopbackKey`：内部专用网关 key（配置中 `id: "internal"`）的**明文**。网关启动时若不存在则生成。`allowedModels: ["*"]`，不受 `rpmLimit` / `dailyTokenLimit` 限制。
 - `provider.keySetting` 恒为 `"loopbackKey"`：插件清单必须声明一个 `key: "loopbackKey"`、`type: "secret"` 的设置（见 §7.3）。
 - `provider.models`：网关对外暴露的全部模型 ID（`group/<id>`、`auto/<model>`、`<upstreamId>/<model>`），最多 500 个。
@@ -459,12 +483,12 @@
    - `settings.get("loopbackKey")`（宿主：`settings.get` 对 secret 失败）→ 直接 `settings.secret("loopbackKey")` 读取当前值。
    - 值为空时，用 `system.clipboard.write(loopbackKey)` + `ui.toast` 提示用户到插件设置里粘贴保存；用户保存后宿主发 `settings.changed`（`{ key: "loopbackKey", secret: true }`），Tier 2 收到后再重试。
    - **宿主没有 `settings.set`**：脚本不能替用户写设置。
-2. `providers.register(provider)`（已注册过则 `providers.update`）。宿主返回 `{ provider: "<pluginId>-model-router-<protocol>" }`（宿主用 `<pluginId>-<id>` 作为供应商 ID）。
+2. `providers.register(provider)`（已注册过则 `providers.update`）。宿主返回 `{ provider: "<pluginId>-kettu-gateway-<protocol>" }`（宿主用 `<pluginId>-<id>` 作为供应商 ID）。
 
 宿主对 `providers.register` 的校验（Tier 2 必须满足，否则调用失败）：
 
 - `id`：`^[a-z0-9][a-z0-9_-]{0,47}$`，且此后不可更改。
-- `protocol`：`anthropic | chat | responses | gemini` 之一；**一次只能注册一个协议**（一个供应商一条 `baseUrl`）。要同时支持多种协议，就注册多个不同 `id` 的供应商（如 `model-router-anthropic`、`model-router-chat`）。
+- `protocol`：`anthropic | chat | responses | gemini` 之一；**一次只能注册一个协议**（一个供应商一条 `baseUrl`）。要同时支持多种协议，就注册多个不同 `id` 的供应商（如 `kettu-gateway-anthropic`、`kettu-gateway-chat`）。
 - `baseUrl`：不能带用户名密码、`?`、`#`；**必须是公网 https，或者与用户在插件 `url` 设置里填写的某个来源完全一致**（需要 `network.custom` 权限）。本机 `http://127.0.0.1:<port>` 只有在用户把该地址填进插件的 `url` 设置后才被接受——所以插件清单要有一个 `type: "url"` 的设置（建议 `key: "gatewayOrigin"`），页面在首次同步失败时引导用户填入 `http://127.0.0.1:<port>`。
 - `models`：1–500 个，ID 不得重复（≤256 字符）。
 - `keySetting`：必须是插件清单里 `type: "secret"` 的设置的 key；密钥值只来自用户填写的设置，宿主不提供写入接口。
@@ -533,7 +557,7 @@
 { "drafts": [ { "name": "OpenAI", "presetId": "openai", "isLocal": false, "protocols": { "chat": "https://api.openai.com/v1", "responses": "https://api.openai.com/v1" }, "models": ["gpt-5.2"], "authType": "api_key" } ] }
 ```
 
-- 草稿**不含** API Key：用户必须自己粘贴。`kind: "plugin"` 且属于本插件的供应商（宿主 ID 形如 `<pluginId>-model-router-<protocol>`）从草稿中排除。
+- 草稿**不含** API Key：用户必须自己粘贴。`kind: "plugin"` 且属于本插件的供应商（宿主 ID 形如 `<pluginId>-kettu-gateway-<protocol>`）从草稿中排除。
 
 ### 7.6 宿主能力对实现的限制
 

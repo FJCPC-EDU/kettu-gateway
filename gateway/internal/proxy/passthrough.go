@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const passthroughBufSize = 32 * 1024

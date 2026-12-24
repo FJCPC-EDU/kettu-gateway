@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // APIKeyAdapter talks to standard API-key upstreams across all four protocols.

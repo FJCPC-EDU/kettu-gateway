@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/kettu-plugins/kettu-model-router/docs/contracts/config-schema.json",
-  "title": "Kettu Model Router config",
+  "$id": "https://github.com/kettu-plugins/kettu-gateway/docs/contracts/config-schema.json",
+  "title": "Kettu Gateway config",
   "description": "网关配置文件 config.json（位于网关工作目录，见 rpc-protocol.md §1.4）的完整结构。所有时间字段均为 Unix 毫秒；所有 ID 仅含小写字母、数字、\"-\"、\"_\"。",
   "type": "object",
   "additionalProperties": false,
@@ -51,6 +51,17 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
         "enabled": { "type": "boolean" },
         "authType": { "enum": ["api_key", "oauth_copilot", "oauth_openai_codex", "oauth_gemini", "cli_claude"] },
+        "presetId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "可选：记录使用的预设 ID（如 openai、anthropic、deepseek、openrouter 等），供 UI 匹配对应内置品牌 SVG 图标。"
+        },
+        "iconDataUrl": {
+          "type": "string",
+          "pattern": "^data:image/(?:png|x-icon|vnd[.]microsoft[.]icon|svg[+]xml|webp|jpeg);base64,[A-Za-z0-9+/=]+$",
+          "maxLength": 45056,
+          "description": "可选：自定义供应商自动抓取并缓存的网站 Favicon/Icon（data:image/...;base64,... 格式，原始图片体积不超过 32 KB）。"
+        },
         "protocols": {
           "type": "object",
           "additionalProperties": false,
@@ -241,7 +252,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id", "description": "\"internal\" 是保留 ID：插件注册 Kettu 供应商用的内部 loopback key。" },
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "prefix": { "type": "string", "pattern": "^sk-kmr-[0-9a-z]{6}$", "description": "明文 key 的前 13 个字符。" },
+        "prefix": { "type": "string", "pattern": "^sk-kgw-[0-9a-z]{6}$", "description": "明文 key 的前 13 个字符。" },
         "keyHash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "明文 key 的 SHA-256（小写十六进制）；明文本身不落盘。" },
         "plainHint": { "type": "string", "pattern": "^[0-9a-z]{4}$", "description": "明文 key 的最后 4 个字符。" },
         "enabled": { "type": "boolean" },
@@ -335,7 +346,7 @@
         {
           "id": "internal",
           "name": "Kettu loopback",
-          "prefix": "sk-kmr-a1b2c3",
+          "prefix": "sk-kgw-a1b2c3",
           "keyHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "plainHint": "9f2a",
           "enabled": true,

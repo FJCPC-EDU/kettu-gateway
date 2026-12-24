@@ -11,7 +11,7 @@ const gatewayRoot = path.join(repoRoot, 'gateway')
 const manifestPath = path.join(pluginRoot, 'plugin.json')
 
 const TARGETS = [
-  { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-model-router-win32-x64.exe' },
+  { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-gateway-win32-x64.exe' },
 ]
 
 function resolveGoBinary() {

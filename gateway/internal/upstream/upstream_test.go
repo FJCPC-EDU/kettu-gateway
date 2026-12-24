@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/upstream"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/upstream"
 )
 
 type stubCredWriter struct {

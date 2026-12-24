@@ -486,6 +486,19 @@ type FetchModelsResult struct {
 	Source string  `json:"source"`
 }
 
+// FetchIconParams is the request for upstreams.fetchIcon.
+type FetchIconParams struct {
+	URL string `json:"url"`
+}
+
+// FetchIconResult is the outcome of upstreams.fetchIcon.
+type FetchIconResult struct {
+	OK          bool   `json:"ok"`
+	IconDataURL string `json:"iconDataUrl,omitempty"`
+	SourceURL   string `json:"sourceUrl,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}
+
 // Sources of upstreams.fetchModels.
 const (
 	ModelsFromUpstream = "upstream"

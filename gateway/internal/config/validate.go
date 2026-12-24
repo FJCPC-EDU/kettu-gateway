@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 var (
@@ -16,7 +16,7 @@ var (
 	reCORSOrigin  = regexp.MustCompile(`^https?://[^/]+$`)
 	reNoSpace     = regexp.MustCompile(`^\S+$`)
 	reHHMM        = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
-	reKeyPrefix   = regexp.MustCompile(`^sk-kmr-[0-9a-z]{6}$`)
+	reKeyPrefix   = regexp.MustCompile(`^sk-kgw-[0-9a-z]{6}$`)
 	reKeyHash     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	reKeyHint     = regexp.MustCompile(`^[0-9a-z]{4}$`)
 	reUsageDay    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -319,7 +319,7 @@ func Validate(cfg *types.Config) error {
 			add(kp+".name", "length must be 1..128")
 		}
 		if !reKeyPrefix.MatchString(k.Prefix) {
-			add(kp+".prefix", "must match ^sk-kmr-[0-9a-z]{6}$")
+			add(kp+".prefix", "must match ^sk-kgw-[0-9a-z]{6}$")
 		}
 		if !reKeyHash.MatchString(k.KeyHash) {
 			add(kp+".keyHash", "must be 64 lowercase hex characters")

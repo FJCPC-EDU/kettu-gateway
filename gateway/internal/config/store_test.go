@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/config"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/config"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 func TestStoreBootstrapAndInternalKey(t *testing.T) {

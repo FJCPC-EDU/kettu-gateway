@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // --- Test Fakes ---
@@ -105,7 +105,7 @@ func (a *fakeAdapter) Protocols(u types.Upstream) []types.ProtocolEndpoint {
 // --- Pipeline Tests ---
 
 func TestPipelineCompleteFailoverAndAccounting(t *testing.T) {
-	plainKey := "sk-kmr-0123456789abcdefghijklmnopqrstuvwxyz"[:39]
+	plainKey := "sk-kgw-0123456789abcdefghijklmnopqrstuvwxyz"[:39]
 	prefix, hint := types.SplitGatewayKey(plainKey)
 	cfgStore := newMemConfigStore(&types.Config{
 		Upstreams: []types.Upstream{
@@ -346,9 +346,9 @@ func TestHTTPPassthroughFastPathAndFailover(t *testing.T) {
 // --- HTTP Server & Hot-Swap Tests ---
 
 func TestServerRoutesCORSHealthAndModels(t *testing.T) {
-	plainKey := "sk-kmr-abcdef1234567890abcdef1234567890"
+	plainKey := "sk-kgw-abcdef1234567890abcdef1234567890"
 	prefix, hint := types.SplitGatewayKey(plainKey)
-	limitedKey := "sk-kmr-9999991234567890abcdef1234567890"
+	limitedKey := "sk-kgw-9999991234567890abcdef1234567890"
 	lPrefix, lHint := types.SplitGatewayKey(limitedKey)
 
 	cfgStore := newMemConfigStore(&types.Config{

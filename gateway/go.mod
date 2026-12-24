@@ -1,3 +1,3 @@
-module github.com/kettu-plugins/kettu-model-router/gateway
+module github.com/kettu-plugins/kettu-gateway/gateway
 
 go 1.27

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 type regexCache struct {

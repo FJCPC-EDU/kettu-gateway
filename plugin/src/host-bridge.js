@@ -171,7 +171,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
 
         var registration = {
           id: provider.id,
-          name: provider.name || 'Kettu Model Router',
+          name: provider.name || 'Kettu Gateway',
           protocol: provider.protocol || protocol,
           baseUrl: provider.baseUrl,
           models: models,

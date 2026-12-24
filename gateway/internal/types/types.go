@@ -19,10 +19,10 @@ const (
 
 	// InternalKeyID is the reserved gateway key the plugin's Kettu provider authenticates with.
 	InternalKeyID    = "internal"
-	GatewayKeyPrefix = "sk-kmr-"
+	GatewayKeyPrefix = "sk-kgw-"
 
 	// ProviderName is the display name of the Kettu provider the plugin registers.
-	ProviderName = "Kettu Model Router"
+	ProviderName = "Kettu Gateway"
 	// LoopbackKeySetting and GatewayOriginSetting name, in the Kettu host, the plugin's secret
 	// setting that holds the gateway's internal key and the url setting that lets the host accept
 	// the gateway's loopback address.
@@ -31,15 +31,16 @@ const (
 
 	MaxExportModels  = 500
 	AnthropicVersion = "2023-06-01"
+	MaxIconBytes     = 32 * 1024
 )
 
 // Redacted replaces a secret in anything the gateway sends to the plugin.
 const Redacted = "***"
 
-// ProviderID returns the id of the Kettu provider for a protocol, "model-router-<protocol>". The
+// ProviderID returns the id of the Kettu provider for a protocol, "kettu-gateway-<protocol>". The
 // host keeps a provider under its id for good, so the id is derived from the protocol alone.
 func ProviderID(protocol Protocol) string {
-	return "model-router-" + string(protocol)
+	return "kettu-gateway-" + string(protocol)
 }
 
 // Config is the whole gateway configuration, as stored in config.json.
@@ -119,6 +120,12 @@ type Upstream struct {
 	Name     string   `json:"name"`
 	Enabled  bool     `json:"enabled"`
 	AuthType AuthType `json:"authType"`
+	// PresetID records the preset identifier (e.g. "openai", "anthropic", "deepseek", "openrouter")
+	// so the UI can render the matching built-in brand SVG icon.
+	PresetID string `json:"presetId,omitempty"`
+	// IconDataURL is an optional cached data URL ("data:image/...;base64,...") for custom upstreams,
+	// limited to 32 KB. Preserved verbatim by Clone and Redacted.
+	IconDataURL string `json:"iconDataUrl,omitempty"`
 	// Protocols is required for api_key upstreams; the subscription types fall back to the
 	// adapter's own endpoints when it is empty, and then it is left out of the JSON.
 	Protocols    Protocols         `json:"protocols,omitzero"`

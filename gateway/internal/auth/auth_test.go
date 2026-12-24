@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/auth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/config"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/auth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/config"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 func TestKeyLifecycleAndInternalProtection(t *testing.T) {
@@ -148,7 +148,7 @@ func TestAuthenticatorHeadersWhitelistRPMLimitAndDailyRollover(t *testing.T) {
 
 	// Bad key -> ErrUnauthorized
 	hBad := http.Header{}
-	hBad.Set("Authorization", "Bearer sk-kmr-00000000000000000000000000000000")
+	hBad.Set("Authorization", "Bearer sk-kgw-00000000000000000000000000000000")
 	if _, err := authn.Authenticate(hBad); !errors.Is(err, types.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized for bad key, got %v", err)
 	}

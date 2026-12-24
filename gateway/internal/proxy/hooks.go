@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // Authenticator validates an incoming HTTP request's gateway key, model access, and rate/quota

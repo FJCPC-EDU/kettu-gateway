@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // Endpoints configures the remote OAuth endpoints. Zero values fall back to official defaults.

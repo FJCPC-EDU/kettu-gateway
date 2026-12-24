@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // DecodeRequest parses a client request body in the given wire protocol into the

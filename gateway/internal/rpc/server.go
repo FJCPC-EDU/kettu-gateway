@@ -9,7 +9,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const (

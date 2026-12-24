@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // swrrPool holds Nginx-style Smooth Weighted Round-Robin current weights for one pool (a route

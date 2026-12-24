@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 type captureSink struct {
@@ -29,13 +29,13 @@ func (c *captureSink) Emit(event string, data any) {
 }
 
 func TestRedactTextAndTruncate(t *testing.T) {
-	raw := "Authorization: Bearer secret_token_12345 failed with sk-kmr-abcdef1234567890 and x-api-key: my-super-secret"
+	raw := "Authorization: Bearer secret_token_12345 failed with sk-kgw-abcdef1234567890 and x-api-key: my-super-secret"
 	redacted := RedactText(raw, MaxExcerptLen)
 	if strings.Contains(redacted, "secret_token_12345") {
 		t.Fatalf("bearer token leaked: %s", redacted)
 	}
-	if strings.Contains(redacted, "sk-kmr-abcdef1234567890") {
-		t.Fatalf("sk-kmr key leaked: %s", redacted)
+	if strings.Contains(redacted, "sk-kgw-abcdef1234567890") {
+		t.Fatalf("sk-kgw key leaked: %s", redacted)
 	}
 	if strings.Contains(redacted, "my-super-secret") {
 		t.Fatalf("x-api-key leaked: %s", redacted)

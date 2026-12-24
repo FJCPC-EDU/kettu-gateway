@@ -30,8 +30,8 @@ function makeGatewayStatus(overrides = {}) {
 function makeExportInfo(protocol = 'anthropic', overrides = {}) {
   return {
     provider: {
-      id: `model-router-${protocol}`,
-      name: 'Kettu Model Router',
+      id: `kettu-gateway-${protocol}`,
+      name: 'Kettu Gateway',
       protocol,
       baseUrl: 'http://127.0.0.1:18425',
       models: [
@@ -41,10 +41,10 @@ function makeExportInfo(protocol = 'anthropic', overrides = {}) {
       keySetting: 'loopbackKey',
       auth: 'bearer',
     },
-    loopbackKey: 'sk-kmr-testloopbackkey0000000000000001',
+    loopbackKey: 'sk-kgw-gtsoilasdtlimzj6635256334093701',
     importLinks: {
-      anthropic: 'kettu://provider/import?name=Kettu+Model+Router&data=abc',
-      chat: 'kettu://provider/import?name=Kettu+Model+Router&data=def',
+      anthropic: 'kettu://provider/import?name=Kettu+Gateway&data=abc',
+      chat: 'kettu://provider/import?name=Kettu+Gateway&data=def',
     },
     lanUrls: [],
     ...overrides,
@@ -122,7 +122,7 @@ test('manifest and icon meet Kettu plugin constraints', () => {
     {
       platform: 'win32',
       arch: 'x64',
-      path: './sh.kettu/bin/kettu-model-router-win32-x64.exe',
+      path: './sh.kettu/bin/kettu-gateway-win32-x64.exe',
     },
   ])
   for (const prog of ext.native.programs) {
@@ -247,7 +247,7 @@ test('native.exited rejects pending RPCs, updates status to Stopped, broadcasts 
 })
 
 test('forwards gateway push events and auto-syncs provider when settings are ready', async () => {
-  const loopbackKey = 'sk-kmr-testloopbackkey0000000000000001'
+  const loopbackKey = 'sk-kgw-gtsoilasdtlimzj6635256334093701'
   const harness = loadPlugin(pluginDir, {
     locale: 'en',
     settings: {
@@ -273,7 +273,7 @@ test('forwards gateway push events and auto-syncs provider when settings are rea
   )
   assert.ok(pushedState)
   assert.equal(pushedState.message.data.modelCount, 3)
-  assert.ok(harness.providers.has('model-router-anthropic'), 'autoSync should register anthropic provider')
+  assert.ok(harness.providers.has('kettu-gateway-anthropic'), 'autoSync should register anthropic provider')
 
   await harness.native.say({
     jsonrpc: '2.0',
@@ -296,8 +296,8 @@ test('kettu.importProvidersDraft excludes own plugin providers and maps others t
     locale: 'en',
     providers: [
       {
-        id: 'p000000000000-model-router-anthropic',
-        name: 'Kettu Model Router',
+        id: 'p000000000000-kettu-gateway-anthropic',
+        name: 'Kettu Gateway',
         kind: 'plugin',
         presetId: null,
         isLocal: true,
@@ -348,7 +348,7 @@ test('kettu.importProvidersDraft excludes own plugin providers and maps others t
 })
 
 test('kettu.syncRegisteredProvider guides missing loopbackKey, then registers and updates once configured', async () => {
-  const loopbackKey = 'sk-kmr-testloopbackkey0000000000000001'
+  const loopbackKey = 'sk-kgw-gtsoilasdtlimzj6635256334093701'
   const harness = loadPlugin(pluginDir, {
     locale: 'zh-CN',
     settings: {
@@ -392,7 +392,7 @@ test('kettu.syncRegisteredProvider guides missing loopbackKey, then registers an
   assert.equal(reply2.message.ok, true)
   assert.equal(reply2.message.result.synced, true)
   assert.equal(reply2.message.result.updated, false)
-  assert.ok(harness.providers.has('model-router-chat'))
+  assert.ok(harness.providers.has('kettu-gateway-chat'))
 
   // 3. Second sync calls providers.update
   await harness.emit('ui.message', {
@@ -418,7 +418,7 @@ test('kettu.syncRegisteredProvider detects mismatched gatewayOrigin', async () =
       autoSyncProvider: false,
     },
     secrets: {
-      loopbackKey: 'sk-kmr-testloopbackkey0000000000000001',
+      loopbackKey: 'sk-kgw-gtsoilasdtlimzj6635256334093701',
     },
     nativeSend: createFakeGateway(),
   })
@@ -536,12 +536,12 @@ test('declarative views (status & status-fallback) and search actions work clean
   await flushMicrotasks()
 
   const pageData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'zh-CN' })
-  assert.equal(pageData.title, 'Kettu 模型路由网关')
+  assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
   assert.ok(pageData.actions.some((a) => a.id === 'open-console' && a.open?.view === 'console'))
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })
-  assert.equal(fallbackData.title, 'Kettu Model Router')
+  assert.equal(fallbackData.title, 'Kettu Gateway')
   assert.ok(!fallbackData.actions.some((a) => a.id === 'open-console'))
 
   const openRes = await harness.hook('action.run', { action: 'open-console', locale: 'en' })

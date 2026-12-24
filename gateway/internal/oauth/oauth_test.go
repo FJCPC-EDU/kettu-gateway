@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 type memConfigStore struct {

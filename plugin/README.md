@@ -1,12 +1,12 @@
-# Kettu Model Router Plugin
+# Kettu Gateway Plugin
 
-Local multi-provider AI model router and protocol-converting gateway plugin for Kettu.
+Local multi-provider AI model gateway and protocol-converting router plugin for Kettu.
 
 ## Architecture
 
 - **Tier 1 UI (`./sh.kettu/ui/index.html`)**: Custom management panel rendered by Kettu (communicates solely via `kettu.postMessage` / `kettu.onMessage`).
 - **Tier 2 Control Plane (`./sh.kettu/main.js`)**: QuickJS Wasm sandbox script built from `plugin/src/*`. Manages the native Go gateway process, bridges JSON-RPC 2.0 over stdin/stdout, handles Kettu host APIs (`providers.*`, `settings.*`, `system.*`), and serves declarative fallback/status views and Search actions.
-- **Native Gateway (`./sh.kettu/bin/kettu-model-router-*`)**: Go standard-library HTTP gateway + JSON-RPC control plane running on `127.0.0.1` (optional LAN binding).
+- **Native Gateway (`./sh.kettu/bin/kettu-gateway-*`)**: Go standard-library HTTP gateway + JSON-RPC control plane running on `127.0.0.1` (optional LAN binding).
 
 ## Permissions
 

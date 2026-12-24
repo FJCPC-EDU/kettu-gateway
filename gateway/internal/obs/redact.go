@@ -16,7 +16,7 @@ var secretPatterns = []*regexp.Regexp{
 	// JWTs (header.payload.signature)
 	regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}[.][A-Za-z0-9_-]{8,}[.][A-Za-z0-9_-]{8,}`),
 	// Gateway keys and OpenAI / Anthropic style sk-... keys
-	regexp.MustCompile(`sk-(?:kmr-|ant-|proj-)?[A-Za-z0-9_-]{8,}`),
+	regexp.MustCompile(`sk-(?:kgw-|kmr-|ant-|proj-)?[A-Za-z0-9_-]{8,}`),
 	// GitHub tokens
 	regexp.MustCompile(`(?:gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})`),
 	// Google API keys

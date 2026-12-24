@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // --- Test Fakes ---
@@ -325,7 +325,7 @@ func TestRPCGroupsCycleDepthAndKeysLifecycle(t *testing.T) {
 			{ID: "g1", Name: "G1", Enabled: true, Members: []types.Member{{Target: "u1/m1", Weight: 1, Enabled: true}}},
 		},
 		GatewayKeys: []types.GatewayKey{
-			{ID: types.InternalKeyID, Name: "Internal", Prefix: "sk-kmr-000000", KeyHash: types.HashGatewayKey("sk-kmr-00000000000000000000000000000000"), PlainHint: "0000", Enabled: true, AllowedModels: []string{"*"}},
+			{ID: types.InternalKeyID, Name: "Internal", Prefix: "sk-kgw-000000", KeyHash: types.HashGatewayKey("sk-kgw-00000000000000000000000000000000"), PlainHint: "0000", Enabled: true, AllowedModels: []string{"*"}},
 		},
 	})
 
@@ -420,7 +420,7 @@ func TestRPCExportInfoOAuthLogsStatsAndUpdateServerConflict(t *testing.T) {
 	var out bytes.Buffer
 	srv := NewServer(Deps{
 		Config:      cfg,
-		InternalKey: fakeInternalKey("sk-kmr-loopbacksecret1234567890abcdef"),
+		InternalKey: fakeInternalKey("sk-kgw-loopbacksecret1234567890abcdef"),
 		OAuth: &fakeOAuth{
 			pollRes: &types.OAuthPollResult{
 				FlowID:     "f-1",
@@ -445,7 +445,7 @@ func TestRPCExportInfoOAuthLogsStatsAndUpdateServerConflict(t *testing.T) {
 	}
 	var ei types.ExportInfo
 	_ = json.Unmarshal(resp.Result, &ei)
-	if ei.Provider.ID != "model-router-anthropic" || ei.Provider.KeySetting != types.LoopbackKeySetting {
+	if ei.Provider.ID != "kettu-gateway-anthropic" || ei.Provider.KeySetting != types.LoopbackKeySetting {
 		t.Fatalf("unexpected provider registration: %+v", ei.Provider)
 	}
 	if len(ei.ImportLinks) != 4 || len(ei.LANUrls) != 1 || ei.LANUrls[0] != "http://192.168.1.23:18425" {
@@ -457,7 +457,7 @@ func TestRPCExportInfoOAuthLogsStatsAndUpdateServerConflict(t *testing.T) {
 		t.Fatalf("invalid import link: %s", ei.ImportLinks[types.ProtocolAnthropic])
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(u.Query().Get("data"))
-	if err != nil || !strings.Contains(string(decoded), "sk-kmr-loopbacksecret1234567890abcdef") {
+	if err != nil || !strings.Contains(string(decoded), "sk-kgw-loopbacksecret1234567890abcdef") {
 		t.Fatalf("invalid base64url data in import link: %v %s", err, string(decoded))
 	}
 

@@ -11,8 +11,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const defaultAnthropicBaseURL = "https://api.anthropic.com/v1"

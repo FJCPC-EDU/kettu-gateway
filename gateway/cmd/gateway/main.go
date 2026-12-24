@@ -13,22 +13,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/auth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/config"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/protocol"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/proxy"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/router"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/rpc"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/upstream"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/auth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/config"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/protocol"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/proxy"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/router"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/rpc"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/upstream"
 )
 
 // Version is set at build time via -ldflags="-X main.Version=...".
 var Version = "0.1.0"
 
-// gatewayApp holds all wired components of a running Kettu Model Router gateway instance.
+// gatewayApp holds all wired components of a running Kettu Gateway instance.
 type gatewayApp struct {
 	Store       *config.Store
 	Auth        *auth.Authenticator
@@ -244,7 +244,7 @@ func newGatewayApp(ctx context.Context, dataDir string, rpcOut, stderr io.Writer
 func (a *gatewayApp) Start(ctx context.Context) {
 	if err := a.HTTPServer.Start(ctx); err != nil {
 		a.startErr = err
-		_, _ = fmt.Fprintln(a.stderr, "[kettu-model-router] failed to start HTTP server:", err, "(control plane remains active; call gateway.updateServer to switch port)")
+		_, _ = fmt.Fprintln(a.stderr, "[kettu-gateway] failed to start HTTP server:", err, "(control plane remains active; call gateway.updateServer to switch port)")
 	}
 	a.emitInitialState()
 }
@@ -264,7 +264,7 @@ func (a *gatewayApp) Shutdown(ctx context.Context) {
 	a.shutdownOne.Do(func() {
 		a.OAuth.Close()
 		if err := a.HTTPServer.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			_, _ = fmt.Fprintln(a.stderr, "[kettu-model-router] HTTP shutdown error:", err)
+			_, _ = fmt.Fprintln(a.stderr, "[kettu-gateway] HTTP shutdown error:", err)
 		}
 		if a.httpClient != nil {
 			a.httpClient.CloseIdleConnections()
@@ -275,7 +275,7 @@ func (a *gatewayApp) Shutdown(ctx context.Context) {
 func run(ctx context.Context, dataDir string, stdin io.Reader, stdout, stderr io.Writer) int {
 	app, err := newGatewayApp(ctx, dataDir, stdout, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "[kettu-model-router] initialization failed:", err)
+		_, _ = fmt.Fprintln(stderr, "[kettu-gateway] initialization failed:", err)
 		return 1
 	}
 
@@ -287,7 +287,7 @@ func run(ctx context.Context, dataDir string, stdin io.Reader, stdout, stderr io
 	}()
 
 	if err := app.RPCServer.Serve(ctx, stdin); err != nil && !errors.Is(err, context.Canceled) {
-		_, _ = fmt.Fprintln(stderr, "[kettu-model-router] RPC serve error:", err)
+		_, _ = fmt.Fprintln(stderr, "[kettu-gateway] RPC serve error:", err)
 		return 1
 	}
 	return 0

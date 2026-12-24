@@ -63,7 +63,7 @@ function getScheme(url) {
 
 function isOwnPluginProvider(provider) {
   if (!provider || provider.kind !== 'plugin' || typeof provider.id !== 'string') return false
-  return /(?:^|-)model-router-(?:anthropic|chat|responses|gemini)$/.test(provider.id)
+  return /(?:^|-)kettu-gateway-(?:anthropic|chat|responses|gemini)$/.test(provider.id)
 }
 
 function formatStatusLine(state, locale) {
@@ -453,7 +453,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
 
         var registration = {
           id: provider.id,
-          name: provider.name || 'Kettu Model Router',
+          name: provider.name || 'Kettu Gateway',
           protocol: provider.protocol || protocol,
           baseUrl: provider.baseUrl,
           models: models,
@@ -698,12 +698,12 @@ function buildStatusView(state, locale, isPage) {
   })
 
   return {
-    title: utils.t(locale, 'Kettu Model Router', 'Kettu 模型路由网关'),
+    title: utils.t(locale, 'Kettu Gateway', 'Kettu 网关'),
     subtitle: running
       ? utils.t(
           locale,
           'Local multi-provider gateway is active.',
-          '本机多上游模型路由网关正在运行。',
+          '本机多上游 Kettu 网关正在运行。',
         )
       : utils.t(
           locale,

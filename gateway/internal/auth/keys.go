@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/config"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/config"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 var (
@@ -70,7 +70,7 @@ func (p *UpdateKeyParams) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CreateKey generates a new plaintext "sk-kmr-<32 base36 chars>" key, stores only its SHA-256 hash,
+// CreateKey generates a new plaintext "sk-kgw-<32 base36 chars>" key, stores only its SHA-256 hash,
 // prefix, and plainHint in store, and returns the plaintext once in CreateKeyResult.
 func CreateKey(ctx context.Context, store types.ConfigStore, params CreateKeyParams) (types.CreateKeyResult, error) {
 	if params.ID == types.InternalKeyID {

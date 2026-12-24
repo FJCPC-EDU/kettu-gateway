@@ -4,7 +4,7 @@ import (
 	"net"
 	"sort"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // LANAddresses enumerates all valid, non-loopback, non-link-local IPv4 and IPv6 addresses

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 func TestSchemaExampleRoundTrip(t *testing.T) {
@@ -93,10 +93,39 @@ func TestParseTargetAndGatewayKeyHelpers(t *testing.T) {
 
 	plain := types.GatewayKeyPrefix + "a1b2c3" + "0000000000000000000000" + "9f2a"
 	prefix, hint := types.SplitGatewayKey(plain)
-	if prefix != "sk-kmr-a1b2c3" || hint != "9f2a" {
+	if prefix != "sk-kgw-a1b2c3" || hint != "9f2a" {
 		t.Fatalf("SplitGatewayKey = (%q, %q)", prefix, hint)
 	}
 	if len(types.HashGatewayKey(plain)) != 64 {
 		t.Fatalf("unexpected hash length")
+	}
+	if got := types.ProviderID(types.ProtocolAnthropic); got != "kettu-gateway-anthropic" {
+		t.Fatalf("ProviderID(anthropic) = %q", got)
+	}
+	if types.ProviderName != "Kettu Gateway" {
+		t.Fatalf("ProviderName = %q", types.ProviderName)
+	}
+}
+
+func TestUpstreamIconFieldsCloneAndRedact(t *testing.T) {
+	u := types.Upstream{
+		ID:          "custom-1",
+		Name:        "Custom",
+		Enabled:     true,
+		AuthType:    types.AuthAPIKey,
+		PresetID:    "openai",
+		IconDataURL: "data:image/png;base64,iVBORw0KGgo=",
+		APIKey:      "sk-secret-key",
+	}
+	cloned := u.Clone()
+	if cloned.PresetID != u.PresetID || cloned.IconDataURL != u.IconDataURL {
+		t.Fatalf("Clone lost icon fields: %+v", cloned)
+	}
+	red := u.Redacted()
+	if red.PresetID != u.PresetID || red.IconDataURL != u.IconDataURL {
+		t.Fatalf("Redacted lost icon fields: %+v", red)
+	}
+	if red.APIKey != types.Redacted {
+		t.Fatalf("Redacted did not mask APIKey: %q", red.APIKey)
 	}
 }

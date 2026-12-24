@@ -1,5 +1,5 @@
 {
-  "name": "kettu-model-router-plugin",
+  "name": "kettu-gateway-plugin",
   "version": "0.1.0",
   "private": true,
   "type": "module",

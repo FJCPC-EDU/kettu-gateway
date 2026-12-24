@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/config"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/router"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/config"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/router"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 func setupRouterStore(t *testing.T, upstreams []types.Upstream, groups []types.RouteGroup) *config.Store {

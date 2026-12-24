@@ -1,4 +1,4 @@
-﻿package upstream
+package upstream
 
 import (
 	"bytes"
@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/protocol"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/protocol"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // TokenRefresher renews an account's credential when close to expiry.

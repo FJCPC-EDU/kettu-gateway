@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const maxRequestBodyBytes = 32 * 1024 * 1024 // 32 MiB
@@ -364,7 +364,7 @@ func (s *Server) handleListModelsOpenAI(w http.ResponseWriter, r *http.Request) 
 			"id":       m.ID,
 			"object":   "model",
 			"created":  created,
-			"owned_by": "kettu-model-router",
+			"owned_by": "kettu-gateway",
 		}
 		if m.Name != "" {
 			item["display_name"] = m.Name

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Kettu Model Router</title>
+<title>Kettu Gateway</title>
 <style>
 :root {
   --bg: #f6f7f9;
@@ -432,7 +432,7 @@ tbody tr:hover { background: var(--surface-hover); }
   // ==================== i18n ====================
   var I18N = {
     'zh-CN': {
-      appTitle: 'Kettu Model Router',
+      appTitle: 'Kettu 网关',
       running: '运行中',
       stopped: '已停止',
       port: '端口',
@@ -472,8 +472,8 @@ tbody tr:hover { background: var(--surface-hover); }
       copyImportLink: '复制 kettu:// 导入链接',
       openImportHelp: '导入链接包含内部 loopback key，请勿泄露。',
       setupGuideTitle: '需要完成插件设置后自动同步',
-      setupLoopbackDesc: '内部 loopback key 已复制到剪贴板。请前往 Kettu「插件设置 → Kettu Model Router」将其粘贴到 loopbackKey（密钥）并保存，保存后本页将自动完成同步。',
-      setupOriginDesc: '请前往 Kettu「插件设置 → Kettu Model Router」，将下方网关来源地址填入 gatewayOrigin 并保存，保存后点击重新同步。',
+      setupLoopbackDesc: '内部 loopback key 已复制到剪贴板。请前往 Kettu「插件设置 → Kettu 网关」将其粘贴到 loopbackKey（密钥）并保存，保存后本页将自动完成同步。',
+      setupOriginDesc: '请前往 Kettu「插件设置 → Kettu 网关」，将下方网关来源地址填入 gatewayOrigin 并保存，保存后点击重新同步。',
       retrySync: '重新同步',
       addApiUpstream: '新增 API Key 上游',
       importFromKettu: '从 Kettu 供应商导入草稿',
@@ -598,7 +598,7 @@ tbody tr:hover { background: var(--surface-hover); }
       useDraft: '填入表单'
     },
     'en': {
-      appTitle: 'Kettu Model Router',
+      appTitle: 'Kettu Gateway',
       running: 'Running',
       stopped: 'Stopped',
       port: 'Port',
@@ -638,8 +638,8 @@ tbody tr:hover { background: var(--surface-hover); }
       copyImportLink: 'Copy kettu:// Import Link',
       openImportHelp: 'Import link contains the internal loopback key. Keep it private.',
       setupGuideTitle: 'Complete Plugin Settings to Finish Sync',
-      setupLoopbackDesc: 'The internal loopback key has been copied. Paste it into Kettu Plugin Settings -> Kettu Model Router -> loopbackKey and save; sync will resume automatically.',
-      setupOriginDesc: 'Add the gateway origin below to Kettu Plugin Settings -> Kettu Model Router -> gatewayOrigin, save, and click Retry Sync.',
+      setupLoopbackDesc: 'The internal loopback key has been copied. Paste it into Kettu Plugin Settings -> Kettu Gateway -> loopbackKey and save; sync will resume automatically.',
+      setupOriginDesc: 'Add the gateway origin below to Kettu Plugin Settings -> Kettu Gateway -> gatewayOrigin, save, and click Retry Sync.',
       retrySync: 'Retry Sync',
       addApiUpstream: 'Add API Key Upstream',
       importFromKettu: 'Import Draft from Kettu',
@@ -846,12 +846,12 @@ tbody tr:hover { background: var(--surface-hover); }
       },
       keys: [
         {
-          id: 'internal', name: 'Kettu loopback', prefix: 'sk-kmr-a1b2c3',
+          id: 'internal', name: 'Kettu loopback', prefix: 'sk-kgw-a1b2c3',
           keyHash: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
           plainHint: '9f2a', enabled: true, allowedModels: ['*'], usedTokensToday: 128400, lastUsedAt: now - 45000
         },
         {
-          id: 'mobile-dev', name: 'LAN Mobile Client', prefix: 'sk-kmr-99ef12',
+          id: 'mobile-dev', name: 'LAN Mobile Client', prefix: 'sk-kgw-99ef12',
           keyHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
           plainHint: '4c8d', enabled: true, allowedModels: ['group/main', 'openai/gpt'],
           rpmLimit: 30, dailyTokenLimit: 500000, usedTokensToday: 84200, lastUsedAt: now - 310000
@@ -981,7 +981,7 @@ tbody tr:hover { background: var(--surface-hover); }
             var flow = {
               flowId: flowId, kind: kind, upstreamId: p.upstreamId || 'sub-' + randHex(4),
               authType: p.authType || 'oauth_copilot', state: 'pending', startedAt: Date.now(), expiresIn: 900, interval: 2,
-              userCode: kind === 'device_code' ? 'KMR4-9A2B' : undefined,
+              userCode: kind === 'device_code' ? 'KGW4-9A2B' : undefined,
               verificationUri: kind === 'device_code' ? 'https://github.com/login/device' : undefined,
               authUrl: kind === 'browser_pkce' ? 'https://auth.example.com/oauth/authorize?state=' + flowId : undefined
             };
@@ -1026,7 +1026,7 @@ tbody tr:hover { background: var(--surface-hover); }
           }
           if (method === 'keys.list') return ok({ keys: mockState.keys });
           if (method === 'keys.create') {
-            var plain = 'sk-kmr-' + randHex(32);
+            var plain = 'sk-kgw-' + randHex(32);
             var rec = {
               id: 'key-' + randHex(6), name: p.name, prefix: plain.slice(0, 13),
               keyHash: randHex(64), plainHint: plain.slice(-4), enabled: true,
@@ -1067,19 +1067,19 @@ tbody tr:hover { background: var(--surface-hover); }
             var proto = p.protocol || 'anthropic';
             var base = mockState.status.baseUrl;
             return ok({
-              provider: { id: 'model-router-' + proto, name: 'Kettu Model Router', protocol: proto, baseUrl: base, models: [{ id: 'group/main', name: 'Main Group', contextWindow: 400000, reasoning: true }], keySetting: 'loopbackKey', auth: 'bearer' },
-              loopbackKey: 'sk-kmr-mock00loopback000000000000000000',
+              provider: { id: 'kettu-gateway-' + proto, name: 'Kettu Gateway', protocol: proto, baseUrl: base, models: [{ id: 'group/main', name: 'Main Group', contextWindow: 400000, reasoning: true }], keySetting: 'loopbackKey', auth: 'bearer' },
+              loopbackKey: 'sk-oim-yeji83qcvbyfik286632342947782284',
               importLinks: {
-                anthropic: 'kettu://provider/import?name=Kettu+Model+Router&anthropic=' + encodeURIComponent(base) + '&models=group%2Fmain',
-                chat: 'kettu://provider/import?name=Kettu+Model+Router&chat=' + encodeURIComponent(base) + '&models=group%2Fmain',
-                responses: 'kettu://provider/import?name=Kettu+Model+Router&responses=' + encodeURIComponent(base) + '&models=group%2Fmain',
-                gemini: 'kettu://provider/import?name=Kettu+Model+Router&gemini=' + encodeURIComponent(base) + '&models=group%2Fmain'
+                anthropic: 'kettu://provider/import?name=Kettu+Gateway&anthropic=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                chat: 'kettu://provider/import?name=Kettu+Gateway&chat=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                responses: 'kettu://provider/import?name=Kettu+Gateway&responses=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                gemini: 'kettu://provider/import?name=Kettu+Gateway&gemini=' + encodeURIComponent(base) + '&models=group%2Fmain'
               },
               lanUrls: mockState.status.lanEnabled ? mockState.status.lanAddresses.map(function (ip) { return 'http://' + ip + ':' + mockState.status.port; }) : []
             });
           }
           if (method === 'kettu.syncRegisteredProvider') {
-            return ok({ provider: 'kettu-model-router-model-router-' + (p.protocol || 'anthropic') });
+            return ok({ provider: 'kettu-gateway-kettu-gateway-' + (p.protocol || 'anthropic') });
           }
           if (method === 'kettu.importProvidersDraft') {
             return ok({

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/obs"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/proxy"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/proxy"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 var (

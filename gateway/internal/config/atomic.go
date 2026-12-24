@@ -9,12 +9,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const keyAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 
-// GeneratePlainKey creates a new high-entropy gateway key with prefix "sk-kmr-" followed by 32
+// GeneratePlainKey creates a new high-entropy gateway key with prefix "sk-kgw-" followed by 32
 // lowercase alphanumeric characters ([0-9a-z]), matching config-schema.json and rpc-protocol.md §5.5.
 func GeneratePlainKey() (string, error) {
 	const bodyLen = 32

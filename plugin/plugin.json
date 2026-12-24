@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "kettu-model-router",
+  "name": "kettu-gateway",
   "version": "0.1.0",
-  "description": "Local multi-provider AI model router and protocol gateway.",
+  "description": "Local multi-provider AI model gateway and protocol router.",
   "license": "MIT",
   "keywords": [
-    "model-router",
+    "kettu-gateway",
     "gateway",
     "proxy",
     "anthropic",
@@ -16,11 +16,11 @@
   "category": "devtools",
   "locales": {
     "en": {
-      "title": "Kettu Model Router",
-      "description": "Local multi-provider AI model router and protocol gateway."
+      "title": "Kettu Gateway",
+      "description": "Local multi-provider AI model gateway and protocol router."
     },
     "zh-CN": {
-      "title": "Kettu 模型路由网关",
+      "title": "Kettu 网关",
       "description": "本机多上游 AI 模型路由与协议转换网关。"
     }
   },
@@ -30,18 +30,18 @@
       "kettu": ">=0.1.98",
       "category": "devtools",
       "tags": [
-        "model-router",
+        "kettu-gateway",
         "gateway",
         "proxy",
         "oauth",
         "failover"
       ],
       "title": {
-        "en": "Kettu Model Router",
-        "zh-CN": "Kettu 模型路由网关"
+        "en": "Kettu Gateway",
+        "zh-CN": "Kettu 网关"
       },
       "description": {
-        "en": "Local multi-provider AI model router and protocol gateway.",
+        "en": "Local multi-provider AI model gateway and protocol router.",
         "zh-CN": "本机多上游 AI 模型路由与协议转换网关。"
       },
       "script": "./sh.kettu/main.js",
@@ -70,14 +70,14 @@
         "start": true
       },
       "native": {
-        "source": "https://github.com/kettu-plugins/kettu-model-router",
+        "source": "https://github.com/kettu-plugins/kettu-gateway",
         "start": "demand",
         "headless": true,
         "programs": [
           {
             "platform": "win32",
             "arch": "x64",
-            "path": "./sh.kettu/bin/kettu-model-router-win32-x64.exe"
+            "path": "./sh.kettu/bin/kettu-gateway-win32-x64.exe"
           }
         ]
       },
@@ -130,8 +130,8 @@
           "pane": true,
           "icon": "globe",
           "title": {
-            "en": "Model Router",
-            "zh-CN": "模型路由网关"
+            "en": "Kettu Gateway",
+            "zh-CN": "Kettu 网关"
           },
           "description": {
             "en": "Manage upstreams, OAuth subscriptions, route groups, gateway keys, and live request logs.",
@@ -143,8 +143,8 @@
           "kind": "detail",
           "icon": "globe",
           "title": {
-            "en": "Model Router Status",
-            "zh-CN": "模型路由状态"
+            "en": "Kettu Gateway Status",
+            "zh-CN": "Kettu 网关状态"
           },
           "description": {
             "en": "Gateway runtime status, endpoints, and quick actions when the custom view is unavailable.",
@@ -171,24 +171,24 @@
           "id": "open-console",
           "icon": "globe",
           "title": {
-            "en": "Open Model Router",
-            "zh-CN": "打开模型路由面板"
+            "en": "Open Kettu Gateway",
+            "zh-CN": "打开 Kettu 网关面板"
           },
           "description": {
-            "en": "Open the Kettu Model Router management panel.",
-            "zh-CN": "打开 Kettu 模型路由网关管理面板。"
+            "en": "Open the Kettu Gateway management panel.",
+            "zh-CN": "打开 Kettu 网关管理面板。"
           }
         },
         {
           "id": "sync-provider",
           "icon": "reload",
           "title": {
-            "en": "Sync Router Provider to Kettu",
-            "zh-CN": "同步路由网关至 Kettu 服务商"
+            "en": "Sync Gateway Provider to Kettu",
+            "zh-CN": "同步网关至 Kettu 服务商"
           },
           "description": {
             "en": "Register or update the local gateway as a Kettu model provider.",
-            "zh-CN": "将本机模型路由网关注册或更新为 Kettu 模型服务商。"
+            "zh-CN": "将本机 Kettu 网关注册或更新为 Kettu 模型服务商。"
           }
         },
         {
@@ -199,8 +199,8 @@
             "zh-CN": "复制网关地址"
           },
           "description": {
-            "en": "Copy the local Model Router gateway URL to the clipboard.",
-            "zh-CN": "复制本机模型路由网关地址到剪贴板。"
+            "en": "Copy the local Kettu Gateway URL to the clipboard.",
+            "zh-CN": "复制本机 Kettu 网关地址到剪贴板。"
           }
         }
       ]

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/protocol"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/protocol"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 func allProtocols() []types.Protocol {

@@ -47,7 +47,7 @@ function getScheme(url) {
 
 function isOwnPluginProvider(provider) {
   if (!provider || provider.kind !== 'plugin' || typeof provider.id !== 'string') return false
-  return /(?:^|-)model-router-(?:anthropic|chat|responses|gemini)$/.test(provider.id)
+  return /(?:^|-)kettu-gateway-(?:anthropic|chat|responses|gemini)$/.test(provider.id)
 }
 
 function formatStatusLine(state, locale) {

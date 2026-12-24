@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/oauth"
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/oauth"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 const defaultGeminiOAuthBaseURL = "https://generativelanguage.googleapis.com/v1beta"

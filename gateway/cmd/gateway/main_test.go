@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kettu-plugins/kettu-model-router/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
 )
 
 // pickFreePort reserves an ephemeral localhost TCP port and immediately releases it.
@@ -230,7 +230,7 @@ func TestGatewayEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected groups.save result: %+v", saveGrp)
 	}
 
-	// 1d. JSON-RPC: keys.create -> obtain one-time plaintext sk-kmr-...
+	// 1d. JSON-RPC: keys.create -> obtain one-time plaintext sk-kgw-...
 	var createdKey types.CreateKeyResult
 	rpcCall(t, app, 5, "keys.create", map[string]any{
 		"name":          "E2E Test Key",
