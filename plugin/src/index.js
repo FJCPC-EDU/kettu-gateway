@@ -19,6 +19,7 @@ var FORWARDED_METHODS = {
   'upstreams.delete': true,
   'upstreams.test': true,
   'upstreams.fetchModels': true,
+  'upstreams.fetchIcon': true,
   'oauth.start': true,
   'oauth.poll': true,
   'oauth.status': true,
@@ -52,6 +53,12 @@ function init(kettuApi) {
     return currentLocale
   }
 
+  function updateSidebarBadge(value) {
+    return kettuApi.call('ui.setBadge', 'gateway-home', value).catch(function () {
+      return null
+    })
+  }
+
   function updateStatusBar() {
     var line = utils.formatStatusLine(latestState, currentLocale)
     return kettuApi.call('status.set', line).catch(function () {
@@ -82,6 +89,7 @@ function init(kettuApi) {
         latestState = params
         rpcClient.setRunning(!!params.running)
         updateStatusBar()
+        updateSidebarBadge(null)
         refreshDeclarativeViews()
         if (hostBridge && params.running) {
           hostBridge.autoSyncIfEnabled(currentLocale)
@@ -107,6 +115,7 @@ function init(kettuApi) {
         exitOutcome: outcome,
       }
       updateStatusBar()
+      updateSidebarBadge(outcome === 'restarting' ? null : true)
       refreshDeclarativeViews()
       broadcastToConsole({
         type: 'event',
@@ -125,6 +134,7 @@ function init(kettuApi) {
         if (st && typeof st === 'object') {
           latestState = st
           updateStatusBar()
+          updateSidebarBadge(st.running ? null : true)
         }
         return latestState
       })

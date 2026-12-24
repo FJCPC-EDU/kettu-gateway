@@ -4,8 +4,9 @@ Local multi-provider AI model gateway and protocol-converting router plugin for 
 
 ## Architecture
 
+- **Sidebar Entry (`sidebar.page` -> `console`)**: Dedicated left-sidebar entry (`./sh.kettu/sidebar-icon.svg`) opening the full Kettu Gateway workspace, while also remaining accessible from the session side pane (`pane: true`).
 - **Tier 1 UI (`./sh.kettu/ui/index.html`)**: Custom management panel rendered by Kettu (communicates solely via `kettu.postMessage` / `kettu.onMessage`).
-- **Tier 2 Control Plane (`./sh.kettu/main.js`)**: QuickJS Wasm sandbox script built from `plugin/src/*`. Manages the native Go gateway process, bridges JSON-RPC 2.0 over stdin/stdout, handles Kettu host APIs (`providers.*`, `settings.*`, `system.*`), and serves declarative fallback/status views and Search actions.
+- **Tier 2 Control Plane (`./sh.kettu/main.js`)**: QuickJS Wasm sandbox script built from `plugin/src/*`. Manages the native Go gateway process, bridges JSON-RPC 2.0 over stdin/stdout (including `upstreams.fetchIcon`), updates the sidebar badge on runtime status changes, handles Kettu host APIs (`providers.*`, `settings.*`, `system.*`), and serves declarative fallback/status views and Search actions.
 - **Native Gateway (`./sh.kettu/bin/kettu-gateway-*`)**: Go standard-library HTTP gateway + JSON-RPC control plane running on `127.0.0.1` (optional LAN binding).
 
 ## Permissions

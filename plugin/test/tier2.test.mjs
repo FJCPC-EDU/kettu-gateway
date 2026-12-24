@@ -90,6 +90,9 @@ function createFakeGateway(handlers = {}) {
 
 test('manifest and icon meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
+  const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
+  assert.equal(manifest.version, '0.2.0')
+  assert.equal(pkg.version, '0.2.0')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -105,11 +108,33 @@ test('manifest and icon meet Kettu plugin constraints', () => {
   assert.equal(iconBuf.readUInt32BE(16), 256)
   assert.equal(iconBuf.readUInt32BE(20), 256)
 
+  // Verify sidebar.page slot points to console with a valid monochrome SVG icon <= 32 KB
+  assert.ok(Array.isArray(ext.slots), 'slots must be declared')
+  const sidebarSlot = ext.slots.find((s) => s.id === 'gateway-home')
+  assert.ok(sidebarSlot, 'gateway-home sidebar.page slot must exist')
+  assert.equal(sidebarSlot.slot, 'sidebar.page')
+  assert.equal(sidebarSlot.view, 'console')
+  assert.equal(sidebarSlot.icon, './sh.kettu/sidebar-icon.svg')
+  assert.equal(sidebarSlot.title?.en, 'Kettu Gateway')
+  assert.equal(sidebarSlot.title?.['zh-CN'], 'Kettu 网关')
+
+  const svgPath = path.resolve(pluginDir, sidebarSlot.icon)
+  const svgBuf = fs.readFileSync(svgPath)
+  assert.ok(svgBuf.length > 0 && svgBuf.length <= 32 * 1024, `sidebar svg size ${svgBuf.length} must be <= 32 KB`)
+  const svgText = svgBuf.toString('utf8')
+  assert.ok(svgText.includes('<svg ') && svgText.includes('viewBox="0 0 24 24"'), 'sidebar svg must have 24x24 viewBox')
+  assert.ok(svgText.includes('currentColor'), 'sidebar svg must use currentColor')
+  assert.ok(!svgText.toLowerCase().includes('<script'), 'sidebar svg must not contain <script>')
+  assert.ok(!['<lineargradient', '<radialgradient', '<image', '<foreignobject'].some((tag) => svgText.toLowerCase().includes(tag)), 'sidebar svg must stay monochrome plain shapes')
+  const svgWithoutXmlns = svgText.replace('http://www.w3.org/2000/svg', '')
+  assert.ok(!svgWithoutXmlns.includes('http://') && !svgWithoutXmlns.includes('https://'), 'sidebar svg must not reference external URLs')
+
   // Verify fallback view does not set pane or page
   const consoleView = ext.views.find((v) => v.id === 'console')
   assert.equal(consoleView.kind, 'custom')
   assert.equal(consoleView.entry, './sh.kettu/ui/index.html')
   assert.equal(consoleView.pane, true)
+  assert.equal(consoleView.page, undefined)
   const fallbackView = ext.views.find((v) => v.id === consoleView.fallback)
   assert.ok(fallbackView, 'fallback view must exist')
   assert.notEqual(fallbackView.kind, 'custom')
@@ -550,4 +575,68 @@ test('declarative views (status & status-fallback) and search actions work clean
   const copyRes = await harness.hook('action.run', { action: 'copy-gateway-url', locale: 'en' })
   assert.match(copyRes.notice, /127\.0\.0\.1:18425/)
   assert.equal(harness.clipboard(), 'http://127.0.0.1:18425')
+})
+
+test('upstreams.fetchIcon forwards via ui.message to native.send and returns icon payload', async () => {
+  const received = []
+  const harness = loadPlugin(pluginDir, {
+    locale: 'zh-CN',
+    nativeSend: createFakeGateway({
+      'upstreams.fetchIcon': (params, message) => {
+        received.push({ method: message.method, params })
+        return {
+          iconDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+          sourceUrl: 'https://api.example.com/favicon.ico',
+        }
+      },
+    }),
+  })
+  await flushMicrotasks()
+
+  await harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'zh-CN',
+    frame: 'frame-icon',
+    message: {
+      type: 'rpc',
+      reqId: 'p-icon-1',
+      method: 'upstreams.fetchIcon',
+      params: { url: 'https://api.example.com/v1' },
+    },
+  })
+  await flushMicrotasks()
+
+  assert.equal(received.length, 1)
+  assert.equal(received[0].method, 'upstreams.fetchIcon')
+  assert.deepEqual(received[0].params, { url: 'https://api.example.com/v1' })
+
+  const reply = harness.posted.find((p) => p.frame === 'frame-icon' && p.message?.reqId === 'p-icon-1')
+  assert.ok(reply, 'should reply to originating frame')
+  assert.equal(reply.message.type, 'rpc.result')
+  assert.equal(reply.message.ok, true)
+  assert.equal(reply.message.result.iconDataUrl, 'data:image/png;base64,iVBORw0KGgo=')
+  assert.equal(reply.message.result.sourceUrl, 'https://api.example.com/favicon.ico')
+})
+
+test('sidebar.page gateway-home badge clears when running and highlights on unexpected exit', async () => {
+  const harness = loadPlugin(pluginDir, {
+    locale: 'en',
+    nativeSend: createFakeGateway(),
+  })
+  await flushMicrotasks()
+
+  // Running cleanly -> no badge
+  assert.equal(harness.badges.has('gateway-home'), false)
+
+  // Unexpected native exit -> dot badge on gateway-home
+  await harness.native.exit({ outcome: 'ended', exitCode: 1 })
+  await flushMicrotasks()
+  assert.equal(harness.badges.get('gateway-home'), true)
+
+  // Gateway restarts via background.wake -> badge cleared
+  await harness.emit('background.wake', {})
+  await flushMicrotasks()
+  assert.equal(harness.native.running, true)
+  assert.equal(harness.badges.has('gateway-home'), false)
 })
