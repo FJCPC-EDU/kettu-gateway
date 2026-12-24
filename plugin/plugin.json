@@ -1,9 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kettu-model-router",
-  "displayName": "Kettu Model Router",
   "version": "0.1.0",
-  "description": "Local multi-provider AI model router and protocol-converting gateway for Kettu.",
+  "description": "Local multi-provider AI model router and protocol gateway.",
   "license": "MIT",
   "keywords": [
     "model-router",
@@ -18,11 +17,11 @@
   "locales": {
     "en": {
       "title": "Kettu Model Router",
-      "description": "Local multi-provider AI model router and protocol-converting gateway. Runs a local Go gateway binary on 127.0.0.1 and registers it as a Kettu model provider."
+      "description": "Local multi-provider AI model router and protocol gateway."
     },
     "zh-CN": {
       "title": "Kettu 模型路由网关",
-      "description": "本机多上游 AI 模型路由与协议转换网关。在 127.0.0.1 运行本机 Go 网关程序，并将其注册为 Kettu 模型服务商。"
+      "description": "本机多上游 AI 模型路由与协议转换网关。"
     }
   },
   "extensions": {
@@ -42,8 +41,8 @@
         "zh-CN": "Kettu 模型路由网关"
       },
       "description": {
-        "en": "Local multi-provider AI model router and protocol-converting gateway. Runs a local Go gateway on 127.0.0.1 and syncs its models into Kettu.",
-        "zh-CN": "本机多上游 AI 模型路由与协议转换网关。在 127.0.0.1 运行 Go 网关并将模型同步至 Kettu。"
+        "en": "Local multi-provider AI model router and protocol gateway.",
+        "zh-CN": "本机多上游 AI 模型路由与协议转换网关。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -79,26 +78,6 @@
             "platform": "win32",
             "arch": "x64",
             "path": "./sh.kettu/bin/kettu-model-router-win32-x64.exe"
-          },
-          {
-            "platform": "darwin",
-            "arch": "arm64",
-            "path": "./sh.kettu/bin/kettu-model-router-darwin-arm64"
-          },
-          {
-            "platform": "darwin",
-            "arch": "x64",
-            "path": "./sh.kettu/bin/kettu-model-router-darwin-x64"
-          },
-          {
-            "platform": "linux",
-            "arch": "x64",
-            "path": "./sh.kettu/bin/kettu-model-router-linux-x64"
-          },
-          {
-            "platform": "linux",
-            "arch": "arm64",
-            "path": "./sh.kettu/bin/kettu-model-router-linux-arm64"
           }
         ]
       },

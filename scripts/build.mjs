@@ -12,10 +12,6 @@ const manifestPath = path.join(pluginRoot, 'plugin.json')
 
 const TARGETS = [
   { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-model-router-win32-x64.exe' },
-  { platform: 'darwin', arch: 'arm64', goos: 'darwin', goarch: 'arm64', filename: 'kettu-model-router-darwin-arm64' },
-  { platform: 'darwin', arch: 'x64', goos: 'darwin', goarch: 'amd64', filename: 'kettu-model-router-darwin-x64' },
-  { platform: 'linux', arch: 'x64', goos: 'linux', goarch: 'amd64', filename: 'kettu-model-router-linux-x64' },
-  { platform: 'linux', arch: 'arm64', goos: 'linux', goarch: 'arm64', filename: 'kettu-model-router-linux-arm64' },
 ]
 
 function resolveGoBinary() {

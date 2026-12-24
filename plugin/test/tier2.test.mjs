@@ -115,6 +115,21 @@ test('manifest and icon meet Kettu plugin constraints', () => {
   assert.notEqual(fallbackView.kind, 'custom')
   assert.equal(fallbackView.page, undefined)
   assert.equal(fallbackView.pane, undefined)
+
+  // Verify native.programs only declares compliant targets (no bare darwin binary)
+  assert.ok(Array.isArray(ext.native?.programs) && ext.native.programs.length >= 1)
+  assert.deepEqual(ext.native.programs, [
+    {
+      platform: 'win32',
+      arch: 'x64',
+      path: './sh.kettu/bin/kettu-model-router-win32-x64.exe',
+    },
+  ])
+  for (const prog of ext.native.programs) {
+    if (prog.platform === 'darwin') {
+      assert.ok(prog.run && prog.run.endsWith('.app'), 'darwin program must bundle an .app archive with run')
+    }
+  }
 })
 
 test('bootstraps native gateway, updates status line, and forwards RPC requests via ui.message', async () => {
