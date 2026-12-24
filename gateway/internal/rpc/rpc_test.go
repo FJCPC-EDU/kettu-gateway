@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -485,5 +487,59 @@ func TestRPCExportInfoOAuthLogsStatsAndUpdateServerConflict(t *testing.T) {
 	resp = callRPC(t, srv, "gateway.updateServer", map[string]int{"port": 18426})
 	if resp.Error == nil || resp.Error.Code != types.CodeConflict || !strings.Contains(string(resp.Error.Data), "port_busy") {
 		t.Fatalf("expected conflict with port_busy, got %+v", resp.Error)
+	}
+}
+
+func TestRPCUpstreamsFetchIcon(t *testing.T) {
+	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R'}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/favicon.ico":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	srv := NewServer(Deps{
+		HTTPClient: ts.Client(),
+	}, &bytes.Buffer{})
+
+	// 1. Valid URL returns OK=true with base64 data URL.
+	resp := callRPC(t, srv, "upstreams.fetchIcon", types.FetchIconParams{URL: ts.URL + "/v1"})
+	if resp.Error != nil {
+		t.Fatalf("unexpected RPC error: %+v", resp.Error)
+	}
+	var got types.FetchIconResult
+	if err := json.Unmarshal(resp.Result, &got); err != nil {
+		t.Fatalf("unmarshal result: %v", err)
+	}
+	if !got.OK || !strings.HasPrefix(got.IconDataURL, "data:image/png;base64,") || got.SourceURL != ts.URL+"/favicon.ico" {
+		t.Fatalf("unexpected fetchIcon result: %+v", got)
+	}
+
+	// 2. Empty or non-http(s) URL returns -32602.
+	for _, bad := range []string{"", "ftp://example.com", "javascript:alert(1)", "not-a-url"} {
+		resp = callRPC(t, srv, "upstreams.fetchIcon", types.FetchIconParams{URL: bad})
+		if resp.Error == nil || resp.Error.Code != types.CodeInvalidParams {
+			t.Fatalf("url=%q: expected -32602, got %+v", bad, resp.Error)
+		}
+	}
+
+	// 3. Server with no icon returns normal JSON-RPC result { ok: false, detail: "..." } (no RPC error).
+	emptySrv := httptest.NewServer(http.NotFoundHandler())
+	defer emptySrv.Close()
+	resp = callRPC(t, srv, "upstreams.fetchIcon", types.FetchIconParams{URL: emptySrv.URL})
+	if resp.Error != nil {
+		t.Fatalf("expected non-fatal result when icon not found, got RPC error: %+v", resp.Error)
+	}
+	var failRes types.FetchIconResult
+	if err := json.Unmarshal(resp.Result, &failRes); err != nil {
+		t.Fatalf("unmarshal fail result: %v", err)
+	}
+	if failRes.OK || failRes.Detail == "" {
+		t.Fatalf("expected OK=false with detail, got %+v", failRes)
 	}
 }

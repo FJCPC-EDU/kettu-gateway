@@ -13,6 +13,8 @@ import (
 
 var (
 	reID          = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+	rePresetID    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	reIconDataURL = regexp.MustCompile(`^data:image/(?:png|x-icon|vnd\.microsoft\.icon|svg\+xml|webp|jpeg);base64,[A-Za-z0-9+/=]+$`)
 	reCORSOrigin  = regexp.MustCompile(`^https?://[^/]+$`)
 	reNoSpace     = regexp.MustCompile(`^\S+$`)
 	reHHMM        = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -22,6 +24,8 @@ var (
 	reUsageDay    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	reTargetShape = regexp.MustCompile(`^(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\S+|[a-z0-9][a-z0-9_-]{0,47}/\S+)$`)
 )
+
+const maxIconDataURLLen = 48 * 1024 // 48 KB limit to prevent config bloat
 
 // Validate checks cfg against docs/contracts/config-schema.json and rpc-protocol.md.
 // Call cfg.Normalize() before Validate so zero-value defaults are populated.
@@ -81,6 +85,20 @@ func Validate(cfg *types.Config) error {
 		case types.AuthAPIKey, types.AuthOAuthCopilot, types.AuthOAuthOpenAICodex, types.AuthOAuthGemini, types.AuthCLIClaude:
 		default:
 			add(p+".authType", fmt.Sprintf("unsupported authType %q", u.AuthType))
+		}
+
+		if u.PresetID != "" {
+			if !rePresetID.MatchString(u.PresetID) {
+				add(p+".presetId", "must match ^[a-z0-9][a-z0-9_-]{0,63}$")
+			}
+		}
+
+		if u.IconDataURL != "" {
+			if len(u.IconDataURL) > maxIconDataURLLen {
+				add(p+".iconDataUrl", fmt.Sprintf("length must be at most %d bytes", maxIconDataURLLen))
+			} else if !reIconDataURL.MatchString(u.IconDataURL) {
+				add(p+".iconDataUrl", "must be a valid data:image/<type>;base64,<data> URL")
+			}
 		}
 
 		protoCount := validateProtocols(u.Protocols, p+".protocols", add)
