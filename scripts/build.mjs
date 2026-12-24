@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const repoRoot = path.resolve(__dirname, '..')
+const pluginRoot = path.join(repoRoot, 'plugin')
+const gatewayRoot = path.join(repoRoot, 'gateway')
+const manifestPath = path.join(pluginRoot, 'plugin.json')
+
+const TARGETS = [
+  { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-model-router-win32-x64.exe' },
+  { platform: 'darwin', arch: 'arm64', goos: 'darwin', goarch: 'arm64', filename: 'kettu-model-router-darwin-arm64' },
+  { platform: 'darwin', arch: 'x64', goos: 'darwin', goarch: 'amd64', filename: 'kettu-model-router-darwin-x64' },
+  { platform: 'linux', arch: 'x64', goos: 'linux', goarch: 'amd64', filename: 'kettu-model-router-linux-x64' },
+  { platform: 'linux', arch: 'arm64', goos: 'linux', goarch: 'arm64', filename: 'kettu-model-router-linux-arm64' },
+]
+
+function resolveGoBinary() {
+  if (process.env.GO_BIN && fs.existsSync(process.env.GO_BIN)) {
+    return process.env.GO_BIN
+  }
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA
+    if (localAppData) {
+      const candidate = path.join(localAppData, 'Programs', 'Go', 'bin', 'go.exe')
+      if (fs.existsSync(candidate)) {
+        return candidate
+      }
+    }
+  }
+  return 'go'
+}
+
+function readManifest() {
+  const raw = fs.readFileSync(manifestPath, 'utf8')
+  return JSON.parse(raw)
+}
+
+function buildPluginJS() {
+  const buildScript = path.join(pluginRoot, 'src', 'build.mjs')
+  console.log('[build] Bundling plugin/sh.kettu/main.js ...')
+  execFileSync(process.execPath, [buildScript], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+  })
+}
+
+function buildGateway(targets, version) {
+  const goBin = resolveGoBinary()
+  const manifest = readManifest()
+  const declaredPrograms = manifest.extensions?.['sh.kettu']?.native?.programs || []
+  const declaredByKey = new Map(
+    declaredPrograms.map((p) => [`${p.platform}-${p.arch}`, p.path])
+  )
+
+  const ldflags = `-s -w -X main.Version=${version}`
+
+  for (const target of targets) {
+    const key = `${target.platform}-${target.arch}`
+    const relPath = declaredByKey.get(key)
+    if (!relPath) {
+      throw new Error(`Target ${key} is not declared in plugin/plugin.json native.programs`)
+    }
+    const expectedPath = `./sh.kettu/bin/${target.filename}`
+    if (relPath !== expectedPath) {
+      throw new Error(`Manifest path mismatch for ${key}: expected ${expectedPath}, got ${relPath}`)
+    }
+
+    const outPath = path.resolve(pluginRoot, relPath)
+    fs.mkdirSync(path.dirname(outPath), { recursive: true })
+
+    console.log(`[build] Building Go gateway for ${key} (${target.goos}/${target.goarch}) -> ${path.relative(repoRoot, outPath)}`)
+    execFileSync(
+      goBin,
+      ['build', '-trimpath', `-ldflags=${ldflags}`, '-o', outPath, './cmd/gateway'],
+      {
+        cwd: gatewayRoot,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          CGO_ENABLED: '0',
+          GOOS: target.goos,
+          GOARCH: target.goarch,
+        },
+      }
+    )
+
+    const stat = fs.statSync(outPath)
+    const mb = (stat.size / (1024 * 1024)).toFixed(2)
+    console.log(`[build] Output: ${path.relative(repoRoot, outPath)} (${mb} MB, ${stat.size} bytes)`)
+  }
+}
+
+function main() {
+  const args = new Set(process.argv.slice(2))
+  const buildAll = args.has('--all')
+  const manifest = readManifest()
+  const version = manifest.version || '0.1.0'
+
+  buildPluginJS()
+
+  let selected = TARGETS
+  if (!buildAll) {
+    const hostTarget = TARGETS.find(
+      (t) => t.platform === process.platform && t.arch === process.arch
+    )
+    if (!hostTarget) {
+      throw new Error(`Unsupported host platform/arch: ${process.platform}-${process.arch}. Pass --all to cross-compile.`)
+    }
+    selected = [hostTarget]
+  }
+
+  buildGateway(selected, version)
+  console.log('[build] Done.')
+}
+
+main()

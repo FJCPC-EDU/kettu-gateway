@@ -1,6 +1,7 @@
 # Go build output
 gateway/bin/
 gateway/dist/
+plugin/sh.kettu/bin/
 *.exe
 *.test
 *.out

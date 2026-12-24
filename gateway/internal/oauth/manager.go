@@ -689,6 +689,34 @@ func (m *Manager) Status(_ context.Context, flowID string) ([]types.OAuthFlowSum
 	return out, nil
 }
 
+// Close cancels all active OAuth flows and gracefully shuts down any temporary local callback servers.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	flows := make([]*oauthFlow, 0, len(m.flows))
+	for _, f := range m.flows {
+		flows = append(flows, f)
+	}
+	m.flows = make(map[string]*oauthFlow)
+	m.mu.Unlock()
+
+	for _, f := range flows {
+		f.mu.Lock()
+		cancel := f.cancel
+		srv := f.srv
+		f.cancel = nil
+		f.srv = nil
+		f.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if srv != nil {
+			shutCtx, done := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = srv.Shutdown(shutCtx)
+			done()
+		}
+	}
+}
+
 // Cancel terminates and discards a flow. Unknown flowIDs are not an error.
 func (m *Manager) Cancel(_ context.Context, flowID string) error {
 	m.mu.Lock()

@@ -230,7 +230,7 @@ func (s *Server) UpdateServer(ctx context.Context, params types.UpdateServerPara
 		newCORS = append([]string{}, (*params.CORSOrigins)...)
 	}
 
-	needRebind := running && (newPort != s.port || newLAN != s.lanEnabled)
+	needRebind := !running || newPort != s.port || newLAN != s.lanEnabled
 	var newLn net.Listener
 	if needRebind {
 		addr := fmt.Sprintf("%s:%d", listenHostFor(newLAN), newPort)
@@ -264,12 +264,16 @@ func (s *Server) UpdateServer(ctx context.Context, params types.UpdateServerPara
 	s.cors = newCORS
 
 	if needRebind && newLn != nil {
+		if tcpAddr, ok := newLn.Addr().(*net.TCPAddr); ok {
+			s.port = tcpAddr.Port
+		}
 		newSrv := &http.Server{
 			Handler:           s.Handler(),
 			ReadHeaderTimeout: 30 * time.Second,
 		}
 		s.listener = newLn
 		s.httpServer = newSrv
+		s.running = true
 		go func() {
 			_ = newSrv.Serve(newLn)
 		}()

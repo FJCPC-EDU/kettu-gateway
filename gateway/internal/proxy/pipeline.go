@@ -362,10 +362,13 @@ func (p *Pipeline) TryPassthrough(ctx context.Context, w http.ResponseWriter, re
 	}
 
 	snap := p.cfg.Snapshot()
-	// Check if at least the first candidate qualifies for passthrough.
-	firstCall, callErr := buildUpstreamCall(snap, decision.Candidates[0], req)
-	if callErr != nil || !p.passthrough.CanPassthrough(req, firstCall) {
-		return false, nil
+	// Only use fast-path passthrough when every candidate in the route decision supports it,
+	// so failing over to a cross-protocol or OAuth candidate falls back cleanly to Complete/Stream.
+	for _, cand := range decision.Candidates {
+		call, callErr := buildUpstreamCall(snap, cand, req)
+		if callErr != nil || !p.passthrough.CanPassthrough(req, call) {
+			return false, nil
+		}
 	}
 
 	var (
