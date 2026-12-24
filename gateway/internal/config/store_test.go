@@ -383,6 +383,86 @@ func TestStoreSnapshotIsolationAndConcurrency(t *testing.T) {
 	}
 }
 
+func TestUpstreamPresetIDAndIconDataURLValidationAndPersistence(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := config.NewStore(dir)
+	if err := store.Load(ctx); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	validIcon := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	res, err := store.SaveUpstream(ctx, types.Upstream{
+		ID:          "deepseek",
+		Name:        "DeepSeek",
+		Enabled:     true,
+		AuthType:    types.AuthAPIKey,
+		PresetID:    "deepseek",
+		IconDataURL: validIcon,
+		Protocols:   types.Protocols{Chat: "https://api.deepseek.com/v1"},
+		APIKey:      "sk-test-secret",
+	})
+	if err != nil {
+		t.Fatalf("SaveUpstream valid presetId/iconDataUrl: %v", err)
+	}
+	if res.Upstream.PresetID != "deepseek" || res.Upstream.IconDataURL != validIcon {
+		t.Fatalf("expected presetId & iconDataUrl preserved, got presetId=%q iconLen=%d", res.Upstream.PresetID, len(res.Upstream.IconDataURL))
+	}
+
+	// Reload from disk to verify persistence.
+	store2 := config.NewStore(dir)
+	if err := store2.Load(ctx); err != nil {
+		t.Fatalf("reload Load: %v", err)
+	}
+	snap := store2.Snapshot()
+	if len(snap.Upstreams) != 1 || snap.Upstreams[0].PresetID != "deepseek" || snap.Upstreams[0].IconDataURL != validIcon {
+		t.Fatalf("reloaded upstream lost presetId or iconDataUrl: %+v", snap.Upstreams)
+	}
+
+	// Invalid presetId (uppercase / invalid char / too long)
+	badPresets := []string{"OpenAI", "bad space", "-leading", strings.Repeat("a", 65)}
+	for _, p := range badPresets {
+		_, err := store.SaveUpstream(ctx, types.Upstream{
+			ID:        "bad-preset",
+			Name:      "Bad Preset",
+			Enabled:   true,
+			AuthType:  types.AuthAPIKey,
+			PresetID:  p,
+			Protocols: types.Protocols{Chat: "https://api.example.com/v1"},
+			APIKey:    "sk-test",
+		})
+		var verr *types.ValidationError
+		if !errors.As(err, &verr) {
+			t.Fatalf("presetId=%q: expected ValidationError, got %v", p, err)
+		}
+		assertHasIssuePath(t, verr, "upstreams[1].presetId")
+	}
+
+	// Invalid iconDataUrl (not data:image/, missing ;base64,, HTML mime, > 48 KB)
+	badIcons := []string{
+		"https://example.com/favicon.ico",
+		"data:text/html;base64,PGh0bWw+",
+		"data:image/png,notbase64",
+		"data:image/png;base64," + strings.Repeat("A", 48*1024),
+	}
+	for _, icon := range badIcons {
+		_, err := store.SaveUpstream(ctx, types.Upstream{
+			ID:          "bad-icon",
+			Name:        "Bad Icon",
+			Enabled:     true,
+			AuthType:    types.AuthAPIKey,
+			IconDataURL: icon,
+			Protocols:   types.Protocols{Chat: "https://api.example.com/v1"},
+			APIKey:      "sk-test",
+		})
+		var verr *types.ValidationError
+		if !errors.As(err, &verr) {
+			t.Fatalf("icon len=%d: expected ValidationError, got %v", len(icon), err)
+		}
+		assertHasIssuePath(t, verr, "upstreams[1].iconDataUrl")
+	}
+}
+
 func assertHasIssuePath(t *testing.T, verr *types.ValidationError, wantPath string) {
 	t.Helper()
 	for _, iss := range verr.Issues {

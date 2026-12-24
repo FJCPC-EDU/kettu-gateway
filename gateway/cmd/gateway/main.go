@@ -217,6 +217,7 @@ func newGatewayApp(ctx context.Context, dataDir string, rpcOut, stderr io.Writer
 		Logs:        logs,
 		Stats:       stats,
 		Server:      httpSrv,
+		HTTPClient:  httpClient,
 	}, rpcOut)
 
 	sink.Set(rpcSrv)

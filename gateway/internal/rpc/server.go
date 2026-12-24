@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sync"
 
 	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
@@ -27,6 +28,7 @@ type Deps struct {
 	Logs        types.LogBuffer
 	Stats       types.StatsReader
 	Server      types.ServerControl
+	HTTPClient  *http.Client
 }
 
 // Server implements the line-delimited JSON-RPC 2.0 control plane over stdin/stdout,
@@ -171,6 +173,8 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 		res, err = s.handleUpstreamsTest(ctx, params)
 	case "upstreams.fetchModels":
 		res, err = s.handleUpstreamsFetchModels(ctx, params)
+	case "upstreams.fetchIcon":
+		res, err = s.handleUpstreamsFetchIcon(ctx, params)
 
 	case "oauth.start":
 		res, err = s.handleOAuthStart(ctx, params)

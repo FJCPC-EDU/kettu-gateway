@@ -17,6 +17,7 @@ import (
 	"github.com/kettu-plugins/kettu-gateway/gateway/internal/obs"
 	"github.com/kettu-plugins/kettu-gateway/gateway/internal/proxy"
 	"github.com/kettu-plugins/kettu-gateway/gateway/internal/types"
+	"github.com/kettu-plugins/kettu-gateway/gateway/internal/upstream"
 )
 
 var (
@@ -387,6 +388,17 @@ func (s *Server) handleUpstreamsFetchModels(ctx context.Context, raw json.RawMes
 		Models: cleaned,
 		Source: source,
 	}, nil
+}
+
+func (s *Server) handleUpstreamsFetchIcon(ctx context.Context, raw json.RawMessage) (types.FetchIconResult, error) {
+	var params types.FetchIconParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return types.FetchIconResult{}, invalidParams("url", "invalid fetchIcon params: "+err.Error())
+	}
+	if _, err := upstream.ValidateIconURL(params.URL); err != nil {
+		return types.FetchIconResult{}, invalidParams("url", err.Error())
+	}
+	return upstream.FetchIcon(ctx, s.deps.HTTPClient, params.URL), nil
 }
 
 // --- §4 OAuth ---
