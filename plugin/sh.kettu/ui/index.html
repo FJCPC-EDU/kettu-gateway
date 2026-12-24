@@ -1,0 +1,2918 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kettu Model Router</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f6;
+  --surface-hover: #eaedf2;
+  --border: #e2e6ec;
+  --border-strong: #cdd4df;
+  --text: #111827;
+  --text-2: #4b5563;
+  --text-3: #6b7280;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --ok: #16a34a;
+  --ok-soft: rgba(22, 163, 74, 0.12);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --err: #dc2626;
+  --err-soft: rgba(220, 38, 38, 0.12);
+  --info: #0284c7;
+  --info-soft: rgba(2, 132, 199, 0.12);
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1016;
+    --surface: #151a22;
+    --surface-2: #1c222d;
+    --surface-hover: #242b38;
+    --border: #262e3d;
+    --border-strong: #374151;
+    --text: #f3f4f6;
+    --text-2: #9ca3af;
+    --text-3: #6b7280;
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --ok: #22c55e;
+    --ok-soft: rgba(34, 197, 94, 0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.16);
+    --err: #f87171;
+    --err-soft: rgba(248, 113, 113, 0.16);
+    --info: #38bdf8;
+    --info-soft: rgba(56, 189, 248, 0.16);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1016;
+  --surface: #151a22;
+  --surface-2: #1c222d;
+  --surface-hover: #242b38;
+  --border: #262e3d;
+  --border-strong: #374151;
+  --text: #f3f4f6;
+  --text-2: #9ca3af;
+  --text-3: #6b7280;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --ok: #22c55e;
+  --ok-soft: rgba(34, 197, 94, 0.16);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, 0.16);
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.16);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 13px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea {
+  font: inherit; color: inherit;
+}
+button { cursor: pointer; }
+code, pre, .mono { font-family: var(--mono); }
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+
+/* Top bar */
+.topbar {
+  position: sticky; top: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 18px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-logo {
+  width: 28px; height: 28px; border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent), #6366f1);
+  color: #fff; font-weight: 700; font-size: 13px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.brand-title { font-weight: 600; font-size: 14px; white-space: nowrap; }
+.topbar-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* Tabs */
+.nav {
+  display: flex; align-items: center; gap: 4px; padding: 0 18px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.nav-tab {
+  position: relative; border: 0; background: transparent; color: var(--text-2);
+  padding: 10px 12px; font-size: 13px; font-weight: 500; white-space: nowrap;
+  border-bottom: 2px solid transparent; transition: color .15s, border-color .15s;
+}
+.nav-tab:hover { color: var(--text); }
+.nav-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.nav-badge {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600;
+}
+.nav-tab.active .nav-badge { background: var(--accent-soft); color: var(--accent); }
+
+/* Main */
+.main { flex: 1; padding: 18px; max-width: 1280px; width: 100%; margin: 0 auto; }
+
+/* Mock banner */
+.mock-banner {
+  margin-bottom: 14px; padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--warn-soft); color: var(--warn); border: 1px solid rgba(217,119,6,0.28);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px;
+}
+
+/* Badges & Pills */
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  white-space: nowrap;
+}
+.badge-ok { background: var(--ok-soft); color: var(--ok); }
+.badge-warn { background: var(--warn-soft); color: var(--warn); }
+.badge-err { background: var(--err-soft); color: var(--err); }
+.badge-info { background: var(--info-soft); color: var(--info); }
+.badge-neutral { background: var(--surface-2); color: var(--text-2); }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: currentColor; }
+.code-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 8px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-family: var(--mono); font-size: 12px; color: var(--text);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  font-size: 12px; font-weight: 500; transition: background .12s, border-color .12s, opacity .12s;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { background: var(--surface-hover); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-danger { background: var(--err-soft); border-color: rgba(220,38,38,0.35); color: var(--err); }
+.btn-danger:hover:not(:disabled) { background: var(--err); color: #fff; }
+.btn-ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.btn-sm { padding: 4px 8px; font-size: 11px; }
+.btn-xs { padding: 2px 6px; font-size: 11px; }
+
+/* Cards & Grid */
+.grid { display: grid; gap: 14px; }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .grid-2, .grid-4 { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow);
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px; flex-wrap: wrap;
+}
+.card-title { font-size: 14px; font-weight: 600; margin: 0; }
+.card-sub { font-size: 12px; color: var(--text-2); margin: 2px 0 0; }
+
+.stat-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow);
+}
+.stat-label { font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.03em; }
+.stat-value { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.stat-meta { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+
+/* Forms */
+.form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 140px; }
+.field-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.field-hint { font-size: 11px; color: var(--text-3); }
+.input, .select, .textarea {
+  width: 100%; padding: 7px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  outline: none; transition: border-color .15s, box-shadow .15s;
+}
+.input:focus, .select:focus, .textarea:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.textarea { min-height: 76px; resize: vertical; }
+.input-sm, .select-sm { padding: 4px 8px; font-size: 12px; }
+
+/* Toggle switch */
+.switch {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;
+}
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch-track {
+  width: 34px; height: 19px; border-radius: 999px; background: var(--border-strong);
+  position: relative; transition: background .15s; flex-shrink: 0;
+}
+.switch-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 15px; height: 15px; border-radius: 50%; background: #fff;
+  transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+}
+.switch input:checked + .switch-track { background: var(--accent); }
+.switch input:checked + .switch-track::after { transform: translateX(15px); }
+
+/* Lists & Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { background: var(--surface-2); color: var(--text-2); font-weight: 600; font-size: 11px; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: var(--surface-hover); }
+
+.list-stack { display: flex; flex-direction: column; gap: 10px; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.divider { height: 1px; background: var(--border); margin: 12px 0; }
+
+/* Progress bar */
+.bar { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; width: 100%; min-width: 70px; }
+.bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .2s; }
+.bar-fill.warn { background: var(--warn); }
+.bar-fill.err { background: var(--err); }
+.bar-fill.ok { background: var(--ok); }
+
+/* Code block */
+.code-box {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px 12px;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.55;
+  overflow-x: auto; white-space: pre; margin: 0;
+}
+
+/* Modal / Drawer */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.modal {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: var(--shadow-lg);
+  width: 100%; max-width: 720px; max-height: 90vh;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.modal-sm { max-width: 480px; }
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 18px; border-bottom: 1px solid var(--border);
+}
+.modal-title { font-size: 15px; font-weight: 600; margin: 0; }
+.modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.modal-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface-2);
+}
+
+/* Alert / Guide box */
+.alert {
+  padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px;
+  border: 1px solid var(--border); background: var(--surface-2);
+}
+.alert-warn { background: var(--warn-soft); border-color: rgba(217,119,6,0.35); color: var(--text); }
+.alert-err { background: var(--err-soft); border-color: rgba(220,38,38,0.35); color: var(--err); }
+.alert-ok { background: var(--ok-soft); border-color: rgba(22,163,74,0.35); color: var(--text); }
+.alert-info { background: var(--info-soft); border-color: rgba(2,132,199,0.35); color: var(--text); }
+
+/* User code highlight */
+.user-code {
+  font-family: var(--mono); font-size: 26px; font-weight: 700; letter-spacing: 0.16em;
+  text-align: center; padding: 14px; border-radius: var(--radius);
+  background: var(--surface-2); border: 1px dashed var(--accent); color: var(--accent);
+}
+
+/* Empty state */
+.empty {
+  text-align: center; padding: 36px 16px; color: var(--text-2);
+  border: 1px dashed var(--border-strong); border-radius: var(--radius);
+}
+.empty-title { font-weight: 600; color: var(--text); margin-bottom: 4px; }
+
+/* Toast */
+.toast-wrap {
+  position: fixed; right: 16px; bottom: 16px; z-index: 90;
+  display: flex; flex-direction: column; gap: 8px; max-width: 380px;
+}
+.toast {
+  padding: 10px 14px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg); font-size: 12px; display: flex; align-items: center; gap: 8px;
+}
+.toast.ok { border-left: 3px solid var(--ok); }
+.toast.warn { border-left: 3px solid var(--warn); }
+.toast.err { border-left: 3px solid var(--err); }
+.toast.info { border-left: 3px solid var(--accent); }
+
+/* Preset chips */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
+}
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* Log row detail */
+.log-detail {
+  background: var(--surface-2); border-top: 1px solid var(--border);
+  padding: 10px 12px; font-size: 12px;
+}
+.sub-card {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 10px 12px; background: var(--surface-2);
+}
+.muted { color: var(--text-2); }
+.small { font-size: 11px; }
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mb-8 { margin-bottom: 8px; }
+.w-auto { width: auto; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(function () {
+  'use strict';
+
+  // Trusted Types: register a minimal default policy if supported, while still using pure DOM APIs.
+  if (typeof window.trustedTypes !== 'undefined' && window.trustedTypes.createPolicy) {
+    try {
+      if (!window.trustedTypes.defaultPolicy) {
+        window.trustedTypes.createPolicy('default', {
+          createHTML: function (s) { return String(s); },
+          createScript: function (s) { return String(s); },
+          createScriptURL: function (s) { return String(s); }
+        });
+      }
+    } catch (_) {
+      // Host may already have registered default policy.
+    }
+  }
+
+  // Pure DOM helper (DOM APIs only, zero inline event handlers -> 100% Trusted Types safe)
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    if (attrs) {
+      var keys = Object.keys(attrs);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = attrs[k];
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'className') {
+          el.className = v;
+        } else if (k === 'style' && typeof v === 'object') {
+          var sk = Object.keys(v);
+          for (var j = 0; j < sk.length; j++) el.style[sk[j]] = v[sk[j]];
+        } else if (k.slice(0, 2) === 'on' && typeof v === 'function') {
+          el.addEventListener(k.slice(2).toLowerCase(), v);
+        } else if (k === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) {
+          el.value = String(v);
+        } else if (k === 'checked' && tag === 'input') {
+          el.checked = Boolean(v);
+        } else if (k === 'disabled' || k === 'readOnly' || k === 'selected') {
+          el[k] = Boolean(v);
+        } else if (v === true) {
+          el.setAttribute(k, '');
+        } else {
+          el.setAttribute(k, String(v));
+        }
+      }
+    }
+    for (var c = 2; c < arguments.length; c++) {
+      appendChildSafe(el, arguments[c]);
+    }
+    return el;
+  }
+
+  function appendChildSafe(parent, child) {
+    if (child === null || child === undefined || child === false || child === true) return;
+    if (Array.isArray(child)) {
+      for (var i = 0; i < child.length; i++) appendChildSafe(parent, child[i]);
+    } else if (child instanceof Node) {
+      parent.appendChild(child);
+    } else {
+      parent.appendChild(document.createTextNode(String(child)));
+    }
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  // ==================== i18n ====================
+  var I18N = {
+    'zh-CN': {
+      appTitle: 'Kettu Model Router',
+      running: '运行中',
+      stopped: '已停止',
+      port: '端口',
+      activeReq: '活跃请求',
+      refresh: '刷新',
+      theme: '主题',
+      langSwitch: 'EN',
+      mockBanner: '离线预览模式（未检测到 Kettu 宿主，当前使用内置模拟网关数据）',
+      tabOverview: '概览与接入',
+      tabUpstreams: '上游与订阅',
+      tabGroups: '路由组与规则',
+      tabKeys: '网关密钥',
+      tabLogs: '日志与统计',
+      statRequests: '请求数',
+      statErrors: '错误数',
+      statTokens: 'Token 用量',
+      statLatency: '平均延迟',
+      winHour: '近 1 小时',
+      winDay: '今日',
+      winAll: '全部',
+      gatewayService: '网关监听与局域网共享',
+      gatewayServiceSub: '热切换端口、局域网监听与 CORS，无需重启网关进程',
+      listenAddr: '监听地址',
+      portLabel: '监听端口 (1024-65535)',
+      lanToggle: '允许局域网访问 (0.0.0.0)',
+      corsLabel: 'CORS 允许来源（逗号分隔，留空禁用）',
+      applyServer: '应用监听配置',
+      lanEndpoints: '本机与局域网接入地址',
+      copy: '复制',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动复制',
+      clientExamples: '客户端环境变量示例',
+      kettuConnect: '一键接入 Kettu 供应商',
+      kettuConnectSub: '将本地网关直接注册到 Kettu 模型供应商，或复制导入链接给其他设备',
+      protocol: '协议',
+      syncProvider: '同步注册到 Kettu 供应商',
+      copyImportLink: '复制 kettu:// 导入链接',
+      openImportHelp: '导入链接包含内部 loopback key，请勿泄露。',
+      setupGuideTitle: '需要完成插件设置后自动同步',
+      setupLoopbackDesc: '内部 loopback key 已复制到剪贴板。请前往 Kettu「插件设置 → Kettu Model Router」将其粘贴到 loopbackKey（密钥）并保存，保存后本页将自动完成同步。',
+      setupOriginDesc: '请前往 Kettu「插件设置 → Kettu Model Router」，将下方网关来源地址填入 gatewayOrigin 并保存，保存后点击重新同步。',
+      retrySync: '重新同步',
+      addApiUpstream: '新增 API Key 上游',
+      importFromKettu: '从 Kettu 供应商导入草稿',
+      discoverLocalCli: '扫描本机 CLI 凭证',
+      oauthSection: '订阅账号登录中转',
+      oauthSectionSub: '支持 GitHub Copilot、ChatGPT / Codex、Gemini 订阅 OAuth 登录或一键导入本机 CLI 凭证',
+      oauthCopilot: 'GitHub Copilot 登录',
+      oauthCodex: 'ChatGPT / Codex 登录',
+      oauthGemini: 'Google Gemini 登录',
+      localDiscoverTitle: '本机发现的 CLI 凭证',
+      importNow: '一键导入',
+      notImportable: '不可导入',
+      noUpstreams: '暂无上游供应商',
+      noUpstreamsDesc: '点击上方按钮添加 API Key 供应商、从 Kettu 导入草稿或登录订阅账号。',
+      edit: '编辑',
+      del: '删除',
+      test: '测活',
+      fetchModels: '拉取模型',
+      enabled: '已启用',
+      disabled: '已停用',
+      modelsCount: '模型',
+      accountsCount: '账号',
+      strategy: '策略',
+      addGroup: '新建路由组',
+      noGroups: '暂无路由组',
+      noGroupsDesc: '路由组可将多个上游模型聚合为 group/<id>，支持故障转移、负载均衡与条件路由规则。',
+      members: '成员列表',
+      rules: '条件规则',
+      sticky: '会话粘性',
+      cooldownSec: '冷却时间(秒)',
+      healthy: '健康',
+      cooling: '冷却中',
+      unhealthy: '异常',
+      createKey: '创建网关密钥',
+      noKeys: '暂无网关密钥',
+      keyPrefix: '密钥前缀',
+      allowedModels: '允许模型',
+      limits: '限流 / 日配额',
+      usedToday: '今日已用',
+      lastUsed: '最近使用',
+      revoke: '撤销',
+      internalProtected: '内部保留',
+      keyCreatedTitle: '密钥已生成（仅展示一次）',
+      keyCreatedWarn: '明文密钥仅在此处显示一次，关闭后无法再次查看，请立即妥善保存。',
+      logsTitle: '实时路由日志',
+      logsSub: '最多保留最近 200 条请求记录，支持按级别、类型与关键字筛选',
+      autoFollow: '实时推送',
+      allLevels: '全部级别',
+      allKinds: '全部类型',
+      searchPlaceholder: '搜索模型、请求 ID、消息…',
+      statsBreakdown: '用量统计明细',
+      byModel: '按模型',
+      byUpstream: '按上游',
+      byKey: '按密钥',
+      noLogs: '暂无日志记录',
+      save: '保存',
+      cancel: '取消',
+      close: '关闭',
+      confirm: '确认',
+      deleteConfirm: '确认删除？此操作不可撤销。',
+      revokeConfirm: '确认撤销该网关密钥？撤销后使用该密钥的客户端将立即收到 401。',
+      presetQuickFill: '常用预设快捷填充',
+      upstreamId: '上游 ID',
+      upstreamName: '显示名称',
+      authType: '鉴权类型',
+      apiKeyLabel: 'API Key',
+      apiKeyKeepHint: '已配置（留空不覆盖；点击清空可移除）',
+      clearKey: '清空 Key',
+      endpoints: '协议端点根地址',
+      extraHeaders: '自定义请求头 (JSON 对象)',
+      modelsList: '模型列表',
+      addModel: '添加模型',
+      modelId: '上游模型 ID',
+      modelAlias: '对外别名 (可选)',
+      contextWindow: '上下文',
+      reasoning: '推理',
+      accountsPool: '账号池',
+      accountLabel: '账号标签',
+      weight: '权重',
+      oauthModalTitle: 'OAuth 订阅授权',
+      oauthWaiting: '等待浏览器完成授权…',
+      oauthOpenBrowser: '在浏览器打开授权页',
+      oauthCopyCode: '复制授权码',
+      oauthCopyUrl: '复制链接',
+      oauthSuccess: '授权成功，账号已加入上游账号池！',
+      oauthCancelFlow: '取消授权',
+      groupId: '路由组 ID（对外为 group/<id>）',
+      groupName: '路由组名称',
+      addMember: '添加成员',
+      addRule: '添加规则',
+      targetPlaceholder: 'upstream/model 或 group/id 或 auto/model',
+      ruleAction: '动作',
+      actionPrefer: '优先 (prefer)',
+      actionPause: '跳过 (pause)',
+      condMinTokens: '最小输入 Token',
+      condHasImages: '包含图片',
+      condReasoning: '要求推理',
+      condModelPattern: '模型通配符',
+      condSystemRegex: 'System 正则 (RE2)',
+      condTimeRange: '时段 (HH:MM-HH:MM)',
+      condDays: '星期 (0=日..6=六)',
+      any: '不限',
+      yes: '是',
+      no: '否',
+      keyName: '密钥名称',
+      allowedModelsHint: '每行一个或逗号分隔，* 表示全部模型',
+      rpmLimit: '每分钟请求上限 (RPM，留空不限)',
+      dailyTokenLimit: '每日 Token 上限 (留空不限)',
+      unlimited: '不限',
+      never: '从未',
+      testing: '测活中…',
+      fetching: '拉取中…',
+      saving: '保存中…',
+      saved: '已保存',
+      deleted: '已删除',
+      testOk: '测活成功',
+      testFail: '测活失败',
+      fetchedModels: '已拉取模型',
+      syncedProvider: '已同步注册 Kettu 供应商',
+      kettuDraftsTitle: '从 Kettu 已有供应商导入',
+      kettuDraftsEmpty: '未发现可导入的 Kettu 供应商（本插件注册的供应商已自动排除）。',
+      useDraft: '填入表单'
+    },
+    'en': {
+      appTitle: 'Kettu Model Router',
+      running: 'Running',
+      stopped: 'Stopped',
+      port: 'Port',
+      activeReq: 'Active',
+      refresh: 'Refresh',
+      theme: 'Theme',
+      langSwitch: '中文',
+      mockBanner: 'Offline preview mode (Kettu host not detected, using built-in mock gateway)',
+      tabOverview: 'Overview & Kettu',
+      tabUpstreams: 'Upstreams & OAuth',
+      tabGroups: 'Groups & Rules',
+      tabKeys: 'Gateway Keys',
+      tabLogs: 'Logs & Stats',
+      statRequests: 'Requests',
+      statErrors: 'Errors',
+      statTokens: 'Tokens',
+      statLatency: 'Avg Latency',
+      winHour: '1 Hour',
+      winDay: 'Today',
+      winAll: 'All Time',
+      gatewayService: 'Listener & LAN Sharing',
+      gatewayServiceSub: 'Hot-switch port, LAN binding and CORS without restarting the gateway',
+      listenAddr: 'Listen',
+      portLabel: 'Port (1024-65535)',
+      lanToggle: 'Enable LAN Sharing (0.0.0.0)',
+      corsLabel: 'CORS Origins (comma-separated, empty to disable)',
+      applyServer: 'Apply Server Settings',
+      lanEndpoints: 'Local & LAN Endpoints',
+      copy: 'Copy',
+      copied: 'Copied',
+      copyFailed: 'Copy failed',
+      clientExamples: 'Client Environment Examples',
+      kettuConnect: 'One-Click Kettu Provider Sync',
+      kettuConnectSub: 'Register this gateway as a Kettu model provider or copy import links for other devices',
+      protocol: 'Protocol',
+      syncProvider: 'Sync to Kettu Provider',
+      copyImportLink: 'Copy kettu:// Import Link',
+      openImportHelp: 'Import link contains the internal loopback key. Keep it private.',
+      setupGuideTitle: 'Complete Plugin Settings to Finish Sync',
+      setupLoopbackDesc: 'The internal loopback key has been copied. Paste it into Kettu Plugin Settings -> Kettu Model Router -> loopbackKey and save; sync will resume automatically.',
+      setupOriginDesc: 'Add the gateway origin below to Kettu Plugin Settings -> Kettu Model Router -> gatewayOrigin, save, and click Retry Sync.',
+      retrySync: 'Retry Sync',
+      addApiUpstream: 'Add API Key Upstream',
+      importFromKettu: 'Import Draft from Kettu',
+      discoverLocalCli: 'Scan Local CLI Credentials',
+      oauthSection: 'Subscription OAuth Relay',
+      oauthSectionSub: 'Sign in with GitHub Copilot, ChatGPT / Codex, or Google Gemini, or import local CLI credentials',
+      oauthCopilot: 'GitHub Copilot Sign-In',
+      oauthCodex: 'ChatGPT / Codex Sign-In',
+      oauthGemini: 'Google Gemini Sign-In',
+      localDiscoverTitle: 'Discovered Local CLI Credentials',
+      importNow: 'Import',
+      notImportable: 'Not importable',
+      noUpstreams: 'No upstreams configured',
+      noUpstreamsDesc: 'Add an API Key provider, import a draft from Kettu, or sign in with a subscription account.',
+      edit: 'Edit',
+      del: 'Delete',
+      test: 'Test',
+      fetchModels: 'Fetch Models',
+      enabled: 'Enabled',
+      disabled: 'Disabled',
+      modelsCount: 'Models',
+      accountsCount: 'Accounts',
+      strategy: 'Strategy',
+      addGroup: 'New Route Group',
+      noGroups: 'No route groups',
+      noGroupsDesc: 'Aggregate upstream models into group/<id> with failover, load balancing and conditional rules.',
+      members: 'Members',
+      rules: 'Rules',
+      sticky: 'Sticky',
+      cooldownSec: 'Cooldown (s)',
+      healthy: 'Healthy',
+      cooling: 'Cooling',
+      unhealthy: 'Error',
+      createKey: 'Create Gateway Key',
+      noKeys: 'No gateway keys',
+      keyPrefix: 'Prefix',
+      allowedModels: 'Allowed Models',
+      limits: 'RPM / Daily Limit',
+      usedToday: 'Used Today',
+      lastUsed: 'Last Used',
+      revoke: 'Revoke',
+      internalProtected: 'Internal',
+      keyCreatedTitle: 'Gateway Key Created (Shown Once)',
+      keyCreatedWarn: 'This plaintext key is shown only once. Copy and store it securely now.',
+      logsTitle: 'Live Route Logs',
+      logsSub: 'Retains the latest 200 entries with level, kind and keyword filters',
+      autoFollow: 'Live Stream',
+      allLevels: 'All Levels',
+      allKinds: 'All Kinds',
+      searchPlaceholder: 'Search model, requestId, message...',
+      statsBreakdown: 'Usage Breakdown',
+      byModel: 'By Model',
+      byUpstream: 'By Upstream',
+      byKey: 'By Key',
+      noLogs: 'No log entries yet',
+      save: 'Save',
+      cancel: 'Cancel',
+      close: 'Close',
+      confirm: 'Confirm',
+      deleteConfirm: 'Confirm delete? This cannot be undone.',
+      revokeConfirm: 'Revoke this gateway key? Clients using it will immediately receive 401.',
+      presetQuickFill: 'Quick Presets',
+      upstreamId: 'Upstream ID',
+      upstreamName: 'Display Name',
+      authType: 'Auth Type',
+      apiKeyLabel: 'API Key',
+      apiKeyKeepHint: 'Configured (leave blank to keep; click Clear to remove)',
+      clearKey: 'Clear Key',
+      endpoints: 'Protocol Base URLs',
+      extraHeaders: 'Extra Headers (JSON Object)',
+      modelsList: 'Models',
+      addModel: 'Add Model',
+      modelId: 'Upstream Model ID',
+      modelAlias: 'Public Alias (optional)',
+      contextWindow: 'Context',
+      reasoning: 'Reasoning',
+      accountsPool: 'Account Pool',
+      accountLabel: 'Account Label',
+      weight: 'Weight',
+      oauthModalTitle: 'Subscription OAuth',
+      oauthWaiting: 'Waiting for browser authorization...',
+      oauthOpenBrowser: 'Open Authorization Page',
+      oauthCopyCode: 'Copy Code',
+      oauthCopyUrl: 'Copy URL',
+      oauthSuccess: 'Authorized! Account added to pool.',
+      oauthCancelFlow: 'Cancel Flow',
+      groupId: 'Group ID (exposed as group/<id>)',
+      groupName: 'Group Name',
+      addMember: 'Add Member',
+      addRule: 'Add Rule',
+      targetPlaceholder: 'upstream/model or group/id or auto/model',
+      ruleAction: 'Action',
+      actionPrefer: 'Prefer',
+      actionPause: 'Pause',
+      condMinTokens: 'Min Input Tokens',
+      condHasImages: 'Has Images',
+      condReasoning: 'Reasoning',
+      condModelPattern: 'Model Pattern',
+      condSystemRegex: 'System Regex (RE2)',
+      condTimeRange: 'Time Range (HH:MM-HH:MM)',
+      condDays: 'Days (0=Sun..6=Sat)',
+      any: 'Any',
+      yes: 'Yes',
+      no: 'No',
+      keyName: 'Key Name',
+      allowedModelsHint: 'One per line or comma-separated; * for all models',
+      rpmLimit: 'RPM Limit (empty = unlimited)',
+      dailyTokenLimit: 'Daily Token Limit (empty = unlimited)',
+      unlimited: 'Unlimited',
+      never: 'Never',
+      testing: 'Testing...',
+      fetching: 'Fetching...',
+      saving: 'Saving...',
+      saved: 'Saved',
+      deleted: 'Deleted',
+      testOk: 'Healthy',
+      testFail: 'Failed',
+      fetchedModels: 'Models fetched',
+      syncedProvider: 'Synced Kettu provider',
+      kettuDraftsTitle: 'Import from Kettu Providers',
+      kettuDraftsEmpty: 'No importable Kettu providers found.',
+      useDraft: 'Use Draft'
+    }
+  };
+
+  function detectLang() {
+    var loc = (typeof window.kettu !== 'undefined' && window.kettu && window.kettu.locale)
+      ? window.kettu.locale
+      : (navigator.language || 'zh-CN');
+    return String(loc).toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en';
+  }
+
+  // ==================== Built-in Presets ====================
+  var PRESETS = [
+    { id: 'openai', name: 'OpenAI', protocols: { chat: 'https://api.openai.com/v1', responses: 'https://api.openai.com/v1' }, models: [{ id: 'gpt-5.2', contextWindow: 400000, reasoning: true }, { id: 'gpt-4o', contextWindow: 128000, reasoning: false }] },
+    { id: 'anthropic', name: 'Anthropic', protocols: { anthropic: 'https://api.anthropic.com' }, models: [{ id: 'claude-opus-4-6', contextWindow: 200000, reasoning: true }, { id: 'claude-sonnet-4-6', contextWindow: 200000, reasoning: true }] },
+    { id: 'gemini', name: 'Google Gemini', protocols: { gemini: 'https://generativelanguage.googleapis.com/v1beta' }, models: [{ id: 'gemini-2.5-pro', contextWindow: 1048576, reasoning: true }, { id: 'gemini-2.5-flash', contextWindow: 1048576, reasoning: true }] },
+    { id: 'deepseek', name: 'DeepSeek', protocols: { chat: 'https://api.deepseek.com/v1' }, models: [{ id: 'deepseek-chat', contextWindow: 128000, reasoning: false }, { id: 'deepseek-reasoner', contextWindow: 128000, reasoning: true }] },
+    { id: 'moonshot', name: 'Moonshot Kimi', protocols: { chat: 'https://api.moonshot.cn/v1' }, models: [{ id: 'kimi-k2', contextWindow: 128000, reasoning: false }] },
+    { id: 'zhipu', name: 'Zhipu GLM', protocols: { chat: 'https://open.bigmodel.cn/api/paas/v4' }, models: [{ id: 'glm-4.5', contextWindow: 128000, reasoning: true }] },
+    { id: 'qwen', name: 'Qwen', protocols: { chat: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }, models: [{ id: 'qwen3-coder-plus', contextWindow: 256000, reasoning: true }] },
+    { id: 'openrouter', name: 'OpenRouter', protocols: { chat: 'https://openrouter.ai/api/v1' }, models: [{ id: 'anthropic/claude-opus-4-6', alias: 'claude-opus-4-6', contextWindow: 200000, reasoning: true }] },
+    { id: 'ollama', name: 'Ollama Local', protocols: { chat: 'http://127.0.0.1:11434/v1' }, models: [{ id: 'qwen2.5-coder:32b', contextWindow: 32768, reasoning: false }] },
+    { id: 'custom', name: 'Custom URL', protocols: { chat: 'https://api.example.com/v1' }, models: [] }
+  ];
+
+  // ==================== Mock Bridge for Standalone Browser Preview ====================
+  function createMockBridge() {
+    var listeners = [];
+    var now = Date.now();
+    var mockState = {
+      status: {
+        running: true, version: '0.1.0-preview', startedAt: now - 3721000,
+        port: 18425, lanEnabled: false, listenHost: '127.0.0.1',
+        lanAddresses: ['192.168.1.23', '10.0.0.15'],
+        baseUrl: 'http://127.0.0.1:18425', corsOrigins: [],
+        activeRequests: 1, uptimeSec: 3721
+      },
+      upstreams: [
+        {
+          id: 'openai', name: 'OpenAI', enabled: true, authType: 'api_key',
+          protocols: { chat: 'https://api.openai.com/v1', responses: 'https://api.openai.com/v1' },
+          apiKey: '***', extraHeaders: {},
+          models: [
+            { id: 'gpt-5.2', alias: 'gpt', contextWindow: 400000, reasoning: true },
+            { id: 'gpt-4o-mini', contextWindow: 128000, reasoning: false }
+          ],
+          accounts: [], accountStrategy: 'smart'
+        },
+        {
+          id: 'codex', name: 'ChatGPT Subscription', enabled: true, authType: 'oauth_openai_codex',
+          extraHeaders: {},
+          models: [{ id: 'gpt-5.2-codex', contextWindow: 400000, reasoning: true }],
+          accounts: [
+            {
+              id: 'plus', label: 'plus@example.com', enabled: true, weight: 1,
+              tokenData: { accessToken: '***', refreshToken: '***', accountId: 'acct_demo01', source: 'browser_pkce' },
+              expiresAt: now + 86400000,
+              quotaInfo: { plan: 'plus', windows: [{ name: '5h', usedPercent: 62, resetsAt: now + 7200000 }, { name: '7d', usedPercent: 28, resetsAt: now + 345600000 }] }
+            }
+          ],
+          accountStrategy: 'smart'
+        }
+      ],
+      groups: [
+        {
+          id: 'main', name: 'Main Group', enabled: true, strategy: 'smart', sticky: 'session', cooldownSec: 60,
+          members: [
+            { target: 'codex/gpt-5.2-codex', weight: 2, enabled: true },
+            { target: 'openai/gpt', weight: 1, enabled: true }
+          ],
+          rules: [
+            { id: 'long-ctx', enabled: true, match: { minTokens: 200000, reasoning: true }, action: 'prefer', target: 'openai/gpt' }
+          ]
+        }
+      ],
+      groupStates: {
+        main: {
+          memberStates: {
+            'codex/gpt-5.2-codex': { cooldownUntil: 0, lastLatencyMs: 412, lastError: '', healthy: true },
+            'openai/gpt': { cooldownUntil: 0, lastLatencyMs: 685, lastError: '', healthy: true }
+          }
+        }
+      },
+      keys: [
+        {
+          id: 'internal', name: 'Kettu loopback', prefix: 'sk-kmr-a1b2c3',
+          keyHash: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          plainHint: '9f2a', enabled: true, allowedModels: ['*'], usedTokensToday: 128400, lastUsedAt: now - 45000
+        },
+        {
+          id: 'mobile-dev', name: 'LAN Mobile Client', prefix: 'sk-kmr-99ef12',
+          keyHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+          plainHint: '4c8d', enabled: true, allowedModels: ['group/main', 'openai/gpt'],
+          rpmLimit: 30, dailyTokenLimit: 500000, usedTokensToday: 84200, lastUsedAt: now - 310000
+        }
+      ],
+      logs: [
+        {
+          id: 'l-1042', ts: now - 15000, level: 'info', kind: 'route', requestId: 'req-8a1f',
+          model: 'group/main', inProtocol: 'anthropic', outProtocol: 'responses', latencyMs: 812,
+          tokens: { input: 1820, output: 640, cacheRead: 200, cacheWrite: 0, total: 2660 },
+          decision: {
+            selected: 'codex/gpt-5.2-codex',
+            attempts: [{ target: 'codex/gpt-5.2-codex', accountId: 'plus', status: 200, latencyMs: 812, error: '', outcome: 'ok' }]
+          },
+          message: 'Routed via smart strategy'
+        },
+        {
+          id: 'l-1041', ts: now - 92000, level: 'warn', kind: 'failover', requestId: 'req-7b02',
+          model: 'group/main', inProtocol: 'anthropic', outProtocol: 'chat', latencyMs: 1420,
+          tokens: { input: 3400, output: 910, cacheRead: 0, cacheWrite: 0, total: 4310 },
+          decision: {
+            selected: 'openai/gpt',
+            attempts: [
+              { target: 'codex/gpt-5.2-codex', accountId: 'plus', status: 429, latencyMs: 318, error: 'rate limited', outcome: 'cooldown' },
+              { target: 'openai/gpt', accountId: '', status: 200, latencyMs: 1102, error: '', outcome: 'ok' }
+            ]
+          },
+          message: 'Failover to openai/gpt after 429'
+        }
+      ],
+      flows: {}
+    };
+
+    function emit(msg) {
+      setTimeout(function () {
+        for (var i = 0; i < listeners.length; i++) listeners[i](msg);
+      }, 20);
+    }
+
+    function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+    function randHex(len) {
+      var chars = '0123456789abcdefghijklmnopqrstuvwxyz';
+      var s = '';
+      for (var i = 0; i < len; i++) s += chars[Math.floor(Math.random() * chars.length)];
+      return s;
+    }
+
+    return {
+      isMock: true,
+      locale: detectLang(),
+      theme: { mode: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', tokens: {} },
+      onMessage: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (x) { return x !== fn; }); }; },
+      onTheme: function () { return function () {}; },
+      onLocale: function () { return function () {}; },
+      postMessage: function (msg) {
+        if (!msg || msg.type !== 'rpc') return;
+        var reqId = msg.reqId;
+        var method = msg.method;
+        var p = msg.params || {};
+        function ok(res) { emit({ type: 'rpc.result', reqId: reqId, ok: true, result: deepClone(res) }); }
+        function fail(code, message, data) { emit({ type: 'rpc.result', reqId: reqId, ok: false, error: { code: code, message: message, data: data } }); }
+
+        try {
+          if (method === 'gateway.status') return ok(mockState.status);
+          if (method === 'gateway.updateServer') {
+            if (p.port !== undefined) {
+              if (p.port < 1024 || p.port > 65535) return fail(-32602, 'port must be 1024..65535', { field: 'port' });
+              mockState.status.port = p.port;
+              mockState.status.baseUrl = 'http://127.0.0.1:' + p.port;
+            }
+            if (p.lanEnabled !== undefined) {
+              mockState.status.lanEnabled = Boolean(p.lanEnabled);
+              mockState.status.listenHost = mockState.status.lanEnabled ? '0.0.0.0' : '127.0.0.1';
+            }
+            if (p.corsOrigins !== undefined) mockState.status.corsOrigins = p.corsOrigins;
+            emit({ type: 'event', event: 'gateway.state', data: deepClone(mockState.status) });
+            return ok(mockState.status);
+          }
+          if (method === 'upstreams.list') return ok({ upstreams: mockState.upstreams });
+          if (method === 'upstreams.save') {
+            var idx = mockState.upstreams.findIndex(function (u) { return u.id === p.id; });
+            var saved = deepClone(p);
+            if (saved.apiKey && saved.apiKey !== '') saved.apiKey = '***';
+            else delete saved.apiKey;
+            var created = idx < 0;
+            if (created) mockState.upstreams.push(saved);
+            else mockState.upstreams[idx] = saved;
+            emit({ type: 'event', event: 'gateway.state', data: deepClone(mockState.status) });
+            return ok({ upstream: saved, created: created });
+          }
+          if (method === 'upstreams.delete') {
+            var refs = mockState.groups.filter(function (g) {
+              return g.members.some(function (m) { return m.target.indexOf(p.id + '/') === 0; }) ||
+                g.rules.some(function (r) { return r.target.indexOf(p.id + '/') === 0; });
+            }).map(function (g) { return g.id; });
+            if (refs.length) return fail(-32001, 'Upstream is referenced by groups: ' + refs.join(', '), { referencedBy: refs });
+            mockState.upstreams = mockState.upstreams.filter(function (u) { return u.id !== p.id; });
+            return ok({ deleted: true });
+          }
+          if (method === 'upstreams.test') {
+            var u = mockState.upstreams.find(function (x) { return x.id === p.id; });
+            if (!u) return fail(-32002, 'Upstream not found');
+            var prot = u.protocols ? Object.keys(u.protocols)[0] : 'responses';
+            return ok({ ok: true, latencyMs: 280 + Math.floor(Math.random() * 220), protocol: prot || 'chat', accountId: p.accountId || '', model: (u.models[0] && u.models[0].id) || 'gpt-5.2', status: 200, detail: 'ok' });
+          }
+          if (method === 'upstreams.fetchModels') {
+            var uf = mockState.upstreams.find(function (x) { return x.id === p.id; });
+            if (!uf) return fail(-32002, 'Upstream not found');
+            var list = uf.authType === 'api_key'
+              ? [{ id: 'gpt-5.2', contextWindow: 400000, reasoning: true }, { id: 'gpt-4.1', contextWindow: 1000000, reasoning: false }, { id: 'o4-mini', contextWindow: 200000, reasoning: true }]
+              : [{ id: 'gpt-5.2-codex', contextWindow: 400000, reasoning: true }];
+            return ok({ models: list, source: uf.authType === 'api_key' ? 'upstream' : 'builtin' });
+          }
+          if (method === 'oauth.discoverLocal') {
+            return ok({
+              found: [
+                { authType: 'oauth_openai_codex', path: '~/.codex/auth.json', label: 'plus@example.com', plan: 'plus', expiresAt: Date.now() + 86400000, importable: true },
+                { authType: 'cli_claude', path: '~/.claude/.credentials.json', label: 'Claude Code', importable: true },
+                { authType: 'oauth_gemini', path: '~/.gemini/oauth_creds.json', label: 'Gemini CLI', importable: false, reason: 'no_credential_file' }
+              ]
+            });
+          }
+          if (method === 'oauth.start') {
+            var flowId = 'f-' + randHex(8);
+            var kind = p.path ? 'local_import' : (p.authType === 'oauth_copilot' ? 'device_code' : 'browser_pkce');
+            var flow = {
+              flowId: flowId, kind: kind, upstreamId: p.upstreamId || 'sub-' + randHex(4),
+              authType: p.authType || 'oauth_copilot', state: 'pending', startedAt: Date.now(), expiresIn: 900, interval: 2,
+              userCode: kind === 'device_code' ? 'KMR4-9A2B' : undefined,
+              verificationUri: kind === 'device_code' ? 'https://github.com/login/device' : undefined,
+              authUrl: kind === 'browser_pkce' ? 'https://auth.example.com/oauth/authorize?state=' + flowId : undefined
+            };
+            mockState.flows[flowId] = flow;
+            setTimeout(function () {
+              if (!mockState.flows[flowId] || mockState.flows[flowId].state !== 'pending') return;
+              flow.state = 'completed';
+              var targetU = mockState.upstreams.find(function (x) { return x.id === flow.upstreamId; });
+              var acc = { id: 'acc-' + randHex(4), label: p.label || (flow.authType + '@mock'), enabled: true, weight: 1, tokenData: { accessToken: '***', source: kind }, expiresAt: Date.now() + 86400000 };
+              if (!targetU) {
+                targetU = { id: flow.upstreamId, name: p.label || flow.authType, enabled: true, authType: flow.authType, extraHeaders: {}, models: [{ id: 'gpt-5.2-codex', reasoning: true }], accounts: [acc], accountStrategy: 'smart' };
+                mockState.upstreams.push(targetU);
+              } else {
+                targetU.accounts.push(acc);
+              }
+              flow.accountId = acc.id;
+              flow.account = acc;
+              emit({ type: 'event', event: 'oauth.completed', data: { flowId: flowId, upstreamId: flow.upstreamId, accountId: acc.id, state: 'completed' } });
+            }, kind === 'local_import' ? 400 : 2800);
+            return ok(flow);
+          }
+          if (method === 'oauth.poll') {
+            var fl = mockState.flows[p.flowId];
+            if (!fl) return fail(-32002, 'Flow not found');
+            return ok(fl);
+          }
+          if (method === 'oauth.cancel') {
+            if (mockState.flows[p.flowId]) mockState.flows[p.flowId].state = 'failed';
+            return ok({ cancelled: true });
+          }
+          if (method === 'groups.list') return ok({ groups: mockState.groups, states: mockState.groupStates });
+          if (method === 'groups.save') {
+            var gi = mockState.groups.findIndex(function (g) { return g.id === p.id; });
+            var gCreated = gi < 0;
+            if (gCreated) mockState.groups.push(deepClone(p));
+            else mockState.groups[gi] = deepClone(p);
+            return ok({ group: p, created: gCreated });
+          }
+          if (method === 'groups.delete') {
+            mockState.groups = mockState.groups.filter(function (g) { return g.id !== p.id; });
+            return ok({ deleted: true });
+          }
+          if (method === 'keys.list') return ok({ keys: mockState.keys });
+          if (method === 'keys.create') {
+            var plain = 'sk-kmr-' + randHex(32);
+            var rec = {
+              id: 'key-' + randHex(6), name: p.name, prefix: plain.slice(0, 13),
+              keyHash: randHex(64), plainHint: plain.slice(-4), enabled: true,
+              allowedModels: p.allowedModels && p.allowedModels.length ? p.allowedModels : ['*'],
+              rpmLimit: p.rpmLimit || undefined, dailyTokenLimit: p.dailyTokenLimit || undefined,
+              usedTokensToday: 0
+            };
+            mockState.keys.push(rec);
+            return ok({ key: plain, gatewayKey: rec });
+          }
+          if (method === 'keys.update') {
+            var kObj = mockState.keys.find(function (k) { return k.id === p.id; });
+            if (!kObj) return fail(-32002, 'Key not found');
+            if (p.name !== undefined) kObj.name = p.name;
+            if (p.enabled !== undefined) kObj.enabled = Boolean(p.enabled);
+            if (p.allowedModels !== undefined) kObj.allowedModels = p.allowedModels;
+            if (p.rpmLimit === null) delete kObj.rpmLimit;
+            else if (p.rpmLimit !== undefined) kObj.rpmLimit = p.rpmLimit;
+            if (p.dailyTokenLimit === null) delete kObj.dailyTokenLimit;
+            else if (p.dailyTokenLimit !== undefined) kObj.dailyTokenLimit = p.dailyTokenLimit;
+            return ok({ key: kObj });
+          }
+          if (method === 'keys.revoke') {
+            if (p.id === 'internal') return fail(-32001, 'internal key cannot be revoked');
+            mockState.keys = mockState.keys.filter(function (k) { return k.id !== p.id; });
+            return ok({ revoked: true });
+          }
+          if (method === 'logs.recent') return ok({ entries: mockState.logs.slice(0, p.limit || 200) });
+          if (method === 'stats.summary') {
+            return ok({
+              window: p.window || 'day', requests: 128, errors: 3, inputTokens: 412000, outputTokens: 98000, avgLatencyMs: 842,
+              byModel: [{ model: 'group/main', requests: 120, errors: 2, totalTokens: 500000 }, { model: 'openai/gpt', requests: 8, errors: 1, totalTokens: 10000 }],
+              byUpstream: [{ upstreamId: 'codex', requests: 96, errors: 1, avgLatencyMs: 790 }, { upstreamId: 'openai', requests: 32, errors: 2, avgLatencyMs: 960 }],
+              byKey: [{ keyId: 'internal', requests: 112, totalTokens: 425800 }, { keyId: 'mobile-dev', requests: 16, totalTokens: 84200 }]
+            });
+          }
+          if (method === 'kettu.exportInfo') {
+            var proto = p.protocol || 'anthropic';
+            var base = mockState.status.baseUrl;
+            return ok({
+              provider: { id: 'model-router-' + proto, name: 'Kettu Model Router', protocol: proto, baseUrl: base, models: [{ id: 'group/main', name: 'Main Group', contextWindow: 400000, reasoning: true }], keySetting: 'loopbackKey', auth: 'bearer' },
+              loopbackKey: 'sk-kmr-mock00loopback000000000000000000',
+              importLinks: {
+                anthropic: 'kettu://provider/import?name=Kettu+Model+Router&anthropic=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                chat: 'kettu://provider/import?name=Kettu+Model+Router&chat=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                responses: 'kettu://provider/import?name=Kettu+Model+Router&responses=' + encodeURIComponent(base) + '&models=group%2Fmain',
+                gemini: 'kettu://provider/import?name=Kettu+Model+Router&gemini=' + encodeURIComponent(base) + '&models=group%2Fmain'
+              },
+              lanUrls: mockState.status.lanEnabled ? mockState.status.lanAddresses.map(function (ip) { return 'http://' + ip + ':' + mockState.status.port; }) : []
+            });
+          }
+          if (method === 'kettu.syncRegisteredProvider') {
+            return ok({ provider: 'kettu-model-router-model-router-' + (p.protocol || 'anthropic') });
+          }
+          if (method === 'kettu.importProvidersDraft') {
+            return ok({
+              drafts: [
+                { name: 'Anthropic (Kettu)', presetId: 'anthropic', isLocal: false, protocols: { anthropic: 'https://api.anthropic.com' }, models: ['claude-opus-4-6', 'claude-sonnet-4-6'], authType: 'api_key' },
+                { name: 'DeepSeek (Kettu)', presetId: 'deepseek', isLocal: false, protocols: { chat: 'https://api.deepseek.com/v1' }, models: ['deepseek-chat', 'deepseek-reasoner'], authType: 'api_key' }
+              ]
+            });
+          }
+          if (method === 'kettu.openExternal') {
+            if (p.mode === 'copy' && navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(p.url || '').catch(function () {});
+              return ok({ opened: false, copied: true });
+            }
+            if (p.mode === 'open' && (String(p.url || '').indexOf('https://') === 0 || String(p.url || '').indexOf('http://') === 0)) {
+              window.open(p.url, '_blank', 'noopener');
+              return ok({ opened: true, copied: false });
+            }
+            return ok({ opened: false, copied: true, reason: 'scheme_not_openable' });
+          }
+          return fail(-32601, 'Method not found: ' + method);
+        } catch (err) {
+          return fail(-32000, String(err && err.message || err));
+        }
+      }
+    };
+  }
+
+  var bridge = (typeof window.kettu !== 'undefined' && window.kettu && typeof window.kettu.postMessage === 'function')
+    ? window.kettu
+    : createMockBridge();
+  var isMockMode = Boolean(bridge.isMock);
+
+  // ==================== RPC Client ====================
+  var rpcSeq = 0;
+  var pendingRpcs = {};
+
+  function rpc(method, params) {
+    return new Promise(function (resolve, reject) {
+      var reqId = 'p-' + (++rpcSeq);
+      var timer = setTimeout(function () {
+        if (pendingRpcs[reqId]) {
+          delete pendingRpcs[reqId];
+          reject(new Error('RPC timeout: ' + method));
+        }
+      }, 30000);
+      pendingRpcs[reqId] = { resolve: resolve, reject: reject, timer: timer };
+      bridge.postMessage({ type: 'rpc', reqId: reqId, method: method, params: params || {} });
+    });
+  }
+
+  // ==================== Application State ====================
+  var state = {
+    lang: detectLang(),
+    theme: (bridge.theme && bridge.theme.mode) || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+    tab: 'overview',
+    loading: false,
+    status: null,
+    statsWindow: 'day',
+    stats: null,
+    upstreams: [],
+    groups: [],
+    groupStates: {},
+    keys: [],
+    logs: [],
+    exportInfo: null,
+    syncProtocol: 'anthropic',
+    setupGuide: null,
+    serverDraft: { port: '18425', lanEnabled: false, corsText: '' },
+    localDiscover: null,
+    testResults: {},
+    logFilter: { level: '', kind: '', query: '', live: true },
+    expandedLogId: null,
+    modal: null,
+    toasts: []
+  };
+
+  function t(key) {
+    var dict = I18N[state.lang] || I18N['zh-CN'];
+    return dict[key] || I18N['zh-CN'][key] || key;
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+  }
+  applyTheme();
+
+  if (bridge.onTheme) {
+    bridge.onTheme(function (th) {
+      if (th && th.mode) { state.theme = th.mode; applyTheme(); }
+    });
+  }
+  if (bridge.onLocale) {
+    bridge.onLocale(function (loc) {
+      state.lang = String(loc || '').toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en';
+      render();
+    });
+  }
+
+  function toast(text, tone) {
+    var id = 't-' + Date.now() + '-' + Math.random();
+    state.toasts.push({ id: id, text: String(text), tone: tone || 'info' });
+    if (state.toasts.length > 4) state.toasts.shift();
+    renderToasts();
+    setTimeout(function () {
+      state.toasts = state.toasts.filter(function (x) { return x.id !== id; });
+      renderToasts();
+    }, 3600);
+  }
+
+  function copyText(text) {
+    return rpc('kettu.openExternal', { url: String(text), mode: 'copy' })
+      .then(function (res) {
+        if (res && res.copied) { toast(t('copied'), 'ok'); return true; }
+        return fallbackCopy(text);
+      })
+      .catch(function () { return fallbackCopy(text); });
+  }
+
+  function fallbackCopy(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(String(text))
+        .then(function () { toast(t('copied'), 'ok'); return true; })
+        .catch(function () { toast(t('copyFailed'), 'warn'); return false; });
+    }
+    toast(t('copyFailed'), 'warn');
+    return Promise.resolve(false);
+  }
+
+  function openExternalUrl(url) {
+    return rpc('kettu.openExternal', { url: String(url), mode: 'open' })
+      .then(function (res) {
+        if (res && res.copied && !res.opened) toast(t('copied'), 'info');
+      })
+      .catch(function (err) { toast(err.message, 'err'); });
+  }
+
+  // ==================== Formatters ====================
+  function fmtNum(n) {
+    if (n === null || n === undefined || isNaN(n)) return '0';
+    if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+    return String(n);
+  }
+  function fmtTime(ms) {
+    if (!ms) return t('never');
+    var d = new Date(ms);
+    var pad = function (x) { return x < 10 ? '0' + x : String(x); };
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function fmtDateTime(ms) {
+    if (!ms) return t('never');
+    var d = new Date(ms);
+    var pad = function (x) { return x < 10 ? '0' + x : String(x); };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function fmtUptime(sec) {
+    if (!sec || sec < 0) return '0s';
+    var h0 = Math.floor(sec / 3600);
+    var m0 = Math.floor((sec % 3600) / 60);
+    var s0 = Math.floor(sec % 60);
+    if (h0 > 0) return h0 + 'h ' + m0 + 'm';
+    if (m0 > 0) return m0 + 'm ' + s0 + 's';
+    return s0 + 's';
+  }
+  function errMsg(err) {
+    if (!err) return 'Unknown error';
+    if (typeof err === 'string') return err;
+    if (err.data && Array.isArray(err.data.issues) && err.data.issues.length) {
+      return err.data.issues.map(function (i) { return (i.path ? i.path + ': ' : '') + i.message; }).join('; ');
+    }
+    return err.message || String(err);
+  }
+
+  // ==================== Data Loading ====================
+  function syncServerDraft(st) {
+    if (!st) return;
+    state.serverDraft = {
+      port: String(st.port || 18425),
+      lanEnabled: Boolean(st.lanEnabled),
+      corsText: Array.isArray(st.corsOrigins) ? st.corsOrigins.join(', ') : ''
+    };
+  }
+
+  function loadAll() {
+    state.loading = true;
+    return Promise.all([
+      rpc('gateway.status').then(function (r) { state.status = r; syncServerDraft(r); }).catch(function () {}),
+      rpc('stats.summary', { window: state.statsWindow }).then(function (r) { state.stats = r; }).catch(function () {}),
+      rpc('upstreams.list').then(function (r) { state.upstreams = (r && r.upstreams) || []; }).catch(function () {}),
+      rpc('groups.list').then(function (r) { state.groups = (r && r.groups) || []; state.groupStates = (r && r.states) || {}; }).catch(function () {}),
+      rpc('keys.list').then(function (r) { state.keys = (r && r.keys) || []; }).catch(function () {}),
+      rpc('logs.recent', { limit: 200 }).then(function (r) { state.logs = (r && r.entries) || []; }).catch(function () {}),
+      rpc('kettu.exportInfo', { protocol: state.syncProtocol }).then(function (r) { state.exportInfo = r; }).catch(function () {})
+    ]).then(function () {
+      state.loading = false;
+      render();
+    });
+  }
+
+  function loadStats() {
+    return rpc('stats.summary', { window: state.statsWindow }).then(function (r) {
+      state.stats = r;
+      render();
+    }).catch(function (e) { toast(errMsg(e), 'err'); });
+  }
+
+  // ==================== Inbound Messages ====================
+  bridge.onMessage(function (msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'rpc.result') {
+      var p = pendingRpcs[msg.reqId];
+      if (!p) return;
+      clearTimeout(p.timer);
+      delete pendingRpcs[msg.reqId];
+      if (msg.ok) p.resolve(msg.result);
+      else {
+        var e = new Error((msg.error && msg.error.message) || 'RPC error');
+        e.code = msg.error && msg.error.code;
+        e.data = msg.error && msg.error.data;
+        p.reject(e);
+      }
+      return;
+    }
+    if (msg.type === 'event') {
+      if (msg.event === 'gateway.state' && msg.data) {
+        state.status = msg.data;
+        syncServerDraft(msg.data);
+        render();
+      } else if (msg.event === 'log.entry' && msg.data) {
+        if (state.logFilter.live) {
+          state.logs.unshift(msg.data);
+          if (state.logs.length > 200) state.logs.length = 200;
+          if (state.tab === 'logs') render();
+        }
+      } else if (msg.event === 'oauth.completed' && msg.data) {
+        handleOAuthCompletedEvent(msg.data);
+      } else if (msg.event === 'host.settings' && msg.data) {
+        if (state.setupGuide && (msg.data.key === 'loopbackKey' || msg.data.key === 'gatewayOrigin')) {
+          toast(t('syncedProvider') + '…', 'info');
+          doSyncKettuProvider(state.syncProtocol);
+        }
+      }
+    }
+  });
+
+  // ==================== OAuth Polling ====================
+  var oauthPollTimer = null;
+  function stopOAuthPolling() {
+    if (oauthPollTimer) { clearInterval(oauthPollTimer); oauthPollTimer = null; }
+  }
+
+  function handleOAuthCompletedEvent(ev) {
+    if (state.modal && state.modal.type === 'oauth' && state.modal.flow && state.modal.flow.flowId === ev.flowId) {
+      stopOAuthPolling();
+      state.modal.flow.state = ev.state;
+      state.modal.flow.message = ev.message || ev.reason || '';
+      if (ev.state === 'completed') {
+        toast(t('oauthSuccess'), 'ok');
+        rpc('upstreams.list').then(function (r) { state.upstreams = (r && r.upstreams) || []; render(); });
+      } else {
+        toast(ev.message || ev.reason || 'OAuth failed', 'err');
+      }
+      render();
+    }
+  }
+
+  function startOAuthFlow(opts) {
+    stopOAuthPolling();
+    rpc('oauth.start', opts).then(function (flow) {
+      state.modal = { type: 'oauth', flow: flow, authType: opts.authType };
+      render();
+      var intervalMs = Math.max(1500, (flow.interval || 3) * 1000);
+      oauthPollTimer = setInterval(function () {
+        if (!state.modal || state.modal.type !== 'oauth' || !state.modal.flow || state.modal.flow.state !== 'pending') {
+          stopOAuthPolling();
+          return;
+        }
+        rpc('oauth.poll', { flowId: flow.flowId }).then(function (res) {
+          if (!state.modal || state.modal.type !== 'oauth') return;
+          state.modal.flow = Object.assign({}, state.modal.flow, res);
+          if (res.state !== 'pending') {
+            stopOAuthPolling();
+            if (res.state === 'completed') {
+              toast(t('oauthSuccess'), 'ok');
+              rpc('upstreams.list').then(function (r) { state.upstreams = (r && r.upstreams) || []; render(); });
+            }
+          }
+          render();
+        }).catch(function () {});
+      }, intervalMs);
+    }).catch(function (err) {
+      toast(errMsg(err), 'err');
+    });
+  }
+
+  function doSyncKettuProvider(protocol) {
+    state.syncProtocol = protocol || state.syncProtocol;
+    rpc('kettu.syncRegisteredProvider', { protocol: state.syncProtocol }).then(function (res) {
+      if (res && res.needsSetup) {
+        state.setupGuide = {
+          needsSetup: res.needsSetup,
+          origin: (state.status && state.status.baseUrl) || 'http://127.0.0.1:18425'
+        };
+        toast(t('setupGuideTitle'), 'warn');
+        render();
+        return;
+      }
+      state.setupGuide = null;
+      toast(t('syncedProvider') + (res && res.provider ? ' (' + res.provider + ')' : ''), 'ok');
+      render();
+    }).catch(function (err) {
+      if (err && err.data && err.data.needsSetup) {
+        state.setupGuide = {
+          needsSetup: err.data.needsSetup,
+          origin: (state.status && state.status.baseUrl) || 'http://127.0.0.1:18425'
+        };
+        render();
+      } else {
+        toast(errMsg(err), 'err');
+      }
+    });
+  }
+
+  // ==================== Available Target Suggestions ====================
+  function getAllTargets() {
+    var list = [];
+    var modelNames = {};
+    for (var i = 0; i < state.upstreams.length; i++) {
+      var u = state.upstreams[i];
+      var ms = u.models || [];
+      for (var j = 0; j < ms.length; j++) {
+        var m = ms[j];
+        var exposed = m.alias || m.id;
+        list.push(u.id + '/' + exposed);
+        modelNames[exposed] = true;
+      }
+    }
+    var mKeys = Object.keys(modelNames);
+    for (var k = 0; k < mKeys.length; k++) list.push('auto/' + mKeys[k]);
+    for (var g = 0; g < state.groups.length; g++) list.push('group/' + state.groups[g].id);
+    return list;
+  }
+
+  // ==================== Render: Topbar & Nav ====================
+  function renderTopbar() {
+    var st = state.status || {};
+    var running = Boolean(st.running);
+    return h('header', { className: 'topbar' },
+      h('div', { className: 'brand' },
+        h('div', { className: 'brand-logo' }, 'KR'),
+        h('div', { className: 'brand-title' }, t('appTitle')),
+        h('span', { className: 'badge ' + (running ? 'badge-ok' : 'badge-err') },
+          h('span', { className: 'dot' }),
+          running ? t('running') : t('stopped')
+        )
+      ),
+      h('div', { className: 'topbar-status' },
+        st.listenHost ? h('span', { className: 'code-pill' }, st.listenHost + ':' + st.port) : null,
+        st.uptimeSec !== undefined ? h('span', { className: 'badge badge-neutral' }, 'UP ' + fmtUptime(st.uptimeSec)) : null,
+        h('span', { className: 'badge badge-info' }, t('activeReq') + ': ' + (st.activeRequests || 0))
+      ),
+      h('div', { className: 'topbar-actions' },
+        h('button', { className: 'btn btn-sm', onClick: function () { loadAll(); } }, t('refresh')),
+        h('button', {
+          className: 'btn btn-sm',
+          onClick: function () {
+            state.theme = state.theme === 'dark' ? 'light' : 'dark';
+            applyTheme();
+            render();
+          }
+        }, state.theme === 'dark' ? '☀' : '☾'),
+        h('button', {
+          className: 'btn btn-sm',
+          onClick: function () {
+            state.lang = state.lang === 'zh-CN' ? 'en' : 'zh-CN';
+            render();
+          }
+        }, t('langSwitch'))
+      )
+    );
+  }
+
+  function renderNav() {
+    var tabs = [
+      { id: 'overview', label: t('tabOverview') },
+      { id: 'upstreams', label: t('tabUpstreams'), count: state.upstreams.length },
+      { id: 'groups', label: t('tabGroups'), count: state.groups.length },
+      { id: 'keys', label: t('tabKeys'), count: state.keys.length },
+      { id: 'logs', label: t('tabLogs'), count: state.logs.length }
+    ];
+    return h('nav', { className: 'nav' }, tabs.map(function (tb) {
+      return h('button', {
+        className: 'nav-tab' + (state.tab === tb.id ? ' active' : ''),
+        onClick: function () { state.tab = tb.id; render(); }
+      },
+        tb.label,
+        tb.count !== undefined ? h('span', { className: 'nav-badge' }, String(tb.count)) : null
+      );
+    }));
+  }
+
+  // ==================== Tab 1: Overview & Kettu ====================
+  function renderOverviewTab() {
+    var st = state.status || { port: 18425, lanEnabled: false, listenHost: '127.0.0.1', lanAddresses: [], baseUrl: 'http://127.0.0.1:18425', corsOrigins: [] };
+    var stats = state.stats || { requests: 0, errors: 0, inputTokens: 0, outputTokens: 0, avgLatencyMs: 0 };
+    var totalTokens = (stats.inputTokens || 0) + (stats.outputTokens || 0);
+    var errRate = stats.requests > 0 ? ((stats.errors / stats.requests) * 100).toFixed(1) + '%' : '0%';
+    var baseUrl = st.baseUrl || ('http://127.0.0.1:' + (st.port || 18425));
+    var lanAddrs = Array.isArray(st.lanAddresses) ? st.lanAddresses : [];
+
+    var envSnippet = [
+      '# OpenAI SDK / Codex',
+      'OPENAI_BASE_URL=' + baseUrl + '/v1',
+      'OPENAI_API_KEY=<your-gateway-key>',
+      '',
+      '# Anthropic / Claude Code',
+      'ANTHROPIC_BASE_URL=' + baseUrl,
+      'ANTHROPIC_API_KEY=<your-gateway-key>',
+      '',
+      '# Google Gemini',
+      'GEMINI_API_BASE=' + baseUrl + '/v1beta',
+      'GEMINI_API_KEY=<your-gateway-key>'
+    ].join(String.fromCharCode(10));
+
+    return h('div', { className: 'list-stack' },
+      // Stats row
+      h('div', { className: 'grid grid-4' },
+        h('div', { className: 'stat-card' },
+          h('div', { className: 'stat-label' }, t('statRequests') + ' (' + t(state.statsWindow === 'hour' ? 'winHour' : state.statsWindow === 'all' ? 'winAll' : 'winDay') + ')'),
+          h('div', { className: 'stat-value' }, fmtNum(stats.requests)),
+          h('div', { className: 'stat-meta' }, t('activeReq') + ': ' + (st.activeRequests || 0))
+        ),
+        h('div', { className: 'stat-card' },
+          h('div', { className: 'stat-label' }, t('statErrors')),
+          h('div', { className: 'stat-value', style: { color: stats.errors > 0 ? 'var(--err)' : 'var(--ok)' } }, fmtNum(stats.errors)),
+          h('div', { className: 'stat-meta' }, 'Rate: ' + errRate)
+        ),
+        h('div', { className: 'stat-card' },
+          h('div', { className: 'stat-label' }, t('statTokens')),
+          h('div', { className: 'stat-value' }, fmtNum(totalTokens)),
+          h('div', { className: 'stat-meta' }, 'In ' + fmtNum(stats.inputTokens) + ' / Out ' + fmtNum(stats.outputTokens))
+        ),
+        h('div', { className: 'stat-card' },
+          h('div', { className: 'stat-label' }, t('statLatency')),
+          h('div', { className: 'stat-value' }, (stats.avgLatencyMs || 0) + ' ms'),
+          h('div', { className: 'stat-meta' }, t('listenAddr') + ': ' + (st.listenHost || '127.0.0.1') + ':' + (st.port || 18425))
+        )
+      ),
+
+      h('div', { className: 'grid grid-2' },
+        // Server & LAN card
+        h('div', { className: 'card' },
+          h('div', { className: 'card-head' },
+            h('div', null,
+              h('h3', { className: 'card-title' }, t('gatewayService')),
+              h('p', { className: 'card-sub' }, t('gatewayServiceSub'))
+            ),
+            h('label', { className: 'switch' },
+              h('input', {
+                type: 'checkbox',
+                checked: state.serverDraft.lanEnabled,
+                onChange: function (e) {
+                  var nextLan = e.target.checked;
+                  state.serverDraft.lanEnabled = nextLan;
+                  rpc('gateway.updateServer', { lanEnabled: nextLan }).then(function (r) {
+                    state.status = r;
+                    syncServerDraft(r);
+                    toast(t('saved'), 'ok');
+                    render();
+                  }).catch(function (err) {
+                    state.serverDraft.lanEnabled = !nextLan;
+                    toast(errMsg(err), 'err');
+                    render();
+                  });
+                }
+              }),
+              h('span', { className: 'switch-track' }),
+              h('span', { className: 'small' }, t('lanToggle'))
+            )
+          ),
+          h('div', { className: 'form-row' },
+            h('div', { className: 'field', style: { maxWidth: '160px' } },
+              h('label', { className: 'field-label' }, t('portLabel')),
+              h('input', {
+                className: 'input', type: 'number', min: 1024, max: 65535,
+                value: state.serverDraft.port,
+                onInput: function (e) { state.serverDraft.port = e.target.value; }
+              })
+            ),
+            h('div', { className: 'field' },
+              h('label', { className: 'field-label' }, t('corsLabel')),
+              h('input', {
+                className: 'input', type: 'text', placeholder: 'http://localhost:5173',
+                value: state.serverDraft.corsText,
+                onInput: function (e) { state.serverDraft.corsText = e.target.value; }
+              })
+            ),
+            h('button', {
+              className: 'btn btn-primary',
+              onClick: function () {
+                var portNum = parseInt(state.serverDraft.port, 10);
+                if (!portNum || portNum < 1024 || portNum > 65535) {
+                  toast('Port must be 1024..65535', 'err');
+                  return;
+                }
+                var cors = state.serverDraft.corsText.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+                rpc('gateway.updateServer', { port: portNum, lanEnabled: state.serverDraft.lanEnabled, corsOrigins: cors })
+                  .then(function (r) {
+                    state.status = r;
+                    syncServerDraft(r);
+                    toast(t('saved'), 'ok');
+                    return rpc('kettu.exportInfo', { protocol: state.syncProtocol }).then(function (ex) { state.exportInfo = ex; }).catch(function () {});
+                  })
+                  .then(function () { render(); })
+                  .catch(function (err) { toast(errMsg(err), 'err'); });
+              }
+            }, t('applyServer'))
+          ),
+          h('div', { className: 'divider' }),
+          h('div', { className: 'field-label mb-8' }, t('lanEndpoints')),
+          h('div', { className: 'list-stack' },
+            h('div', { className: 'row-between' },
+              h('span', { className: 'code-pill' }, baseUrl + '/v1'),
+              h('button', { className: 'btn btn-xs', onClick: function () { copyText(baseUrl + '/v1'); } }, t('copy'))
+            ),
+            lanAddrs.map(function (ip) {
+              var host = ip.indexOf(':') >= 0 ? '[' + ip + ']' : ip;
+              var url = 'http://' + host + ':' + (st.port || 18425) + '/v1';
+              return h('div', { className: 'row-between' },
+                h('div', { className: 'row-gap' },
+                  h('span', { className: 'code-pill' }, url),
+                  st.lanEnabled ? h('span', { className: 'badge badge-ok' }, 'LAN') : h('span', { className: 'badge badge-neutral' }, 'LAN OFF')
+                ),
+                h('button', { className: 'btn btn-xs', onClick: function () { copyText(url); } }, t('copy'))
+              );
+            })
+          )
+        ),
+
+        // Kettu Provider Sync card
+        h('div', { className: 'card' },
+          h('div', { className: 'card-head' },
+            h('div', null,
+              h('h3', { className: 'card-title' }, t('kettuConnect')),
+              h('p', { className: 'card-sub' }, t('kettuConnectSub'))
+            )
+          ),
+          h('div', { className: 'form-row' },
+            h('div', { className: 'field' },
+              h('label', { className: 'field-label' }, t('protocol')),
+              h('select', {
+                className: 'select',
+                value: state.syncProtocol,
+                onChange: function (e) {
+                  state.syncProtocol = e.target.value;
+                  rpc('kettu.exportInfo', { protocol: state.syncProtocol }).then(function (ex) {
+                    state.exportInfo = ex;
+                    render();
+                  }).catch(function () { render(); });
+                }
+              },
+                h('option', { value: 'anthropic' }, 'Anthropic (/v1/messages)'),
+                h('option', { value: 'chat' }, 'OpenAI Chat (/v1/chat/completions)'),
+                h('option', { value: 'responses' }, 'OpenAI Responses (/v1/responses)'),
+                h('option', { value: 'gemini' }, 'Google Gemini (/v1beta/models)')
+              )
+            ),
+            h('button', {
+              className: 'btn btn-primary',
+              onClick: function () { doSyncKettuProvider(state.syncProtocol); }
+            }, t('syncProvider'))
+          ),
+          h('div', { className: 'row-gap mt-12' },
+            h('button', {
+              className: 'btn',
+              onClick: function () {
+                rpc('kettu.exportInfo', { protocol: state.syncProtocol }).then(function (ex) {
+                  state.exportInfo = ex;
+                  var link = ex && ex.importLinks && ex.importLinks[state.syncProtocol];
+                  if (!link) { toast('Import link unavailable', 'warn'); return; }
+                  copyText(link);
+                }).catch(function (err) { toast(errMsg(err), 'err'); });
+              }
+            }, t('copyImportLink')),
+            h('span', { className: 'small muted' }, t('openImportHelp'))
+          ),
+          state.setupGuide ? h('div', { className: 'alert alert-warn mt-12' },
+            h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, t('setupGuideTitle')),
+            h('div', null, state.setupGuide.needsSetup === 'gatewayOrigin' ? t('setupOriginDesc') : t('setupLoopbackDesc')),
+            state.setupGuide.needsSetup === 'gatewayOrigin' ? h('div', { className: 'row-gap mt-8' },
+              h('span', { className: 'code-pill' }, state.setupGuide.origin),
+              h('button', { className: 'btn btn-xs', onClick: function () { copyText(state.setupGuide.origin); } }, t('copy'))
+            ) : null,
+            h('div', { className: 'mt-8' },
+              h('button', { className: 'btn btn-sm btn-primary', onClick: function () { doSyncKettuProvider(state.syncProtocol); } }, t('retrySync'))
+            )
+          ) : null,
+          h('div', { className: 'divider' }),
+          h('div', { className: 'row-between mb-8' },
+            h('span', { className: 'field-label' }, t('clientExamples')),
+            h('button', { className: 'btn btn-xs', onClick: function () { copyText(envSnippet); } }, t('copy'))
+          ),
+          h('pre', { className: 'code-box' }, envSnippet)
+        )
+      )
+    );
+  }
+
+  // ==================== Tab 2: Upstreams & Subscriptions ====================
+  function renderUpstreamsTab() {
+    return h('div', { className: 'list-stack' },
+      // Action bar & OAuth card
+      h('div', { className: 'card' },
+        h('div', { className: 'card-head' },
+          h('div', null,
+            h('h3', { className: 'card-title' }, t('oauthSection')),
+            h('p', { className: 'card-sub' }, t('oauthSectionSub'))
+          ),
+          h('div', { className: 'row-gap' },
+            h('button', { className: 'btn btn-primary', onClick: function () { openUpstreamEditor(null); } }, '+ ' + t('addApiUpstream')),
+            h('button', { className: 'btn', onClick: function () { openKettuDraftsModal(); } }, t('importFromKettu')),
+            h('button', { className: 'btn', onClick: function () { runLocalDiscover(); } }, t('discoverLocalCli'))
+          )
+        ),
+        h('div', { className: 'row-gap' },
+          h('button', {
+            className: 'btn',
+            onClick: function () { startOAuthFlow({ upstreamId: 'copilot', authType: 'oauth_copilot', label: 'GitHub Copilot' }); }
+          }, t('oauthCopilot')),
+          h('button', {
+            className: 'btn',
+            onClick: function () { startOAuthFlow({ upstreamId: 'codex', authType: 'oauth_openai_codex', label: 'ChatGPT / Codex' }); }
+          }, t('oauthCodex')),
+          h('button', {
+            className: 'btn',
+            onClick: function () { startOAuthFlow({ upstreamId: 'gemini-sub', authType: 'oauth_gemini', label: 'Google Gemini' }); }
+          }, t('oauthGemini'))
+        ),
+        state.localDiscover ? renderLocalDiscoverList() : null
+      ),
+
+      // Upstreams list
+      state.upstreams.length === 0
+        ? h('div', { className: 'empty' },
+            h('div', { className: 'empty-title' }, t('noUpstreams')),
+            h('div', null, t('noUpstreamsDesc'))
+          )
+        : h('div', { className: 'list-stack' }, state.upstreams.map(renderUpstreamCard))
+    );
+  }
+
+  function runLocalDiscover() {
+    rpc('oauth.discoverLocal').then(function (res) {
+      state.localDiscover = (res && res.found) || [];
+      if (!state.localDiscover.length) toast('No local CLI credentials found', 'info');
+      render();
+    }).catch(function (err) { toast(errMsg(err), 'err'); });
+  }
+
+  function renderLocalDiscoverList() {
+    var items = state.localDiscover || [];
+    if (!items.length) return null;
+    return h('div', { className: 'mt-12 sub-card' },
+      h('div', { className: 'row-between mb-8' },
+        h('strong', { className: 'small' }, t('localDiscoverTitle')),
+        h('button', { className: 'btn btn-xs btn-ghost', onClick: function () { state.localDiscover = null; render(); } }, t('close'))
+      ),
+      h('div', { className: 'list-stack' }, items.map(function (item) {
+        return h('div', { className: 'row-between' },
+          h('div', { className: 'row-gap' },
+            h('span', { className: 'badge badge-info' }, item.authType),
+            h('strong', null, item.label || item.authType),
+            item.plan ? h('span', { className: 'badge badge-neutral' }, item.plan) : null,
+            h('span', { className: 'mono small muted' }, item.path)
+          ),
+          item.importable
+            ? h('button', {
+                className: 'btn btn-xs btn-primary',
+                onClick: function () {
+                  var uid = item.authType.replace(/^oauth_|^cli_/, '').replace(/_/g, '-');
+                  startOAuthFlow({ upstreamId: uid, authType: item.authType, label: item.label, path: item.path });
+                }
+              }, t('importNow'))
+            : h('span', { className: 'badge badge-warn' }, item.reason || t('notImportable'))
+        );
+      }))
+    );
+  }
+
+  function renderUpstreamCard(u) {
+    var testRes = state.testResults[u.id];
+    var protos = u.protocols ? Object.keys(u.protocols) : [];
+    var models = u.models || [];
+    var accounts = u.accounts || [];
+
+    return h('div', { className: 'card' },
+      h('div', { className: 'row-between' },
+        h('div', { className: 'row-gap' },
+          h('strong', { style: { fontSize: '14px' } }, u.name),
+          h('span', { className: 'code-pill' }, u.id),
+          h('span', { className: 'badge ' + (u.enabled ? 'badge-ok' : 'badge-neutral') }, u.enabled ? t('enabled') : t('disabled')),
+          h('span', { className: 'badge badge-info' }, u.authType),
+          protos.map(function (pr) { return h('span', { className: 'badge badge-neutral' }, pr); })
+        ),
+        h('div', { className: 'row-gap' },
+          h('button', {
+            className: 'btn btn-sm',
+            onClick: function () {
+              state.testResults[u.id] = { loading: true };
+              render();
+              rpc('upstreams.test', { id: u.id }).then(function (r) {
+                state.testResults[u.id] = r;
+                toast(r.ok ? (t('testOk') + ' (' + r.latencyMs + 'ms)') : (t('testFail') + ': ' + r.detail), r.ok ? 'ok' : 'err');
+                render();
+              }).catch(function (err) {
+                state.testResults[u.id] = { ok: false, detail: errMsg(err) };
+                toast(errMsg(err), 'err');
+                render();
+              });
+            }
+          }, testRes && testRes.loading ? t('testing') : t('test')),
+          h('button', {
+            className: 'btn btn-sm',
+            onClick: function () {
+              rpc('upstreams.fetchModels', { id: u.id }).then(function (r) {
+                var fetched = (r && r.models) || [];
+                var existing = {};
+                (u.models || []).forEach(function (m) { existing[m.id] = m; });
+                var merged = (u.models || []).slice();
+                fetched.forEach(function (fm) { if (!existing[fm.id]) merged.push(fm); });
+                var payload = Object.assign({}, u, { models: merged });
+                return rpc('upstreams.save', payload).then(function () {
+                  toast(t('fetchedModels') + ': ' + fetched.length, 'ok');
+                  return rpc('upstreams.list').then(function (lr) { state.upstreams = (lr && lr.upstreams) || []; render(); });
+                });
+              }).catch(function (err) { toast(errMsg(err), 'err'); });
+            }
+          }, t('fetchModels')),
+          h('button', { className: 'btn btn-sm', onClick: function () { openUpstreamEditor(u); } }, t('edit')),
+          h('button', {
+            className: 'btn btn-sm btn-danger',
+            onClick: function () {
+              openConfirmModal(t('deleteConfirm'), function () {
+                return rpc('upstreams.delete', { id: u.id }).then(function () {
+                  toast(t('deleted'), 'ok');
+                  return rpc('upstreams.list').then(function (lr) { state.upstreams = (lr && lr.upstreams) || []; render(); });
+                });
+              });
+            }
+          }, t('del'))
+        )
+      ),
+
+      testRes && !testRes.loading ? h('div', { className: 'mt-8 small ' + (testRes.ok ? '' : 'muted') },
+        h('span', { className: 'badge ' + (testRes.ok ? 'badge-ok' : 'badge-err') },
+          testRes.ok ? (t('testOk') + ' · ' + testRes.latencyMs + 'ms · ' + (testRes.protocol || '') + ' · ' + (testRes.model || '')) : (t('testFail') + ' (' + (testRes.status || 0) + '): ' + (testRes.detail || ''))
+        )
+      ) : null,
+
+      // Models preview
+      h('div', { className: 'mt-12' },
+        h('div', { className: 'small muted mb-8' }, t('modelsCount') + ' (' + models.length + ')'),
+        h('div', { className: 'chips' }, models.slice(0, 16).map(function (m) {
+          var label = m.alias ? (m.alias + ' → ' + m.id) : m.id;
+          return h('span', { className: 'code-pill', style: { fontSize: '11px' } },
+            label,
+            m.reasoning ? h('span', { className: 'badge badge-info', style: { padding: '0 4px' } }, 'R') : null
+          );
+        }), models.length > 16 ? h('span', { className: 'small muted' }, '+' + (models.length - 16)) : null)
+      ),
+
+      // Accounts pool
+      accounts.length > 0 ? h('div', { className: 'mt-12' },
+        h('div', { className: 'small muted mb-8' }, t('accountsCount') + ' (' + accounts.length + ') · ' + t('strategy') + ': ' + (u.accountStrategy || 'smart')),
+        h('div', { className: 'list-stack' }, accounts.map(function (acc) {
+          var cooling = acc.cooldownUntil && acc.cooldownUntil > Date.now();
+          var windows = (acc.quotaInfo && acc.quotaInfo.windows) || [];
+          return h('div', { className: 'sub-card row-between' },
+            h('div', { className: 'row-gap' },
+              h('strong', null, acc.label || acc.id),
+              h('span', { className: 'badge ' + (acc.enabled ? (cooling ? 'badge-warn' : 'badge-ok') : 'badge-neutral') },
+                !acc.enabled ? t('disabled') : (cooling ? t('cooling') : t('healthy'))
+              ),
+              acc.quotaInfo && acc.quotaInfo.plan ? h('span', { className: 'badge badge-info' }, acc.quotaInfo.plan) : null,
+              h('span', { className: 'small muted' }, t('weight') + ': ' + acc.weight)
+            ),
+            h('div', { className: 'row-gap' }, windows.map(function (w) {
+              var cls = w.usedPercent >= 90 ? 'err' : (w.usedPercent >= 70 ? 'warn' : 'ok');
+              return h('div', { className: 'row-gap', style: { minWidth: '120px' } },
+                h('span', { className: 'small mono' }, w.name + ' ' + w.usedPercent + '%'),
+                h('div', { className: 'bar', style: { width: '64px' } },
+                  h('div', { className: 'bar-fill ' + cls, style: { width: Math.min(100, Math.max(0, w.usedPercent)) + '%' } })
+                )
+              );
+            }))
+          );
+        }))
+      ) : null
+    );
+  }
+
+  // ==================== Tab 3: Groups & Rules ====================
+  function renderGroupsTab() {
+    return h('div', { className: 'list-stack' },
+      h('div', { className: 'row-between' },
+        h('div', null,
+          h('strong', { style: { fontSize: '15px' } }, t('tabGroups'))
+        ),
+        h('button', { className: 'btn btn-primary', onClick: function () { openGroupEditor(null); } }, '+ ' + t('addGroup'))
+      ),
+      state.groups.length === 0
+        ? h('div', { className: 'empty' },
+            h('div', { className: 'empty-title' }, t('noGroups')),
+            h('div', null, t('noGroupsDesc'))
+          )
+        : h('div', { className: 'list-stack' }, state.groups.map(renderGroupCard))
+    );
+  }
+
+  function renderGroupCard(g) {
+    var st = (state.groupStates[g.id] && state.groupStates[g.id].memberStates) || {};
+    var members = g.members || [];
+    var rules = g.rules || [];
+    return h('div', { className: 'card' },
+      h('div', { className: 'row-between' },
+        h('div', { className: 'row-gap' },
+          h('strong', { style: { fontSize: '14px' } }, g.name),
+          h('span', { className: 'code-pill' }, 'group/' + g.id),
+          h('span', { className: 'badge ' + (g.enabled ? 'badge-ok' : 'badge-neutral') }, g.enabled ? t('enabled') : t('disabled')),
+          h('span', { className: 'badge badge-info' }, t('strategy') + ': ' + (g.strategy || 'order')),
+          h('span', { className: 'badge badge-neutral' }, t('sticky') + ': ' + (g.sticky || 'off')),
+          h('span', { className: 'badge badge-neutral' }, t('cooldownSec') + ': ' + (g.cooldownSec || 60) + 's')
+        ),
+        h('div', { className: 'row-gap' },
+          h('button', { className: 'btn btn-sm', onClick: function () { copyText('group/' + g.id); } }, t('copy')),
+          h('button', { className: 'btn btn-sm', onClick: function () { openGroupEditor(g); } }, t('edit')),
+          h('button', {
+            className: 'btn btn-sm btn-danger',
+            onClick: function () {
+              openConfirmModal(t('deleteConfirm'), function () {
+                return rpc('groups.delete', { id: g.id }).then(function () {
+                  toast(t('deleted'), 'ok');
+                  return rpc('groups.list').then(function (r) { state.groups = (r && r.groups) || []; state.groupStates = (r && r.states) || {}; render(); });
+                });
+              });
+            }
+          }, t('del'))
+        )
+      ),
+      h('div', { className: 'grid grid-2 mt-12' },
+        h('div', { className: 'sub-card' },
+          h('div', { className: 'small muted mb-8' }, t('members') + ' (' + members.length + ')'),
+          h('div', { className: 'list-stack' }, members.map(function (m) {
+            var ms = st[m.target];
+            var cooling = ms && ms.cooldownUntil && ms.cooldownUntil > Date.now();
+            var healthBadge = !m.enabled
+              ? h('span', { className: 'badge badge-neutral' }, t('disabled'))
+              : (cooling
+                ? h('span', { className: 'badge badge-warn' }, t('cooling'))
+                : (ms && ms.healthy === false
+                  ? h('span', { className: 'badge badge-err' }, t('unhealthy'))
+                  : h('span', { className: 'badge badge-ok' }, t('healthy'))));
+            return h('div', { className: 'row-between' },
+              h('div', { className: 'row-gap' },
+                h('span', { className: 'mono small' }, m.target),
+                h('span', { className: 'small muted' }, 'w=' + m.weight)
+              ),
+              h('div', { className: 'row-gap' },
+                ms && ms.lastLatencyMs ? h('span', { className: 'small muted mono' }, ms.lastLatencyMs + 'ms') : null,
+                healthBadge
+              )
+            );
+          }))
+        ),
+        h('div', { className: 'sub-card' },
+          h('div', { className: 'small muted mb-8' }, t('rules') + ' (' + rules.length + ')'),
+          rules.length === 0
+            ? h('div', { className: 'small muted' }, '—')
+            : h('div', { className: 'list-stack' }, rules.map(function (r) {
+                return h('div', { className: 'row-between' },
+                  h('div', { className: 'row-gap' },
+                    h('span', { className: 'badge ' + (r.action === 'prefer' ? 'badge-info' : 'badge-warn') }, r.action),
+                    h('span', { className: 'mono small' }, r.target),
+                    h('span', { className: 'small muted' }, summarizeRuleMatch(r.match))
+                  ),
+                  h('span', { className: 'badge ' + (r.enabled ? 'badge-ok' : 'badge-neutral') }, r.enabled ? t('enabled') : t('disabled'))
+                );
+              }))
+        )
+      )
+    );
+  }
+
+  function summarizeRuleMatch(m) {
+    if (!m) return '';
+    var parts = [];
+    if (m.minTokens !== undefined) parts.push('tokens>=' + m.minTokens);
+    if (m.hasImages !== undefined) parts.push('img=' + m.hasImages);
+    if (m.reasoning !== undefined) parts.push('reason=' + m.reasoning);
+    if (m.modelPattern) parts.push('model:' + m.modelPattern);
+    if (m.systemRegex) parts.push('sys:/' + m.systemRegex + '/');
+    if (m.timeRange && m.timeRange.start) parts.push(m.timeRange.start + '-' + m.timeRange.end);
+    if (Array.isArray(m.daysOfWeek) && m.daysOfWeek.length) parts.push('days:' + m.daysOfWeek.join(','));
+    return parts.join(' & ');
+  }
+
+  // ==================== Tab 4: Gateway Keys ====================
+  function renderKeysTab() {
+    return h('div', { className: 'list-stack' },
+      h('div', { className: 'row-between' },
+        h('strong', { style: { fontSize: '15px' } }, t('tabKeys')),
+        h('button', { className: 'btn btn-primary', onClick: function () { openKeyEditor(null); } }, '+ ' + t('createKey'))
+      ),
+      state.keys.length === 0
+        ? h('div', { className: 'empty' }, h('div', { className: 'empty-title' }, t('noKeys')))
+        : h('div', { className: 'card', style: { padding: 0 } },
+            h('div', { className: 'table-wrap', style: { border: 0 } },
+              h('table', null,
+                h('thead', null, h('tr', null,
+                  h('th', null, t('keyName')),
+                  h('th', null, t('keyPrefix')),
+                  h('th', null, t('allowedModels')),
+                  h('th', null, t('limits')),
+                  h('th', null, t('usedToday')),
+                  h('th', null, t('lastUsed')),
+                  h('th', null, '')
+                )),
+                h('tbody', null, state.keys.map(function (k) {
+                  var isInternal = k.id === 'internal';
+                  var pct = k.dailyTokenLimit ? Math.min(100, Math.round((k.usedTokensToday / k.dailyTokenLimit) * 100)) : 0;
+                  return h('tr', null,
+                    h('td', null,
+                      h('div', { className: 'row-gap' },
+                        h('strong', null, k.name),
+                        isInternal ? h('span', { className: 'badge badge-info' }, t('internalProtected')) : null,
+                        !k.enabled ? h('span', { className: 'badge badge-neutral' }, t('disabled')) : null
+                      )
+                    ),
+                    h('td', { className: 'mono' }, k.prefix + '…' + k.plainHint),
+                    h('td', null, h('span', { className: 'mono small' }, (k.allowedModels || ['*']).join(', '))),
+                    h('td', { className: 'small' },
+                      (k.rpmLimit ? k.rpmLimit + ' RPM' : t('unlimited')) + ' / ' +
+                      (k.dailyTokenLimit ? fmtNum(k.dailyTokenLimit) : t('unlimited'))
+                    ),
+                    h('td', null,
+                      h('div', { className: 'small mono' }, fmtNum(k.usedTokensToday)),
+                      k.dailyTokenLimit ? h('div', { className: 'bar mt-8', style: { width: '80px', marginTop: '4px' } },
+                        h('div', { className: 'bar-fill ' + (pct >= 90 ? 'err' : pct >= 70 ? 'warn' : 'ok'), style: { width: pct + '%' } })
+                      ) : null
+                    ),
+                    h('td', { className: 'small muted' }, fmtDateTime(k.lastUsedAt)),
+                    h('td', null,
+                      h('div', { className: 'row-gap', style: { justifyContent: 'flex-end' } },
+                        h('label', { className: 'switch' },
+                          h('input', {
+                            type: 'checkbox', checked: k.enabled, disabled: isInternal,
+                            onChange: function (e) {
+                              rpc('keys.update', { id: k.id, enabled: e.target.checked }).then(function () {
+                                return rpc('keys.list').then(function (r) { state.keys = (r && r.keys) || []; render(); });
+                              }).catch(function (err) { toast(errMsg(err), 'err'); render(); });
+                            }
+                          }),
+                          h('span', { className: 'switch-track' })
+                        ),
+                        !isInternal ? h('button', { className: 'btn btn-xs', onClick: function () { openKeyEditor(k); } }, t('edit')) : null,
+                        !isInternal ? h('button', {
+                          className: 'btn btn-xs btn-danger',
+                          onClick: function () {
+                            openConfirmModal(t('revokeConfirm'), function () {
+                              return rpc('keys.revoke', { id: k.id }).then(function () {
+                                toast(t('deleted'), 'ok');
+                                return rpc('keys.list').then(function (r) { state.keys = (r && r.keys) || []; render(); });
+                              });
+                            });
+                          }
+                        }, t('revoke')) : null
+                      )
+                    )
+                  );
+                }))
+              )
+            )
+          )
+    );
+  }
+
+  // ==================== Tab 5: Logs & Stats ====================
+  function renderLogsTab() {
+    var f = state.logFilter;
+    var q = (f.query || '').toLowerCase();
+    var filtered = state.logs.filter(function (entry) {
+      if (f.level && entry.level !== f.level) return false;
+      if (f.kind && entry.kind !== f.kind) return false;
+      if (q) {
+        var hay = ((entry.model || '') + ' ' + (entry.requestId || '') + ' ' + (entry.message || '') + ' ' + (entry.inProtocol || '') + ' ' + (entry.outProtocol || '')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+
+    var stats = state.stats || { byModel: [], byUpstream: [], byKey: [] };
+
+    return h('div', { className: 'list-stack' },
+      // Stats Breakdown Card
+      h('div', { className: 'card' },
+        h('div', { className: 'card-head' },
+          h('h3', { className: 'card-title' }, t('statsBreakdown')),
+          h('div', { className: 'chips' },
+            ['hour', 'day', 'all'].map(function (w) {
+              var lbl = w === 'hour' ? t('winHour') : w === 'day' ? t('winDay') : t('winAll');
+              return h('button', {
+                className: 'chip' + (state.statsWindow === w ? ' active' : ''),
+                onClick: function () { state.statsWindow = w; loadStats(); }
+              }, lbl);
+            })
+          )
+        ),
+        h('div', { className: 'grid grid-2' },
+          h('div', { className: 'sub-card' },
+            h('div', { className: 'small muted mb-8' }, t('byModel')),
+            renderMiniTable(['Model', 'Req', 'Err', 'Tokens'], (stats.byModel || []).map(function (r) {
+              return [r.model, fmtNum(r.requests), fmtNum(r.errors), fmtNum(r.totalTokens)];
+            }))
+          ),
+          h('div', { className: 'sub-card' },
+            h('div', { className: 'small muted mb-8' }, t('byUpstream')),
+            renderMiniTable(['Upstream', 'Req', 'Err', 'Avg ms'], (stats.byUpstream || []).map(function (r) {
+              return [r.upstreamId, fmtNum(r.requests), fmtNum(r.errors), (r.avgLatencyMs || 0) + 'ms'];
+            }))
+          )
+        )
+      ),
+
+      // Logs Table Card
+      h('div', { className: 'card' },
+        h('div', { className: 'card-head' },
+          h('div', null,
+            h('h3', { className: 'card-title' }, t('logsTitle')),
+            h('p', { className: 'card-sub' }, t('logsSub'))
+          ),
+          h('div', { className: 'row-gap' },
+            h('select', {
+              className: 'select select-sm w-auto', value: f.level,
+              onChange: function (e) { state.logFilter.level = e.target.value; render(); }
+            },
+              h('option', { value: '' }, t('allLevels')),
+              h('option', { value: 'info' }, 'info'),
+              h('option', { value: 'warn' }, 'warn'),
+              h('option', { value: 'error' }, 'error'),
+              h('option', { value: 'debug' }, 'debug')
+            ),
+            h('select', {
+              className: 'select select-sm w-auto', value: f.kind,
+              onChange: function (e) { state.logFilter.kind = e.target.value; render(); }
+            },
+              h('option', { value: '' }, t('allKinds')),
+              h('option', { value: 'route' }, 'route'),
+              h('option', { value: 'failover' }, 'failover'),
+              h('option', { value: 'convert' }, 'convert'),
+              h('option', { value: 'auth' }, 'auth'),
+              h('option', { value: 'oauth' }, 'oauth'),
+              h('option', { value: 'system' }, 'system')
+            ),
+            h('input', {
+              className: 'input input-sm', style: { width: '180px' },
+              placeholder: t('searchPlaceholder'), value: f.query,
+              onInput: function (e) { state.logFilter.query = e.target.value; render(); }
+            }),
+            h('label', { className: 'switch' },
+              h('input', {
+                type: 'checkbox', checked: f.live,
+                onChange: function (e) { state.logFilter.live = e.target.checked; render(); }
+              }),
+              h('span', { className: 'switch-track' }),
+              h('span', { className: 'small' }, t('autoFollow'))
+            )
+          )
+        ),
+        filtered.length === 0
+          ? h('div', { className: 'empty' }, t('noLogs'))
+          : h('div', { className: 'table-wrap' },
+              h('table', null,
+                h('thead', null, h('tr', null,
+                  h('th', null, 'Time'),
+                  h('th', null, 'Level / Kind'),
+                  h('th', null, 'Model'),
+                  h('th', null, 'Protocol'),
+                  h('th', null, 'Latency'),
+                  h('th', null, 'Tokens'),
+                  h('th', null, 'Message')
+                )),
+                h('tbody', null, filtered.map(function (entry) {
+                  var lvCls = entry.level === 'error' ? 'badge-err' : entry.level === 'warn' ? 'badge-warn' : 'badge-info';
+                  var expanded = state.expandedLogId === entry.id;
+                  var rows = [
+                    h('tr', {
+                      style: { cursor: 'pointer' },
+                      onClick: function () { state.expandedLogId = expanded ? null : entry.id; render(); }
+                    },
+                      h('td', { className: 'mono small' }, fmtTime(entry.ts)),
+                      h('td', null,
+                        h('span', { className: 'badge ' + lvCls }, entry.level),
+                        ' ',
+                        h('span', { className: 'badge badge-neutral' }, entry.kind)
+                      ),
+                      h('td', { className: 'mono small' }, entry.model || '—'),
+                      h('td', { className: 'mono small muted' }, entry.inProtocol ? (entry.inProtocol + '→' + (entry.outProtocol || '')) : '—'),
+                      h('td', { className: 'mono small' }, entry.latencyMs ? (entry.latencyMs + 'ms') : '—'),
+                      h('td', { className: 'mono small' }, entry.tokens ? fmtNum(entry.tokens.total) : '—'),
+                      h('td', { className: 'small muted' }, entry.message || (entry.requestId || ''))
+                    )
+                  ];
+                  if (expanded) {
+                    rows.push(h('tr', null,
+                      h('td', { colSpan: 7, style: { padding: 0 } },
+                        h('div', { className: 'log-detail' },
+                          h('pre', { className: 'code-box' }, JSON.stringify(entry, null, 2))
+                        )
+                      )
+                    ));
+                  }
+                  return rows;
+                }))
+              )
+            )
+      )
+    );
+  }
+
+  function renderMiniTable(headers, rows) {
+    if (!rows.length) return h('div', { className: 'small muted' }, '—');
+    return h('table', null,
+      h('thead', null, h('tr', null, headers.map(function (hd) { return h('th', null, hd); }))),
+      h('tbody', null, rows.map(function (r) {
+        return h('tr', null, r.map(function (cell, idx) {
+          return h('td', { className: idx === 0 ? 'mono' : 'mono small' }, cell);
+        }));
+      }))
+    );
+  }
+
+  // ==================== Modals ====================
+  function closeModal() {
+    stopOAuthPolling();
+    state.modal = null;
+    render();
+  }
+
+  function openConfirmModal(message, onConfirm) {
+    state.modal = { type: 'confirm', message: message, onConfirm: onConfirm, busy: false };
+    render();
+  }
+
+  function openKettuDraftsModal() {
+    state.modal = { type: 'kettuDrafts', loading: true, drafts: [] };
+    render();
+    rpc('kettu.importProvidersDraft').then(function (res) {
+      if (state.modal && state.modal.type === 'kettuDrafts') {
+        state.modal.loading = false;
+        state.modal.drafts = (res && res.drafts) || [];
+        render();
+      }
+    }).catch(function (err) {
+      toast(errMsg(err), 'err');
+      closeModal();
+    });
+  }
+
+  function openUpstreamEditor(existing, fromDraft) {
+    var isNew = !existing;
+    var base = existing ? JSON.parse(JSON.stringify(existing)) : {
+      id: (fromDraft && fromDraft.presetId) || '',
+      name: (fromDraft && fromDraft.name) || '',
+      enabled: true,
+      authType: (fromDraft && fromDraft.authType) || 'api_key',
+      protocols: (fromDraft && fromDraft.protocols) ? Object.assign({}, fromDraft.protocols) : { chat: '' },
+      apiKey: '',
+      extraHeaders: {},
+      models: (fromDraft && Array.isArray(fromDraft.models))
+        ? fromDraft.models.map(function (m) { return typeof m === 'string' ? { id: m, reasoning: false } : m; })
+        : [],
+      accounts: [],
+      accountStrategy: 'smart'
+    };
+    state.modal = {
+      type: 'upstream',
+      isNew: isNew,
+      hasSavedKey: !isNew && base.apiKey === '***',
+      clearApiKey: false,
+      apiKeyInput: '',
+      extraHeadersText: JSON.stringify(base.extraHeaders || {}, null, 2),
+      data: base,
+      error: ''
+    };
+    render();
+  }
+
+  function openGroupEditor(existing) {
+    var isNew = !existing;
+    var base = existing ? JSON.parse(JSON.stringify(existing)) : {
+      id: '', name: '', enabled: true, strategy: 'smart', sticky: 'off', cooldownSec: 60,
+      members: [{ target: '', weight: 1, enabled: true }],
+      rules: []
+    };
+    state.modal = { type: 'group', isNew: isNew, data: base, error: '' };
+    render();
+  }
+
+  function openKeyEditor(existing) {
+    var isNew = !existing;
+    state.modal = {
+      type: 'key',
+      isNew: isNew,
+      id: existing ? existing.id : '',
+      name: existing ? existing.name : '',
+      allowedModelsText: existing ? (existing.allowedModels || ['*']).join(String.fromCharCode(10)) : '*',
+      rpmLimit: existing && existing.rpmLimit ? String(existing.rpmLimit) : '',
+      dailyTokenLimit: existing && existing.dailyTokenLimit ? String(existing.dailyTokenLimit) : '',
+      error: ''
+    };
+    render();
+  }
+
+  function renderModal() {
+    var m = state.modal;
+    if (!m) return null;
+
+    if (m.type === 'confirm') {
+      return modalShell(t('confirm'), 'modal-sm',
+        h('div', null, m.message),
+        [
+          h('button', { className: 'btn', onClick: closeModal }, t('cancel')),
+          h('button', {
+            className: 'btn btn-danger', disabled: m.busy,
+            onClick: function () {
+              m.busy = true; render();
+              Promise.resolve(m.onConfirm()).then(closeModal).catch(function (err) {
+                m.busy = false; toast(errMsg(err), 'err'); render();
+              });
+            }
+          }, t('confirm'))
+        ]
+      );
+    }
+
+    if (m.type === 'keyCreated') {
+      return modalShell(t('keyCreatedTitle'), 'modal-sm',
+        h('div', { className: 'list-stack' },
+          h('div', { className: 'alert alert-warn' }, t('keyCreatedWarn')),
+          h('div', { className: 'code-box', style: { wordBreak: 'break-all', whiteSpace: 'pre-wrap' } }, m.plainKey)
+        ),
+        [
+          h('button', { className: 'btn btn-primary', onClick: function () { copyText(m.plainKey); } }, t('copy')),
+          h('button', { className: 'btn', onClick: closeModal }, t('close'))
+        ]
+      );
+    }
+
+    if (m.type === 'kettuDrafts') {
+      return modalShell(t('kettuDraftsTitle'), '',
+        m.loading
+          ? h('div', { className: 'muted' }, 'Loading…')
+          : (m.drafts.length === 0
+            ? h('div', { className: 'empty' }, t('kettuDraftsEmpty'))
+            : h('div', { className: 'list-stack' }, m.drafts.map(function (d) {
+                return h('div', { className: 'sub-card row-between' },
+                  h('div', null,
+                    h('strong', null, d.name),
+                    h('div', { className: 'small muted mono' }, Object.keys(d.protocols || {}).map(function (k) { return k + ': ' + d.protocols[k]; }).join(' | '))
+                  ),
+                  h('button', {
+                    className: 'btn btn-sm btn-primary',
+                    onClick: function () { openUpstreamEditor(null, d); }
+                  }, t('useDraft'))
+                );
+              }))),
+        [h('button', { className: 'btn', onClick: closeModal }, t('close'))]
+      );
+    }
+
+    if (m.type === 'oauth') {
+      var fl = m.flow || {};
+      var isDone = fl.state === 'completed';
+      var isErr = fl.state === 'failed' || fl.state === 'expired';
+      return modalShell(t('oauthModalTitle'), 'modal-sm',
+        h('div', { className: 'list-stack' },
+          fl.userCode ? h('div', { className: 'user-code' }, fl.userCode) : null,
+          fl.verificationUri ? h('div', { className: 'row-gap', style: { justifyContent: 'center' } },
+            h('button', { className: 'btn btn-primary', onClick: function () { copyText(fl.userCode); openExternalUrl(fl.verificationUri); } }, t('oauthCopyCode') + ' & ' + t('oauthOpenBrowser')),
+            h('button', { className: 'btn', onClick: function () { copyText(fl.userCode); } }, t('oauthCopyCode'))
+          ) : null,
+          fl.authUrl ? h('div', { className: 'row-gap', style: { justifyContent: 'center' } },
+            h('button', { className: 'btn btn-primary', onClick: function () { openExternalUrl(fl.authUrl); } }, t('oauthOpenBrowser')),
+            h('button', { className: 'btn', onClick: function () { copyText(fl.authUrl); } }, t('oauthCopyUrl'))
+          ) : null,
+          isDone ? h('div', { className: 'alert alert-ok' }, t('oauthSuccess'))
+            : isErr ? h('div', { className: 'alert alert-err' }, (fl.state || 'failed') + (fl.message ? ': ' + fl.message : ''))
+            : h('div', { className: 'alert alert-info' }, fl.message || t('oauthWaiting'))
+        ),
+        [
+          !isDone && !isErr ? h('button', {
+            className: 'btn btn-danger',
+            onClick: function () {
+              rpc('oauth.cancel', { flowId: fl.flowId }).catch(function () {});
+              closeModal();
+            }
+          }, t('oauthCancelFlow')) : null,
+          h('button', { className: 'btn', onClick: closeModal }, t('close'))
+        ]
+      );
+    }
+
+    if (m.type === 'upstream') return renderUpstreamModal(m);
+    if (m.type === 'group') return renderGroupModal(m);
+    if (m.type === 'key') return renderKeyModal(m);
+    return null;
+  }
+
+  function renderUpstreamModal(m) {
+    var d = m.data;
+    if (!d.protocols) d.protocols = {};
+    var isApiKey = d.authType === 'api_key';
+
+    return modalShell(m.isNew ? t('addApiUpstream') : (t('edit') + ': ' + d.id), '',
+      h('div', { className: 'list-stack' },
+        m.error ? h('div', { className: 'alert alert-err' }, m.error) : null,
+        m.isNew && isApiKey ? h('div', null,
+          h('div', { className: 'field-label mb-8' }, t('presetQuickFill')),
+          h('div', { className: 'chips' }, PRESETS.map(function (pr) {
+            return h('button', {
+              className: 'chip',
+              onClick: function () {
+                d.id = pr.id;
+                d.name = pr.name;
+                d.protocols = Object.assign({}, pr.protocols);
+                d.models = JSON.parse(JSON.stringify(pr.models));
+                render();
+              }
+            }, pr.name);
+          }))
+        ) : null,
+
+        h('div', { className: 'form-row' },
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('upstreamId')),
+            h('input', {
+              className: 'input', value: d.id, disabled: !m.isNew, placeholder: 'openai',
+              onInput: function (e) { d.id = e.target.value.trim(); }
+            })
+          ),
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('upstreamName')),
+            h('input', {
+              className: 'input', value: d.name, placeholder: 'OpenAI',
+              onInput: function (e) { d.name = e.target.value; }
+            })
+          ),
+          h('div', { className: 'field', style: { maxWidth: '140px' } },
+            h('label', { className: 'field-label' }, t('enabled')),
+            h('label', { className: 'switch', style: { marginTop: '6px' } },
+              h('input', { type: 'checkbox', checked: d.enabled, onChange: function (e) { d.enabled = e.target.checked; } }),
+              h('span', { className: 'switch-track' })
+            )
+          )
+        ),
+
+        isApiKey ? h('div', { className: 'form-row' },
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('apiKeyLabel')),
+            h('input', {
+              className: 'input', type: 'password',
+              value: m.apiKeyInput,
+              placeholder: m.hasSavedKey && !m.clearApiKey ? t('apiKeyKeepHint') : 'sk-...',
+              onInput: function (e) { m.apiKeyInput = e.target.value; m.clearApiKey = false; }
+            })
+          ),
+          m.hasSavedKey ? h('button', {
+            className: 'btn btn-danger',
+            onClick: function () { m.clearApiKey = true; m.apiKeyInput = ''; toast('API Key will be cleared on save', 'warn'); render(); }
+          }, t('clearKey')) : null
+        ) : null,
+
+        // Protocol endpoints
+        h('div', null,
+          h('div', { className: 'field-label mb-8' }, t('endpoints')),
+          h('div', { className: 'grid grid-2' },
+            ['chat', 'responses', 'anthropic', 'gemini'].map(function (pr) {
+              return h('div', { className: 'field' },
+                h('label', { className: 'small muted' }, pr),
+                h('input', {
+                  className: 'input input-sm mono', placeholder: 'https://...',
+                  value: d.protocols[pr] || '',
+                  onInput: function (e) { d.protocols[pr] = e.target.value.trim(); }
+                })
+              );
+            })
+          )
+        ),
+
+        // Models editor
+        h('div', null,
+          h('div', { className: 'row-between mb-8' },
+            h('span', { className: 'field-label' }, t('modelsList') + ' (' + d.models.length + ')'),
+            h('button', {
+              className: 'btn btn-xs',
+              onClick: function () { d.models.push({ id: '', alias: '', contextWindow: 128000, reasoning: false }); render(); }
+            }, '+ ' + t('addModel'))
+          ),
+          h('div', { className: 'list-stack' }, d.models.map(function (mod, idx) {
+            return h('div', { className: 'form-row' },
+              h('input', {
+                className: 'input input-sm mono', style: { flex: 2 }, placeholder: t('modelId'), value: mod.id || '',
+                onInput: function (e) { mod.id = e.target.value.trim(); }
+              }),
+              h('input', {
+                className: 'input input-sm mono', style: { flex: 1.5 }, placeholder: t('modelAlias'), value: mod.alias || '',
+                onInput: function (e) { mod.alias = e.target.value.trim(); }
+              }),
+              h('input', {
+                className: 'input input-sm mono', type: 'number', style: { width: '95px', flex: 'none' }, placeholder: '128000',
+                value: mod.contextWindow || '',
+                onInput: function (e) { mod.contextWindow = parseInt(e.target.value, 10) || undefined; }
+              }),
+              h('label', { className: 'row-gap small', style: { whiteSpace: 'nowrap' } },
+                h('input', { type: 'checkbox', checked: Boolean(mod.reasoning), onChange: function (e) { mod.reasoning = e.target.checked; } }),
+                t('reasoning')
+              ),
+              h('button', {
+                className: 'btn btn-xs btn-danger',
+                onClick: function () { d.models.splice(idx, 1); render(); }
+              }, '×')
+            );
+          }))
+        ),
+
+        // Extra headers
+        h('div', { className: 'field' },
+          h('label', { className: 'field-label' }, t('extraHeaders')),
+          h('textarea', {
+            className: 'textarea mono small', value: m.extraHeadersText,
+            onInput: function (e) { m.extraHeadersText = e.target.value; }
+          })
+        )
+      ),
+      [
+        h('button', { className: 'btn', onClick: closeModal }, t('cancel')),
+        h('button', {
+          className: 'btn btn-primary',
+          onClick: function () {
+            m.error = '';
+            if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(d.id) || d.id === 'group' || d.id === 'auto') {
+              m.error = 'Invalid upstream id (lowercase a-z, 0-9, -, _; cannot be group or auto)';
+              render(); return;
+            }
+            if (!d.name.trim()) { m.error = 'Name is required'; render(); return; }
+            var headers = {};
+            try {
+              var parsedH = m.extraHeadersText.trim() ? JSON.parse(m.extraHeadersText) : {};
+              if (typeof parsedH !== 'object' || Array.isArray(parsedH) || !parsedH) throw new Error('Must be JSON object');
+              headers = parsedH;
+            } catch (je) { m.error = 'Invalid extraHeaders JSON: ' + je.message; render(); return; }
+
+            var cleanProtos = {};
+            ['chat', 'responses', 'anthropic', 'gemini'].forEach(function (pr) {
+              if (d.protocols[pr] && d.protocols[pr].trim()) cleanProtos[pr] = d.protocols[pr].trim();
+            });
+            var cleanModels = (d.models || []).filter(function (x) { return x.id && x.id.trim(); }).map(function (x) {
+              var out = { id: x.id.trim(), reasoning: Boolean(x.reasoning) };
+              if (x.alias && x.alias.trim()) out.alias = x.alias.trim();
+              if (x.contextWindow && x.contextWindow > 0) out.contextWindow = Number(x.contextWindow);
+              return out;
+            });
+            var payload = {
+              id: d.id, name: d.name.trim(), enabled: Boolean(d.enabled), authType: d.authType,
+              extraHeaders: headers, models: cleanModels, accounts: d.accounts || [],
+              accountStrategy: d.accountStrategy || 'smart'
+            };
+            if (Object.keys(cleanProtos).length) payload.protocols = cleanProtos;
+            if (isApiKey) {
+              if (m.clearApiKey) payload.apiKey = '';
+              else if (m.apiKeyInput) payload.apiKey = m.apiKeyInput;
+              else if (m.hasSavedKey) payload.apiKey = '***';
+            }
+
+            rpc('upstreams.save', payload).then(function () {
+              toast(t('saved'), 'ok');
+              closeModal();
+              return rpc('upstreams.list').then(function (lr) { state.upstreams = (lr && lr.upstreams) || []; render(); });
+            }).catch(function (err) {
+              m.error = errMsg(err);
+              render();
+            });
+          }
+        }, t('save'))
+      ]
+    );
+  }
+
+  function renderGroupModal(m) {
+    var d = m.data;
+    var targets = getAllTargets();
+    var dlId = 'kmr-targets-datalist';
+
+    return modalShell(m.isNew ? t('addGroup') : (t('edit') + ': group/' + d.id), '',
+      h('div', { className: 'list-stack' },
+        h('datalist', { id: dlId }, targets.map(function (tg) { return h('option', { value: tg }); })),
+        m.error ? h('div', { className: 'alert alert-err' }, m.error) : null,
+
+        h('div', { className: 'form-row' },
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('groupId')),
+            h('input', {
+              className: 'input mono', value: d.id, disabled: !m.isNew, placeholder: 'main',
+              onInput: function (e) { d.id = e.target.value.trim(); }
+            })
+          ),
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('groupName')),
+            h('input', {
+              className: 'input', value: d.name, placeholder: 'Main Group',
+              onInput: function (e) { d.name = e.target.value; }
+            })
+          ),
+          h('div', { className: 'field', style: { maxWidth: '100px' } },
+            h('label', { className: 'field-label' }, t('enabled')),
+            h('label', { className: 'switch', style: { marginTop: '6px' } },
+              h('input', { type: 'checkbox', checked: d.enabled, onChange: function (e) { d.enabled = e.target.checked; } }),
+              h('span', { className: 'switch-track' })
+            )
+          )
+        ),
+
+        h('div', { className: 'form-row' },
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('strategy')),
+            h('select', { className: 'select', value: d.strategy || 'order', onChange: function (e) { d.strategy = e.target.value; } },
+              ['smart', 'order', 'weight', 'rotate', 'fast'].map(function (s) { return h('option', { value: s }, s); })
+            )
+          ),
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('sticky')),
+            h('select', { className: 'select', value: d.sticky || 'off', onChange: function (e) { d.sticky = e.target.value; } },
+              ['off', 'turn', 'session'].map(function (s) { return h('option', { value: s }, s); })
+            )
+          ),
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('cooldownSec')),
+            h('input', {
+              className: 'input', type: 'number', min: 1, value: d.cooldownSec || 60,
+              onInput: function (e) { d.cooldownSec = parseInt(e.target.value, 10) || 60; }
+            })
+          )
+        ),
+
+        // Members
+        h('div', null,
+          h('div', { className: 'row-between mb-8' },
+            h('span', { className: 'field-label' }, t('members')),
+            h('button', {
+              className: 'btn btn-xs',
+              onClick: function () { d.members.push({ target: '', weight: 1, enabled: true }); render(); }
+            }, '+ ' + t('addMember'))
+          ),
+          h('div', { className: 'list-stack' }, d.members.map(function (mem, idx) {
+            return h('div', { className: 'form-row' },
+              h('input', {
+                className: 'input input-sm mono', style: { flex: 3 }, list: dlId,
+                placeholder: t('targetPlaceholder'), value: mem.target,
+                onInput: function (e) { mem.target = e.target.value.trim(); }
+              }),
+              h('input', {
+                className: 'input input-sm mono', type: 'number', step: '0.5', min: '0.1',
+                style: { width: '72px', flex: 'none' }, value: mem.weight,
+                onInput: function (e) { mem.weight = parseFloat(e.target.value) || 1; }
+              }),
+              h('input', { type: 'checkbox', checked: mem.enabled, onChange: function (e) { mem.enabled = e.target.checked; } }),
+              h('button', { className: 'btn btn-xs', disabled: idx === 0, onClick: function () { swapArr(d.members, idx, idx - 1); render(); } }, '↑'),
+              h('button', { className: 'btn btn-xs', disabled: idx === d.members.length - 1, onClick: function () { swapArr(d.members, idx, idx + 1); render(); } }, '↓'),
+              h('button', { className: 'btn btn-xs btn-danger', onClick: function () { d.members.splice(idx, 1); render(); } }, '×')
+            );
+          }))
+        ),
+
+        // Rules
+        h('div', null,
+          h('div', { className: 'row-between mb-8' },
+            h('span', { className: 'field-label' }, t('rules')),
+            h('button', {
+              className: 'btn btn-xs',
+              onClick: function () {
+                d.rules.push({ id: 'rule-' + (d.rules.length + 1), enabled: true, action: 'prefer', target: '', match: {} });
+                render();
+              }
+            }, '+ ' + t('addRule'))
+          ),
+          h('div', { className: 'list-stack' }, d.rules.map(function (rule, idx) {
+            var rm = rule.match || (rule.match = {});
+            var trStr = (rm.timeRange && rm.timeRange.start && rm.timeRange.end) ? (rm.timeRange.start + '-' + rm.timeRange.end) : '';
+            var daysStr = Array.isArray(rm.daysOfWeek) ? rm.daysOfWeek.join(',') : '';
+            return h('div', { className: 'sub-card list-stack' },
+              h('div', { className: 'form-row' },
+                h('input', {
+                  className: 'input input-sm mono', style: { maxWidth: '120px' }, placeholder: 'rule-id', value: rule.id || '',
+                  onInput: function (e) { rule.id = e.target.value.trim(); }
+                }),
+                h('select', {
+                  className: 'select select-sm', style: { maxWidth: '130px' }, value: rule.action || 'prefer',
+                  onChange: function (e) { rule.action = e.target.value; }
+                },
+                  h('option', { value: 'prefer' }, t('actionPrefer')),
+                  h('option', { value: 'pause' }, t('actionPause'))
+                ),
+                h('input', {
+                  className: 'input input-sm mono', list: dlId, placeholder: t('targetPlaceholder'), value: rule.target || '',
+                  onInput: function (e) { rule.target = e.target.value.trim(); }
+                }),
+                h('input', { type: 'checkbox', checked: rule.enabled, onChange: function (e) { rule.enabled = e.target.checked; } }),
+                h('button', { className: 'btn btn-xs btn-danger', onClick: function () { d.rules.splice(idx, 1); render(); } }, '×')
+              ),
+              h('div', { className: 'form-row' },
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condMinTokens')),
+                  h('input', {
+                    className: 'input input-sm mono', type: 'number', min: 0, value: rm.minTokens !== undefined ? rm.minTokens : '',
+                    onInput: function (e) { if (e.target.value === '') delete rm.minTokens; else rm.minTokens = parseInt(e.target.value, 10); }
+                  })
+                ),
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condHasImages')),
+                  h('select', {
+                    className: 'select select-sm', value: rm.hasImages === undefined ? '' : String(rm.hasImages),
+                    onChange: function (e) { if (e.target.value === '') delete rm.hasImages; else rm.hasImages = e.target.value === 'true'; }
+                  }, h('option', { value: '' }, t('any')), h('option', { value: 'true' }, t('yes')), h('option', { value: 'false' }, t('no')))
+                ),
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condReasoning')),
+                  h('select', {
+                    className: 'select select-sm', value: rm.reasoning === undefined ? '' : String(rm.reasoning),
+                    onChange: function (e) { if (e.target.value === '') delete rm.reasoning; else rm.reasoning = e.target.value === 'true'; }
+                  }, h('option', { value: '' }, t('any')), h('option', { value: 'true' }, t('yes')), h('option', { value: 'false' }, t('no')))
+                )
+              ),
+              h('div', { className: 'form-row' },
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condModelPattern')),
+                  h('input', {
+                    className: 'input input-sm mono', placeholder: '*opus*', value: rm.modelPattern || '',
+                    onInput: function (e) { if (!e.target.value.trim()) delete rm.modelPattern; else rm.modelPattern = e.target.value.trim(); }
+                  })
+                ),
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condSystemRegex')),
+                  h('input', {
+                    className: 'input input-sm mono', placeholder: 'code review', value: rm.systemRegex || '',
+                    onInput: function (e) { if (!e.target.value) delete rm.systemRegex; else rm.systemRegex = e.target.value; }
+                  })
+                ),
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condTimeRange')),
+                  h('input', {
+                    className: 'input input-sm mono', placeholder: '09:00-18:00', value: trStr,
+                    onInput: function (e) {
+                      var v = e.target.value.trim();
+                      if (!v) { delete rm.timeRange; return; }
+                      var sp = v.split('-');
+                      if (sp.length === 2) rm.timeRange = { start: sp[0].trim(), end: sp[1].trim() };
+                    }
+                  })
+                ),
+                h('div', { className: 'field' },
+                  h('label', { className: 'small muted' }, t('condDays')),
+                  h('input', {
+                    className: 'input input-sm mono', placeholder: '1,2,3,4,5', value: daysStr,
+                    onInput: function (e) {
+                      var arr = e.target.value.split(',').map(function (s) { return parseInt(s.trim(), 10); }).filter(function (n) { return !isNaN(n) && n >= 0 && n <= 6; });
+                      if (!arr.length) delete rm.daysOfWeek; else rm.daysOfWeek = arr;
+                    }
+                  })
+                )
+              )
+            );
+          }))
+        )
+      ),
+      [
+        h('button', { className: 'btn', onClick: closeModal }, t('cancel')),
+        h('button', {
+          className: 'btn btn-primary',
+          onClick: function () {
+            m.error = '';
+            if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(d.id)) { m.error = 'Invalid group id'; render(); return; }
+            if (!d.name.trim()) { m.error = 'Group name is required'; render(); return; }
+            var cleanMembers = (d.members || []).filter(function (x) { return x.target && x.target.trim(); }).map(function (x) {
+              return { target: x.target.trim(), weight: Number(x.weight) > 0 ? Number(x.weight) : 1, enabled: Boolean(x.enabled) };
+            });
+            var cleanRules = (d.rules || []).filter(function (x) { return x.id && x.target; });
+            var payload = {
+              id: d.id, name: d.name.trim(), enabled: Boolean(d.enabled),
+              strategy: d.strategy || 'order', sticky: d.sticky || 'off',
+              cooldownSec: Number(d.cooldownSec) >= 1 ? Number(d.cooldownSec) : 60,
+              members: cleanMembers, rules: cleanRules
+            };
+            rpc('groups.save', payload).then(function () {
+              toast(t('saved'), 'ok');
+              closeModal();
+              return rpc('groups.list').then(function (r) { state.groups = (r && r.groups) || []; state.groupStates = (r && r.states) || {}; render(); });
+            }).catch(function (err) { m.error = errMsg(err); render(); });
+          }
+        }, t('save'))
+      ]
+    );
+  }
+
+  function renderKeyModal(m) {
+    return modalShell(m.isNew ? t('createKey') : (t('edit') + ': ' + m.name), 'modal-sm',
+      h('div', { className: 'list-stack' },
+        m.error ? h('div', { className: 'alert alert-err' }, m.error) : null,
+        h('div', { className: 'field' },
+          h('label', { className: 'field-label' }, t('keyName')),
+          h('input', { className: 'input', value: m.name, placeholder: 'My Client', onInput: function (e) { m.name = e.target.value; } })
+        ),
+        h('div', { className: 'field' },
+          h('label', { className: 'field-label' }, t('allowedModels')),
+          h('textarea', {
+            className: 'textarea mono small', value: m.allowedModelsText,
+            onInput: function (e) { m.allowedModelsText = e.target.value; }
+          }),
+          h('div', { className: 'field-hint' }, t('allowedModelsHint'))
+        ),
+        h('div', { className: 'form-row' },
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('rpmLimit')),
+            h('input', { className: 'input', type: 'number', min: 1, value: m.rpmLimit, onInput: function (e) { m.rpmLimit = e.target.value; } })
+          ),
+          h('div', { className: 'field' },
+            h('label', { className: 'field-label' }, t('dailyTokenLimit')),
+            h('input', { className: 'input', type: 'number', min: 1, value: m.dailyTokenLimit, onInput: function (e) { m.dailyTokenLimit = e.target.value; } })
+          )
+        )
+      ),
+      [
+        h('button', { className: 'btn', onClick: closeModal }, t('cancel')),
+        h('button', {
+          className: 'btn btn-primary',
+          onClick: function () {
+            m.error = '';
+            if (!m.name.trim()) { m.error = 'Name is required'; render(); return; }
+            var allowed = m.allowedModelsText.split(new RegExp('[' + String.fromCharCode(10, 13) + ',]+')).map(function (s) { return s.trim(); }).filter(Boolean);
+            if (!allowed.length) allowed = ['*'];
+            var rpm = m.rpmLimit.trim() ? parseInt(m.rpmLimit, 10) : null;
+            var daily = m.dailyTokenLimit.trim() ? parseInt(m.dailyTokenLimit, 10) : null;
+
+            if (m.isNew) {
+              var createParams = { name: m.name.trim(), allowedModels: allowed };
+              if (rpm && rpm > 0) createParams.rpmLimit = rpm;
+              if (daily && daily > 0) createParams.dailyTokenLimit = daily;
+              rpc('keys.create', createParams).then(function (res) {
+                state.modal = { type: 'keyCreated', plainKey: res.key };
+                return rpc('keys.list').then(function (r) { state.keys = (r && r.keys) || []; render(); });
+              }).catch(function (err) { m.error = errMsg(err); render(); });
+            } else {
+              rpc('keys.update', { id: m.id, name: m.name.trim(), allowedModels: allowed, rpmLimit: rpm, dailyTokenLimit: daily })
+                .then(function () {
+                  toast(t('saved'), 'ok');
+                  closeModal();
+                  return rpc('keys.list').then(function (r) { state.keys = (r && r.keys) || []; render(); });
+                }).catch(function (err) { m.error = errMsg(err); render(); });
+            }
+          }
+        }, t('save'))
+      ]
+    );
+  }
+
+  function modalShell(title, extraClass, bodyNode, footerBtns) {
+    return h('div', {
+      className: 'modal-backdrop',
+      onClick: function (e) { if (e.target === e.currentTarget) closeModal(); }
+    },
+      h('div', { className: 'modal' + (extraClass ? ' ' + extraClass : '') },
+        h('div', { className: 'modal-head' },
+          h('h3', { className: 'modal-title' }, title),
+          h('button', { className: 'btn btn-xs btn-ghost', onClick: closeModal }, '×')
+        ),
+        h('div', { className: 'modal-body' }, bodyNode),
+        h('div', { className: 'modal-foot' }, footerBtns)
+      )
+    );
+  }
+
+  function swapArr(arr, a, b) {
+    var tmp = arr[a];
+    arr[a] = arr[b];
+    arr[b] = tmp;
+  }
+
+  // ==================== Root Render ====================
+  var rootEl = document.getElementById('root');
+  var toastContainer = h('div', { className: 'toast-wrap' });
+  document.body.appendChild(toastContainer);
+
+  function renderToasts() {
+    clearNode(toastContainer);
+    state.toasts.forEach(function (item) {
+      toastContainer.appendChild(h('div', { className: 'toast ' + item.tone }, item.text));
+    });
+  }
+
+  function render() {
+    clearNode(rootEl);
+    var bodyContent = state.tab === 'overview' ? renderOverviewTab()
+      : state.tab === 'upstreams' ? renderUpstreamsTab()
+      : state.tab === 'groups' ? renderGroupsTab()
+      : state.tab === 'keys' ? renderKeysTab()
+      : renderLogsTab();
+
+    rootEl.appendChild(
+      h('div', { className: 'app' },
+        renderTopbar(),
+        renderNav(),
+        h('main', { className: 'main' },
+          isMockMode ? h('div', { className: 'mock-banner' }, h('span', null, t('mockBanner'))) : null,
+          bodyContent
+        ),
+        renderModal()
+      )
+    );
+  }
+
+  render();
+  loadAll();
+})();
+</script>
+</body>
+</html>
