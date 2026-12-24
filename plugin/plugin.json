@@ -1,0 +1,230 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kettu-model-router",
+  "displayName": "Kettu Model Router",
+  "version": "0.1.0",
+  "description": "Local multi-provider AI model router and protocol-converting gateway for Kettu.",
+  "license": "MIT",
+  "keywords": [
+    "model-router",
+    "gateway",
+    "proxy",
+    "anthropic",
+    "openai",
+    "gemini",
+    "oauth"
+  ],
+  "category": "devtools",
+  "locales": {
+    "en": {
+      "title": "Kettu Model Router",
+      "description": "Local multi-provider AI model router and protocol-converting gateway. Runs a local Go gateway binary on 127.0.0.1 and registers it as a Kettu model provider."
+    },
+    "zh-CN": {
+      "title": "Kettu 模型路由网关",
+      "description": "本机多上游 AI 模型路由与协议转换网关。在 127.0.0.1 运行本机 Go 网关程序，并将其注册为 Kettu 模型服务商。"
+    }
+  },
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "kettu": ">=0.1.98",
+      "category": "devtools",
+      "tags": [
+        "model-router",
+        "gateway",
+        "proxy",
+        "oauth",
+        "failover"
+      ],
+      "title": {
+        "en": "Kettu Model Router",
+        "zh-CN": "Kettu 模型路由网关"
+      },
+      "description": {
+        "en": "Local multi-provider AI model router and protocol-converting gateway. Runs a local Go gateway on 127.0.0.1 and syncs its models into Kettu.",
+        "zh-CN": "本机多上游 AI 模型路由与协议转换网关。在 127.0.0.1 运行 Go 网关并将模型同步至 Kettu。"
+      },
+      "script": "./sh.kettu/main.js",
+      "api": 1,
+      "permissions": [
+        "native",
+        "background",
+        "providers.read",
+        "providers.register",
+        "network.custom",
+        "system.open",
+        "system.clipboard"
+      ],
+      "events": [
+        "native.message",
+        "native.exited",
+        "background.wake",
+        "settings.changed",
+        "app.locale",
+        "ui.message",
+        "view.data",
+        "view.action",
+        "action.run"
+      ],
+      "background": {
+        "start": true
+      },
+      "native": {
+        "source": "https://github.com/kettu-plugins/kettu-model-router",
+        "start": "demand",
+        "headless": true,
+        "programs": [
+          {
+            "platform": "win32",
+            "arch": "x64",
+            "path": "./sh.kettu/bin/kettu-model-router-win32-x64.exe"
+          },
+          {
+            "platform": "darwin",
+            "arch": "arm64",
+            "path": "./sh.kettu/bin/kettu-model-router-darwin-arm64"
+          },
+          {
+            "platform": "darwin",
+            "arch": "x64",
+            "path": "./sh.kettu/bin/kettu-model-router-darwin-x64"
+          },
+          {
+            "platform": "linux",
+            "arch": "x64",
+            "path": "./sh.kettu/bin/kettu-model-router-linux-x64"
+          },
+          {
+            "platform": "linux",
+            "arch": "arm64",
+            "path": "./sh.kettu/bin/kettu-model-router-linux-arm64"
+          }
+        ]
+      },
+      "settings": [
+        {
+          "key": "gatewayOrigin",
+          "type": "url",
+          "default": "http://127.0.0.1:18425",
+          "title": {
+            "en": "Gateway Origin",
+            "zh-CN": "网关监听地址"
+          },
+          "description": {
+            "en": "Local gateway origin allowed for registering the Kettu model provider (default http://127.0.0.1:18425).",
+            "zh-CN": "允许注册为 Kettu 模型服务商的本机网关地址（默认 http://127.0.0.1:18425）。"
+          }
+        },
+        {
+          "key": "loopbackKey",
+          "type": "secret",
+          "title": {
+            "en": "Loopback Gateway Key",
+            "zh-CN": "本机回环密钥"
+          },
+          "description": {
+            "en": "Internal gateway key used by Kettu to authenticate with the local router. Click Sync Provider to copy it automatically.",
+            "zh-CN": "Kettu 访问本机路由网关所使用的内部密钥。点击「同步服务商」时会自动复制到剪贴板。"
+          }
+        },
+        {
+          "key": "autoSyncProvider",
+          "type": "boolean",
+          "default": true,
+          "title": {
+            "en": "Auto-sync Kettu Provider",
+            "zh-CN": "自动同步 Kettu 服务商"
+          },
+          "description": {
+            "en": "Automatically update registered Kettu providers when route groups or models change.",
+            "zh-CN": "路由组或模型列表变化时，自动静默更新已注册的 Kettu 模型服务商。"
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "console",
+          "kind": "custom",
+          "entry": "./sh.kettu/ui/index.html",
+          "fallback": "status-fallback",
+          "pane": true,
+          "icon": "globe",
+          "title": {
+            "en": "Model Router",
+            "zh-CN": "模型路由网关"
+          },
+          "description": {
+            "en": "Manage upstreams, OAuth subscriptions, route groups, gateway keys, and live request logs.",
+            "zh-CN": "管理上游服务商、OAuth 订阅登录、路由组、网关密钥与实时请求日志。"
+          }
+        },
+        {
+          "id": "status-fallback",
+          "kind": "detail",
+          "icon": "globe",
+          "title": {
+            "en": "Model Router Status",
+            "zh-CN": "模型路由状态"
+          },
+          "description": {
+            "en": "Gateway runtime status, endpoints, and quick actions when the custom view is unavailable.",
+            "zh-CN": "当自定义面板不可用时展示网关运行状态、监听地址与快捷操作。"
+          }
+        },
+        {
+          "id": "status",
+          "kind": "detail",
+          "page": true,
+          "icon": "globe",
+          "title": {
+            "en": "Gateway Status",
+            "zh-CN": "网关运行状态"
+          },
+          "description": {
+            "en": "Quick gateway status overview and provider sync controls.",
+            "zh-CN": "网关运行状态摘要与 Kettu 服务商快捷同步。"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "open-console",
+          "icon": "globe",
+          "title": {
+            "en": "Open Model Router",
+            "zh-CN": "打开模型路由面板"
+          },
+          "description": {
+            "en": "Open the Kettu Model Router management panel.",
+            "zh-CN": "打开 Kettu 模型路由网关管理面板。"
+          }
+        },
+        {
+          "id": "sync-provider",
+          "icon": "reload",
+          "title": {
+            "en": "Sync Router Provider to Kettu",
+            "zh-CN": "同步路由网关至 Kettu 服务商"
+          },
+          "description": {
+            "en": "Register or update the local gateway as a Kettu model provider.",
+            "zh-CN": "将本机模型路由网关注册或更新为 Kettu 模型服务商。"
+          }
+        },
+        {
+          "id": "copy-gateway-url",
+          "icon": "link",
+          "title": {
+            "en": "Copy Gateway Address",
+            "zh-CN": "复制网关地址"
+          },
+          "description": {
+            "en": "Copy the local Model Router gateway URL to the clipboard.",
+            "zh-CN": "复制本机模型路由网关地址到剪贴板。"
+          }
+        }
+      ]
+    }
+  }
+}
