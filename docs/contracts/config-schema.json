@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kettu-plugins/kettu-model-router/docs/contracts/config-schema.json",
+  "title": "Kettu Model Router config",
+  "description": "网关配置文件 config.json（位于网关工作目录，见 rpc-protocol.md §1.4）的完整结构。所有时间字段均为 Unix 毫秒；所有 ID 仅含小写字母、数字、\"-\"、\"_\"。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "server", "upstreams", "groups", "gatewayKeys"],
+  "properties": {
+    "version": { "const": 1, "description": "配置结构版本，固定为 1。" },
+    "server": { "$ref": "#/$defs/server" },
+    "upstreams": { "type": "array", "items": { "$ref": "#/$defs/upstream" } },
+    "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+    "gatewayKeys": { "type": "array", "items": { "$ref": "#/$defs/gatewayKey" } }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$",
+      "description": "1–48 个字符；不含 \"/\"，因此可安全用作 target 的第一段。"
+    },
+    "ms": { "type": "integer", "minimum": 0, "description": "Unix 毫秒时间戳。" },
+    "target": {
+      "type": "string",
+      "pattern": "^(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\\S+|[a-z0-9][a-z0-9_-]{0,47}/\\S+)$",
+      "description": "路由目标：\"<upstreamId>/<model>\"（model 可含 \"/\"，按第一个 \"/\" 切分）、\"group/<subGroupId>\"（嵌套路由组）或 \"auto/<model>\"（同名模型自动聚合组）。"
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "lanEnabled", "corsOrigins"],
+      "properties": {
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "default": 18425 },
+        "lanEnabled": {
+          "type": "boolean",
+          "description": "false 时只监听 127.0.0.1；true 时监听 0.0.0.0，局域网设备可访问。"
+        },
+        "corsOrigins": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^https?://[^/]+$" },
+          "description": "允许跨域访问网关的来源（形如 http://localhost:5173）。为空表示不返回 CORS 头。"
+        }
+      }
+    },
+    "upstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "enabled", "authType", "models", "accounts"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "上游 ID。\"group\" 与 \"auto\" 是保留字（target 的前缀），不可用作上游 ID。" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "authType": { "enum": ["api_key", "oauth_copilot", "oauth_openai_codex", "oauth_gemini", "cli_claude"] },
+        "protocols": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "该上游支持的协议 → 协议端点根地址（含版本前缀，如 https://api.openai.com/v1）。api_key 上游必填且至少一项；订阅登录类上游留空时由该类适配器使用自带端点，填写则覆盖。",
+          "properties": {
+            "chat": { "type": "string", "pattern": "^https?://" },
+            "responses": { "type": "string", "pattern": "^https?://" },
+            "anthropic": { "type": "string", "pattern": "^https?://" },
+            "gemini": { "type": "string", "pattern": "^https?://" }
+          }
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "仅 api_key：单一 API Key。accounts 为空时使用它；accounts 非空时忽略它，每个账号的 tokenData.accessToken 是一把 Key。"
+        },
+        "extraHeaders": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "发往上游时附加的请求头（会覆盖同名默认头）。"
+        },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/model" } },
+        "accounts": { "type": "array", "items": { "$ref": "#/$defs/account" } },
+        "accountStrategy": {
+          "enum": ["smart", "order", "rotate", "weight"],
+          "default": "smart",
+          "description": "账号池内的选择方式：smart 综合冷却/额度/权重/延迟；order 按数组顺序；rotate 轮询；weight 按权重随机。"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "authType": { "const": "api_key" } }, "required": ["authType"] },
+          "then": {
+            "required": ["protocols"],
+            "properties": { "protocols": { "minProperties": 1 } },
+            "anyOf": [{ "required": ["apiKey"] }, { "properties": { "accounts": { "minItems": 1 } } }]
+          }
+        }
+      ]
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^\\S+$", "description": "上游侧的模型 ID。" },
+        "alias": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^\\S+$", "description": "对外别名；同一上游内 id 与 alias 都不能重复。" },
+        "name": { "type": "string", "maxLength": 128 },
+        "contextWindow": { "type": "integer", "minimum": 1 },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 },
+        "reasoning": { "type": "boolean", "default": false }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "enabled", "weight", "tokenData"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "weight": { "type": "number", "exclusiveMinimum": 0, "default": 1 },
+        "tokenData": { "$ref": "#/$defs/tokenData" },
+        "expiresAt": { "$ref": "#/$defs/ms", "description": "当前可用凭证的过期时间；省略表示不过期。" },
+        "cooldownUntil": { "$ref": "#/$defs/ms", "description": "冷却结束时间；在此之前该账号不参与选路。" },
+        "quotaInfo": { "$ref": "#/$defs/quotaInfo" }
+      }
+    },
+    "tokenData": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "凭证数据。已知字段如下；各鉴权类型特有的字段原样保留并回写，不要删除。",
+      "properties": {
+        "accessToken": { "type": "string", "description": "当前可用的访问令牌（api_key 账号里是 API Key）。" },
+        "refreshToken": { "type": "string" },
+        "idToken": { "type": "string" },
+        "tokenType": { "type": "string" },
+        "scope": { "type": "string" },
+        "accountId": { "type": "string", "description": "oauth_openai_codex：ChatGPT 账号 ID。" },
+        "projectId": { "type": "string", "description": "oauth_gemini：Cloud Project。" },
+        "copilotToken": { "type": "string", "description": "oauth_copilot：由 GitHub 令牌换来的短期 Copilot API 令牌。" },
+        "copilotExpiresAt": { "$ref": "#/$defs/ms" },
+        "source": { "enum": ["device_code", "browser_pkce", "local_import", "cli"], "description": "凭证来源。" }
+      }
+    },
+    "quotaInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windows"],
+      "properties": {
+        "plan": { "type": "string" },
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/quotaWindow" } },
+        "observedAt": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "quotaWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "usedPercent"],
+      "properties": {
+        "name": { "type": "string", "description": "窗口名，如 \"5h\"、\"7d\"。" },
+        "usedPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "resetsAt": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "enabled", "members", "rules"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "对外模型 ID 为 \"group/<id>\"。" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "strategy": {
+          "enum": ["order", "weight", "rotate", "fast", "smart"],
+          "default": "order",
+          "description": "order 按数组顺序；weight 按权重随机；rotate 轮询；fast 取近期延迟最低；smart 综合冷却/额度/权重/延迟。"
+        },
+        "sticky": {
+          "enum": ["off", "turn", "session"],
+          "default": "off",
+          "description": "off 不粘；turn 同一轮对话（同一请求头 x-kettu-turn）粘；session 同一会话（x-kettu-session）粘。"
+        },
+        "cooldownSec": { "type": "integer", "minimum": 1, "default": 60, "description": "成员失败后的冷却秒数。省略或为 0 时取 60。" },
+        "members": { "type": "array", "items": { "$ref": "#/$defs/member" } },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } }
+      }
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "weight", "enabled"],
+      "properties": {
+        "target": { "$ref": "#/$defs/target" },
+        "weight": { "type": "number", "exclusiveMinimum": 0, "default": 1 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "enabled", "match", "action", "target"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "enabled": { "type": "boolean" },
+        "match": { "$ref": "#/$defs/ruleMatch" },
+        "action": {
+          "enum": ["prefer", "pause"],
+          "description": "prefer：把 target 排到候选列表最前；pause：本次请求跳过 target（不改持久冷却）。"
+        },
+        "target": { "$ref": "#/$defs/target" }
+      }
+    },
+    "ruleMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "全部给出的条件同时成立才算命中（AND）。",
+      "properties": {
+        "minTokens": { "type": "integer", "minimum": 0, "description": "请求的预估输入 token 数不低于此值。" },
+        "hasImages": { "type": "boolean", "description": "请求是否包含图片。" },
+        "reasoning": { "type": "boolean", "description": "请求是否要求推理/思考。" },
+        "timeRange": { "$ref": "#/$defs/timeRange" },
+        "daysOfWeek": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 0, "maximum": 6 },
+          "description": "0 = 周日 … 6 = 周六。"
+        },
+        "modelPattern": { "type": "string", "minLength": 1, "maxLength": 256, "description": "对请求的模型 ID 做通配匹配（* 任意多字符，? 单字符）。" },
+        "systemRegex": { "type": "string", "minLength": 1, "description": "对系统提示词全文做 RE2 正则匹配（Go regexp 语法）。" }
+      }
+    },
+    "timeRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "end": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "tz": { "type": "string", "description": "IANA 时区名；省略时用网关所在主机的本地时区。start > end 表示跨零点。" }
+      }
+    },
+    "gatewayKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "prefix", "keyHash", "plainHint", "enabled", "allowedModels", "usedTokensToday"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "\"internal\" 是保留 ID：插件注册 Kettu 供应商用的内部 loopback key。" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prefix": { "type": "string", "pattern": "^sk-kmr-[0-9a-z]{6}$", "description": "明文 key 的前 13 个字符。" },
+        "keyHash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "明文 key 的 SHA-256（小写十六进制）；明文本身不落盘。" },
+        "plainHint": { "type": "string", "pattern": "^[0-9a-z]{4}$", "description": "明文 key 的最后 4 个字符。" },
+        "enabled": { "type": "boolean" },
+        "allowedModels": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^(?:\\*|(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\\S+|[a-z0-9][a-z0-9_-]{0,47}/\\S+))$" },
+          "description": "该 key 可调用的模型：\"*\" 或与 target 相同的写法。"
+        },
+        "rpmLimit": { "type": "integer", "minimum": 1, "description": "每分钟请求数上限；省略表示不限。" },
+        "dailyTokenLimit": { "type": "integer", "minimum": 1, "description": "每日 token 上限；省略表示不限。" },
+        "usedTokensToday": { "type": "integer", "minimum": 0 },
+        "usageDay": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "usedTokensToday 所属的本地日期；日期变化时计数清零。" },
+        "lastUsedAt": { "$ref": "#/$defs/ms" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "server": { "port": 18425, "lanEnabled": false, "corsOrigins": [] },
+      "upstreams": [
+        {
+          "id": "openai",
+          "name": "OpenAI",
+          "enabled": true,
+          "authType": "api_key",
+          "protocols": { "chat": "https://api.openai.com/v1", "responses": "https://api.openai.com/v1" },
+          "apiKey": "sk-...",
+          "extraHeaders": {},
+          "models": [{ "id": "gpt-5.2", "alias": "gpt", "contextWindow": 400000, "reasoning": true }],
+          "accounts": [],
+          "accountStrategy": "smart"
+        },
+        {
+          "id": "codex",
+          "name": "ChatGPT 订阅",
+          "enabled": true,
+          "authType": "oauth_openai_codex",
+          "extraHeaders": {},
+          "models": [{ "id": "gpt-5.2-codex", "reasoning": true }],
+          "accounts": [
+            {
+              "id": "plus",
+              "label": "plus@example.com",
+              "enabled": true,
+              "weight": 1,
+              "tokenData": { "accessToken": "eyJ...", "refreshToken": "rt_...", "accountId": "acct_...", "source": "browser_pkce" },
+              "expiresAt": 1766668800000,
+              "quotaInfo": { "plan": "plus", "windows": [{ "name": "5h", "usedPercent": 69, "resetsAt": 1766647200000 }] }
+            }
+          ],
+          "accountStrategy": "smart"
+        }
+      ],
+      "groups": [
+        {
+          "id": "main",
+          "name": "主力组",
+          "enabled": true,
+          "strategy": "smart",
+          "sticky": "session",
+          "cooldownSec": 60,
+          "members": [
+            { "target": "codex/gpt-5.2-codex", "weight": 2, "enabled": true },
+            { "target": "openai/gpt", "weight": 1, "enabled": true },
+            { "target": "group/fallback", "weight": 1, "enabled": true }
+          ],
+          "rules": [
+            {
+              "id": "long-context",
+              "enabled": true,
+              "match": { "minTokens": 200000, "reasoning": true },
+              "action": "prefer",
+              "target": "openai/gpt"
+            }
+          ]
+        },
+        {
+          "id": "fallback",
+          "name": "兜底组",
+          "enabled": true,
+          "strategy": "order",
+          "sticky": "off",
+          "cooldownSec": 30,
+          "members": [{ "target": "openai/gpt-5.2", "weight": 1, "enabled": true }],
+          "rules": []
+        }
+      ],
+      "gatewayKeys": [
+        {
+          "id": "internal",
+          "name": "Kettu loopback",
+          "prefix": "sk-kmr-a1b2c3",
+          "keyHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "plainHint": "9f2a",
+          "enabled": true,
+          "allowedModels": ["*"],
+          "usedTokensToday": 0
+        }
+      ]
+    }
+  ]
+}
