@@ -1050,8 +1050,15 @@ tbody tr:hover { background: var(--surface-hover); }
 
   // ==================== Presets catalog (50 presets, >= 49 required) ====================
   // Fields: id, name, nameEn, cat (subscription|vendor|relay|local), desc, descEn, auth, protocols, models, icon
-  var P = function (id, name, nameEn, cat, auth, iconKey, protocols, models, desc, descEn) {
-    return { id: id, name: name, nameEn: nameEn, cat: cat, auth: auth, icon: iconKey, protocols: protocols, models: models, desc: desc || '', descEn: descEn || '' };
+  var P = function (id, name, nameEn, cat, auth, iconKey, protocols, models, desc, descEn, extra) {
+    var p = {
+      id: id, name: name, nameEn: nameEn, cat: cat, auth: auth, icon: iconKey, protocols: protocols, models: models,
+      desc: desc || '', descEn: descEn || '',
+      kind: cat === 'subscription' ? 'subscription' : (cat === 'vendor' ? 'vendor' : cat === 'relay' ? 'relay' : 'local'),
+      note: '', noKey: cat === 'local', website: '', keysUrl: '', headerHints: [], regions: []
+    };
+    if (extra) { var ek = Object.keys(extra); for (var ei = 0; ei < ek.length; ei++) p[ek[ei]] = extra[ek[ei]]; }
+    return p;
   };
   var M = function () {
     var out = [];
@@ -1112,7 +1119,47 @@ tbody tr:hover { background: var(--surface-hover); }
     P('lmstudio', 'LM Studio', 'LM Studio', 'local', 'api_key', 'lmstudio', { chat: 'http://127.0.0.1:1234/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], '本机 LM Studio', 'Local LM Studio'),
     P('llamacpp', 'llama.cpp', 'llama.cpp', 'local', 'api_key', 'llamacpp', { chat: 'http://127.0.0.1:8080/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'llama-server', 'llama-server'),
     P('vllm', 'vLLM', 'vLLM', 'local', 'api_key', 'vllm', { chat: 'http://127.0.0.1:8000/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'vLLM OpenAI 兼容', 'vLLM OpenAI-compatible'),
-    P('mlx', 'MLX-Serve', 'MLX-Serve', 'local', 'api_key', 'mlx', { chat: 'http://127.0.0.1:8081/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'Apple Silicon 本机推理', 'Apple Silicon local inference')
+    P('mlx', 'MLX-Serve', 'MLX-Serve', 'local', 'api_key', 'mlx', { chat: 'http://127.0.0.1:8081/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'Apple Silicon 本机推理', 'Apple Silicon local inference'),
+    // ---- Vendors (region / plan variants, Magpie parity §2) ----
+    P('moonshot-cn', 'Kimi 中国', 'Kimi (China)', 'vendor', 'api_key', 'kimi', { chat: 'https://api.moonshot.cn/v1', anthropic: 'https://api.moonshot.cn/anthropic' }, [{ id: 'kimi-k2', contextWindow: 128000, reasoning: false }], 'Moonshot 月之暗面（中国区）', 'Moonshot AI (China)', { website: 'https://platform.moonshot.cn', keysUrl: 'https://platform.moonshot.cn/console/api-keys' }),
+    P('kimi-code-cn', 'Kimi Code 中国', 'Kimi Code (China)', 'vendor', 'api_key', 'kimicode', { chat: 'https://api.kimi.com/coding/v1', anthropic: 'https://api.kimi.com/coding' }, [{ id: 'kimi-for-coding', contextWindow: 256000, reasoning: true }], 'Kimi 编程套餐（中国区）', 'Kimi coding plan (China)'),
+    P('minimax-cn', 'MiniMax 中国', 'MiniMax (China)', 'vendor', 'api_key', 'minimax', { chat: 'https://api.minimaxi.com/v1', anthropic: 'https://api.minimaxi.com/anthropic' }, [{ id: 'MiniMax-M2', contextWindow: 200000, reasoning: true }], 'MiniMax 大模型（中国区）', 'MiniMax models (China)'),
+    P('stepfun-cn', 'StepFun 中国', 'StepFun (China)', 'vendor', 'api_key', 'stepfun', { chat: 'https://api.stepfun.ai/step_plan/v1', anthropic: 'https://api.stepfun.ai/step_plan' }, [{ id: 'step-3', contextWindow: 128000, reasoning: true }], '阶跃星辰（中国区）', 'StepFun (China)'),
+    P('qwen-cn', '通义千问 中国', 'Qwen (China)', 'vendor', 'api_key', 'qwen', { chat: 'https://dashscope.aliyuncs.com/compatible-mode/v1', anthropic: 'https://dashscope.aliyuncs.com/apps/anthropic' }, [{ id: 'qwen3-coder-plus', contextWindow: 256000, reasoning: true }], '通义千问（中国区）', 'Qwen via DashScope (China)'),
+    P('qwen-token-plan', 'Qwen Token 套餐', 'Qwen Token Plan', 'vendor', 'api_key', 'qwen', { chat: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', anthropic: 'https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic' }, [{ id: 'qwen3-max', contextWindow: 256000, reasoning: true }], 'Qwen 编程 Token 套餐', 'Qwen coding token plan'),
+    P('bailian-token-plan', '百炼 Token 套餐', 'Bailian Token Plan', 'vendor', 'api_key', 'bailian', { chat: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', responses: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', anthropic: 'https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic' }, [{ id: 'qwen3-coder-plus', contextWindow: 256000, reasoning: true }], '阿里云百炼 Token 套餐', 'Alibaba Bailian token plan'),
+    P('qwencloud', 'Qwen Cloud', 'Qwen Cloud', 'vendor', 'api_key', 'qwen', { chat: 'https://cn.maas.qwencloudapi.com/compatible-mode/v1', anthropic: 'https://cn.maas.qwencloudapi.com/apps/anthropic' }, [{ id: 'qwen3-max', contextWindow: 256000, reasoning: true }], 'Qwen 云服务', 'Qwen Cloud'),
+    P('teleai', 'TeleAI', 'TeleAI', 'vendor', 'api_key', 'stepfun', { chat: 'https://api-maas.teleai.com.cn/v1', anthropic: 'https://api-maas.teleai.com.cn' }, [{ id: 'telechat-7b', contextWindow: 128000, reasoning: false }], '中国电信 TeleAI', 'China Telecom TeleAI'),
+    P('nous', 'Nous Portal', 'Nous Portal', 'vendor', 'api_key', 'meta', { chat: 'https://inference-api.nousresearch.com/v1' }, [{ id: 'hermes-4', contextWindow: 128000, reasoning: false }], 'Nous Research API', 'Nous Research API'),
+    P('ollama-cloud', 'Ollama Cloud', 'Ollama Cloud', 'vendor', 'api_key', 'ollama', { chat: 'https://ollama.com/v1', anthropic: 'https://ollama.com' }, [{ id: 'gpt-oss:120b', contextWindow: 128000, reasoning: false }], 'Ollama 云端推理', 'Ollama Cloud inference'),
+    P('bedrock-mantle', 'Bedrock Mantle', 'Bedrock Mantle', 'vendor', 'api_key', 'bedrock', { chat: 'https://bedrock-mantle.us-east-1.api.aws/v1', anthropic: 'https://bedrock-mantle.us-east-1.api.aws/anthropic' }, [{ id: 'anthropic.claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'AWS Bedrock Mantle', 'AWS Bedrock Mantle'),
+    P('xiaomi-lite', 'Xiaomi MiMo Lite', 'Xiaomi MiMo Lite', 'vendor', 'api_key', 'xiaomi', { chat: 'https://token-plan-cn.xiaomimimo.com/v1', anthropic: 'https://token-plan-cn.xiaomimimo.com/anthropic' }, [{ id: 'mimo-v2-flash', contextWindow: 128000, reasoning: true }], '小米 MiMo Lite 套餐', 'Xiaomi MiMo Lite plan'),
+    P('xiaomi-pro', 'Xiaomi MiMo Pro', 'Xiaomi MiMo Pro', 'vendor', 'api_key', 'xiaomi', { chat: 'https://api.xiaomimimo.com/v1', anthropic: 'https://api.xiaomimimo.com/anthropic' }, [{ id: 'mimo-v2-flash', contextWindow: 128000, reasoning: true }], '小米 MiMo Pro 套餐', 'Xiaomi MiMo Pro plan'),
+    P('tencent-plan', '腾讯 Token 套餐', 'Tencent Token Plan', 'vendor', 'api_key', 'tencent', { chat: 'https://tokenhub.tencentmaas.com/plan/v3', anthropic: 'https://tokenhub.tencentmaas.com/plan/anthropic' }, [{ id: 'hunyuan-turbos-latest', contextWindow: 128000, reasoning: false }], '腾讯混元 Token 套餐', 'Tencent Hunyuan token plan'),
+    P('huawei-plan', '华为云 Token 套餐', 'Huawei Token Plan', 'vendor', 'api_key', 'huawei', { chat: 'https://api.modelarts-maas.com/plan/v2', anthropic: 'https://api.modelarts-maas.com/plan/anthropic' }, [{ id: 'DeepSeek-V3', contextWindow: 128000, reasoning: false }], '华为云 ModelArts 套餐', 'Huawei ModelArts plan'),
+    P('volcengine-plan', '火山方舟 套餐', 'Volcengine Ark Plan', 'vendor', 'api_key', 'volcengine', { chat: 'https://ark.cn-beijing.volces.com/api/coding/v3', anthropic: 'https://ark.cn-beijing.volces.com/api/coding' }, [{ id: 'doubao-seed-1-6', contextWindow: 256000, reasoning: true }], '火山方舟编程套餐', 'Volcengine Ark coding plan'),
+    P('baidu-plan', '百度千帆 套餐', 'Baidu Qianfan Plan', 'vendor', 'api_key', 'baidu', { chat: 'https://qianfan.baidubce.com/v2/tokenplan/personal', anthropic: 'https://qianfan.baidubce.com/anthropic/tokenplan/personal' }, [{ id: 'ernie-5.0', contextWindow: 128000, reasoning: true }], '百度千帆 Token 套餐', 'Baidu Qianfan token plan'),
+    P('metaso', 'Metaso', 'Metaso', 'vendor', 'api_key', 'perplexity', { chat: 'https://metaso.cn/api/v1' }, [{ id: 'metaso-chat', contextWindow: 128000, reasoning: false }], '秘塔搜索', 'Metaso search'),
+    // ---- Relays (more, Magpie parity §2) ----
+    P('gmicloud', 'GMI Cloud', 'GMI Cloud', 'relay', 'api_key', 'nvidia', { chat: 'https://api.gmi-serving.com/v1' }, [{ id: 'deepseek-ai/DeepSeek-R1', contextWindow: 128000, reasoning: true }], 'GMI 模型服务', 'GMI Cloud serving'),
+    P('synthetic', 'Synthetic', 'Synthetic', 'relay', 'api_key', 'together', { chat: 'https://api.synthetic.new/openai/v1', anthropic: 'https://api.synthetic.new/anthropic' }, [{ id: 'hf:deepseek-ai/DeepSeek-R1', contextWindow: 128000, reasoning: true }], '合成数据推理', 'Synthetic inference'),
+    P('aiand', 'ai&', 'ai&', 'relay', 'api_key', 'together', { chat: 'https://api.aiand.com/v1', anthropic: 'https://api.aiand.com' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], '混合聚合', 'Aggregator'),
+    P('opencode-go', 'OpenCode Go', 'OpenCode Go', 'relay', 'api_key', 'kilo', { chat: 'https://opencode.ai/inference/go/openai/v1', responses: 'https://opencode.ai/inference/go/openai/v1', anthropic: 'https://opencode.ai/inference/go/anthropic' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'OpenCode 编程中转', 'OpenCode coding relay'),
+    P('opencode-zen', 'OpenCode Zen', 'OpenCode Zen', 'relay', 'api_key', 'kilo', { chat: 'https://opencode.ai/zen/v1', responses: 'https://opencode.ai/zen/v1', anthropic: 'https://opencode.ai/zen' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'OpenCode Zen', 'OpenCode Zen'),
+    P('clinepass', 'ClinePass', 'ClinePass', 'relay', 'api_key', 'packy', { chat: 'https://api.cline.bot/api/v1' }, [{ id: 'anthropic/claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'Cline 编程中转', 'Cline coding relay'),
+    P('commandcode', 'Command Code', 'Command Code', 'relay', 'api_key', 'packy', { chat: 'https://api.commandcode.ai/provider/v1', responses: 'https://api.commandcode.ai/provider/v1', anthropic: 'https://api.commandcode.ai/provider' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'Command Code 中转', 'Command Code relay'),
+    P('fireworks-nexus', 'Fireworks Nexus', 'Fireworks Nexus', 'relay', 'api_key', 'fireworks', { chat: 'https://api.fireworks.ai/inference/v1', responses: 'https://api.fireworks.ai/inference/v1', anthropic: 'https://api.fireworks.ai/inference' }, [{ id: 'accounts/fireworks/models/deepseek-v3', contextWindow: 128000, reasoning: false }], 'Fireworks Nexus', 'Fireworks Nexus'),
+    P('pipellm', 'PipeLLM', 'PipeLLM', 'relay', 'api_key', '302ai', { chat: 'https://api.pipellm.com/v1' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'PipeLLM 聚合', 'PipeLLM aggregator'),
+    P('cherryin', 'CherryIn', 'CherryIn', 'relay', 'api_key', 'aihubmix', { chat: 'https://open.cherryin.net/v1', anthropic: 'https://open.cherryin.net' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'CherryIn 聚合', 'CherryIn aggregator'),
+    P('yylx', 'YYLX', 'YYLX', 'relay', 'api_key', 'aihubmix', { chat: 'https://api.yylx.ai/v1' }, [{ id: 'gpt-5.2', contextWindow: 400000, reasoning: true }], 'YYLX 中转', 'YYLX relay'),
+    P('aigocode', 'AIGoCode', 'AIGoCode', 'relay', 'api_key', 'aihubmix', { chat: 'https://api.aigocode.com/v1' }, [{ id: 'claude-sonnet-4', contextWindow: 200000, reasoning: true }], 'AIGoCode 中转', 'AIGoCode relay'),
+    P('siliconflow-intl', 'SiliconFlow 国际', 'SiliconFlow (Intl)', 'relay', 'api_key', 'siliconflow', { chat: 'https://api.siliconflow.com/v1' }, [{ id: 'deepseek-ai/DeepSeek-V3', contextWindow: 128000, reasoning: false }], '硅基流动国际版', 'SiliconFlow international'),
+    P('modelscope-intl', 'ModelScope 国际', 'ModelScope (Intl)', 'relay', 'api_key', 'modelscope', { chat: 'https://api-inference.modelscope.ai/v1' }, [{ id: 'Qwen/Qwen3-Coder-480B-A35B-Instruct', contextWindow: 256000, reasoning: false }], '魔搭国际版', 'ModelScope international'),
+    // ---- Local (more, Magpie parity §2) ----
+    P('omlx', 'oMLX', 'oMLX', 'local', 'api_key', 'mlx', { chat: 'http://127.0.0.1:8000/v1', anthropic: 'http://127.0.0.1:8000' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'oMLX 本机推理', 'oMLX local inference'),
+    P('gpustack', 'GPUStack', 'GPUStack', 'local', 'api_key', 'vllm', { chat: 'http://127.0.0.1:8000/v1' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'GPUStack 本机集群', 'GPUStack local cluster'),
+    P('strata', 'Strata', 'Strata', 'local', 'api_key', 'llamacpp', { chat: 'http://127.0.0.1:8080/v1', anthropic: 'http://127.0.0.1:8080' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'Strata 本机服务', 'Strata local server'),
+    P('magnitude', 'Magnitude', 'Magnitude', 'local', 'api_key', 'llamacpp', { chat: 'http://127.0.0.1:10100/inference/v1', anthropic: 'http://127.0.0.1:10100/inference/anthropic' }, [{ id: 'local-model', contextWindow: 32768, reasoning: false }], 'Magnitude 本机服务', 'Magnitude local server')
   ];
   var PRESET_BY_ID = {};
   (function () {
@@ -1131,6 +1178,19 @@ tbody tr:hover { background: var(--surface-hover); }
     { id: 'weight', zh: '加权', en: 'Weight', zhDesc: '按权重随机分配', enDesc: 'Random by weight' },
     { id: 'rotate', zh: '轮询', en: 'Rotate', zhDesc: '均匀轮流使用成员', enDesc: 'Round-robin members' },
     { id: 'fast', zh: '最快', en:'Fast', zhDesc: '优先近期延迟最低', enDesc: 'Lowest recent latency' }
+  ];
+  // Remaining Magpie route strategies (exposed via an advanced dropdown so the full enum round-trips).
+  var EXTRA_STRATEGIES = [
+    { id: 'usage', zh: '用量最少优先', en: 'Least used first' },
+    { id: 'pace', zh: '到期前用完优先', en: 'Use before expiry' },
+    { id: 'free', zh: '免费优先', en: 'Free first' },
+    { id: 'cheap', zh: '最便宜优先', en: 'Cheapest first' },
+    { id: 'drain', zh: '用到耗尽为止', en: 'Until used up' },
+    { id: 'pace-drain', zh: '到期前优先，逐个使用', en: 'Before expiry, one by one' },
+    { id: 'expiring', zh: '免费额度到期优先', en: 'Free quota by expiry' },
+    { id: 'free-cheap', zh: '免费优先，其次最便宜', en: 'Free, then cheapest' },
+    { id: 'fit', zh: '小上下文优先', en: 'Small context first' },
+    { id: 'manual', zh: '手动指定', en: 'Manual' }
   ];
 
   // Resolve preset for an upstream (by presetId / id / authType)
@@ -1171,6 +1231,13 @@ tbody tr:hover { background: var(--surface-hover); }
     var hsh = 0;
     for (var i = 0; i < str.length; i++) hsh = ((hsh << 5) - hsh + str.charCodeAt(i)) | 0;
     return hsh;
+  }
+  // Safe brand glyph resolver: any preset without a dedicated brand SVG falls back to a monogram.
+  function presetGlyph(preset) {
+    if (!preset) return fallbackMonogram('?', '');
+    if (preset.iconDataUrl) return fallbackMonogram(preset.name || preset.nameEn || '?', preset.iconDataUrl);
+    if (BRAND_GLYPHS[preset.icon]) return BRAND_GLYPHS[preset.icon]();
+    return fallbackMonogram(preset.name || preset.nameEn || '?', '');
   }
   // Logo for an upstream record, a route target ("upstream/model"), or an id
   function upstreamLogoSvg(upstreamOrId, size) {
@@ -1297,6 +1364,25 @@ tbody tr:hover { background: var(--surface-hover); }
       selectedTarget: '最终选中', totalAttempts: '尝试次数', protocolFlow: '协议转换', tokens: 'Token',
       // Common
       save: '保存', cancel: '取消', close: '关闭', confirm: '确认',
+      sectionCustom: '自定义供应商', sectionCustomHint: '任何 OpenAI / Anthropic 兼容地址', sectionImport: '导入', sectionImportHint: '从 Kettu 或本机导入',
+      importFromKettuHint: '把 Kettu 里已有的供应商填成草稿', discoverLocalCliHint: '扫描本机已登录的 CLI 凭证',
+      advSection: '高级', fieldUserAgent: 'User-Agent（可选，覆盖）', fieldPassUserAgent: '透传客户端 User-Agent',
+      fieldPassHeaders: '透传请求头（逗号分隔）', fieldReplyHeaders: '回传响应头（逗号分隔）',
+      fieldExtraBody: '附加请求体 (JSON，键名前缀 ! 覆盖)', fieldAuthHeader: '密钥请求头', authHeaderBoth: '两者都发',
+      fieldFirstToken: '首 Token 超时 (秒，0 关闭)', fieldMaxRPM: '每分钟请求上限 (RPM)', fieldMaxConcurrency: '并发上限',
+      retryPolicy: '重试策略', retryMax: '最大重试次数', retryCodes: '重试状态码', passCodes: '直返状态码', retryInPlaceOff: '关闭原位重试',
+      fieldNote: '备注', fieldCategory: '分类', headersTitle: '请求头', headersRowsMode: '键值', headersJsonMode: 'JSON',
+      addHeader: '添加请求头', headerName: '头名称', headerValue: '值', presetHeaders: '预设建议',
+      headerPlaceholderHint: '支持 ${sessionId} / ${threadId} / ${modelProvider} / ${modelName} 占位符',
+      fieldName: '显示名', modelNameLabel: '模型显示名', maxOutputTokens: '最大输出', regionLabel: '区域',
+      accDelete: '移除账号', accTest: '测试该账号', accRelogin: '重新登录', accCoolingFor: '冷却', addAccountOauth: '添加账号（OAuth）',
+      quotaWindowLabel: '配额窗口', expiresAt: '过期', accountStrategyLabel: '账号选择策略',
+      oauthOpenAgain: '重新打开', oauthExpiresIn: '剩余', oauthAutoCopied: '授权码已自动复制',
+      oauthCallbackBlocked: '回调端口被占用，请粘贴浏览器最终跳转的回调地址或 code#state',
+      stickyAuto: '自动', injectToKettu: '注入到 Kettu 模型列表', injectProtocol: '选择协议', injectedCount: '注入模型数',
+      injectResult: '注入结果', autoInject: '自动注入', autoInjectHint: '路由组/模型变化时自动更新已注册的 Kettu 供应商（在插件设置里开启）',
+      presetSourceRpc: '预设来自网关', presetSourceBuiltin: '内置预设（网关未提供预设接口）',
+      moreStrategies: '更多策略',
       mockBanner: '离线预览模式（未检测到 Kettu 宿主，当前使用内置模拟网关数据）',
       themeLight: '亮色', themeDark: '暗色', langSwitch: 'EN', refresh: '刷新'
     },
@@ -1373,6 +1459,25 @@ tbody tr:hover { background: var(--surface-hover); }
       noLogs: 'No log entries yet', noMatchLogs: 'No matching log entries', decisionChain: 'Routing Decision Chain', attempts: 'Failover Attempts', rawJson: 'Raw Log JSON',
       selectedTarget: 'Selected', totalAttempts: 'Attempts', protocolFlow: 'Protocol', tokens: 'Tokens',
       save: 'Save', cancel: 'Cancel', close: 'Close', confirm: 'Confirm',
+      sectionCustom: 'Custom provider', sectionCustomHint: 'Any OpenAI or Anthropic compatible URL', sectionImport: 'Import', sectionImportHint: 'From Kettu or this machine',
+      importFromKettuHint: 'Prefill from Kettu providers', discoverLocalCliHint: 'Scan local logged-in CLI credentials',
+      advSection: 'Advanced', fieldUserAgent: 'User-Agent (optional override)', fieldPassUserAgent: "Send the agent's own User-Agent",
+      fieldPassHeaders: 'Request headers to pass (comma-separated)', fieldReplyHeaders: 'Reply headers (comma-separated)',
+      fieldExtraBody: 'Extra body (JSON; prefix key with ! to override)', fieldAuthHeader: 'Key header', authHeaderBoth: 'Both',
+      fieldFirstToken: 'First token timeout (s, 0 = off)', fieldMaxRPM: 'Max requests / minute (RPM)', fieldMaxConcurrency: 'Max concurrency',
+      retryPolicy: 'Retry policy', retryMax: 'Max retries', retryCodes: 'Retry codes', passCodes: 'Pass codes', retryInPlaceOff: 'Disable in-place retry',
+      fieldNote: 'Note', fieldCategory: 'Category', headersTitle: 'Headers', headersRowsMode: 'Rows', headersJsonMode: 'JSON',
+      addHeader: 'Add header', headerName: 'Header name', headerValue: 'Value', presetHeaders: 'Suggested',
+      headerPlaceholderHint: 'Supports ${sessionId} / ${threadId} / ${modelProvider} / ${modelName} placeholders',
+      fieldName: 'Name', modelNameLabel: 'Model name', maxOutputTokens: 'Max output', regionLabel: 'Region',
+      accDelete: 'Remove account', accTest: 'Test this account', accRelogin: 'Sign in again', accCoolingFor: 'Cooling', addAccountOauth: 'Add account (OAuth)',
+      quotaWindowLabel: 'Quota windows', expiresAt: 'Expires', accountStrategyLabel: 'Account strategy',
+      oauthOpenAgain: 'Open again', oauthExpiresIn: 'Expires in', oauthAutoCopied: 'Code copied automatically',
+      oauthCallbackBlocked: 'Callback port busy — paste the final callback URL or code#state from your browser',
+      stickyAuto: 'Auto', injectToKettu: 'Inject into Kettu model list', injectProtocol: 'Choose protocol', injectedCount: 'Models injected',
+      injectResult: 'Injection result', autoInject: 'Auto-inject', autoInjectHint: 'Update the registered Kettu provider when groups/models change (enable in Plugin Settings)',
+      presetSourceRpc: 'Presets from gateway', presetSourceBuiltin: 'Built-in presets (gateway has no presets RPC)',
+      moreStrategies: 'More strategies',
       mockBanner: 'Offline preview mode (Kettu host not detected, using built-in mock gateway)',
       themeLight: 'Light', themeDark: 'Dark', langSwitch: '中文', refresh: 'Refresh'
     }
@@ -1763,6 +1868,7 @@ tbody tr:hover { background: var(--surface-hover); }
     exportInfo: null,
     syncProtocol: 'anthropic',
     setupGuide: null,
+    syncResult: null,
     serverDraft: { port: '18425', lanEnabled: false, corsText: '' },
     localDiscover: null,
     testResults: {},
@@ -1872,9 +1978,90 @@ tbody tr:hover { background: var(--surface-hover); }
     };
   }
 
+  // ==================== Preset source (RPC upstreams.presets, builtin fallback) ====================
+  var PRESETS_SOURCE = 'builtin';
+
+  function normalizeAnthropicRoot(url) {
+    var u = String(url || '').trim().replace(/\/+$/, '');
+    if (!u) return '';
+    if (/\/v\d+$/.test(u)) return u;
+    return u + '/v1';
+  }
+
+  // Copy a preset's protocols, normalizing the Anthropic root to the version segment (…/v1) per G1.
+  function cloneProtocols(protocols) {
+    var out = {};
+    if (protocols && typeof protocols === 'object') {
+      var ks = Object.keys(protocols);
+      for (var i = 0; i < ks.length; i++) {
+        var k = ks[i];
+        var v = protocols[k];
+        if (!v) continue;
+        out[k] = k === 'anthropic' ? normalizeAnthropicRoot(v) : String(v);
+      }
+    }
+    return out;
+  }
+
+  function normalizeRpcPreset(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.id) return null;
+    var kind = String(raw.kind || raw.category || 'vendor').toLowerCase();
+    var cat = kind === 'local' ? 'local' : kind === 'subscription' ? 'subscription' : kind === 'relay' ? 'relay' : (kind === 'remote' ? 'relay' : 'vendor');
+    var protocols = {};
+    if (raw.protocols && typeof raw.protocols === 'object') {
+      ['chat', 'responses', 'anthropic', 'gemini'].forEach(function (k) { if (raw.protocols[k]) protocols[k] = String(raw.protocols[k]).trim(); });
+    } else {
+      if (raw.chat) protocols.chat = String(raw.chat).trim();
+      if (raw.responses) protocols.responses = String(raw.responses).trim();
+      if (raw.anthropic) protocols.anthropic = normalizeAnthropicRoot(raw.anthropic);
+      if (raw.gemini) protocols.gemini = String(raw.gemini).trim();
+    }
+    if (protocols.anthropic) protocols.anthropic = normalizeAnthropicRoot(protocols.anthropic);
+    var models = [];
+    if (Array.isArray(raw.models)) {
+      models = raw.models.map(function (m) { return typeof m === 'string' ? { id: m, reasoning: false } : { id: m.id, alias: m.alias, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, reasoning: !!m.reasoning }; }).filter(function (m) { return m && m.id; });
+    }
+    var auth = raw.authType || raw.auth || (cat === 'subscription' ? (raw.id === 'claude' ? 'cli_claude' : raw.id === 'codex' ? 'oauth_openai_codex' : raw.id === 'copilot' ? 'oauth_copilot' : 'oauth_gemini') : 'api_key');
+    return {
+      id: String(raw.id), name: raw.name || raw.id, nameEn: raw.nameEn || raw.name || raw.id, cat: cat,
+      auth: auth, icon: raw.icon || raw.iconKey || raw.id, protocols: protocols, models: models,
+      desc: raw.note || raw.desc || '', descEn: raw.noteEn || raw.descEn || raw.note || raw.desc || '',
+      kind: cat, note: raw.note || '', noKey: raw.noKey !== undefined ? !!raw.noKey : cat === 'local',
+      website: raw.website || '', keysUrl: raw.keysUrl || '', headerHints: Array.isArray(raw.headerHints) ? raw.headerHints : [],
+      regions: Array.isArray(raw.regions) ? raw.regions.map(function (rg) {
+        var rp = {};
+        if (rg.protocols && typeof rg.protocols === 'object') { ['chat', 'responses', 'anthropic', 'gemini'].forEach(function (k) { if (rg.protocols[k]) rp[k] = String(rg.protocols[k]).trim(); }); }
+        else { if (rg.chat) rp.chat = String(rg.chat); if (rg.responses) rp.responses = String(rg.responses); if (rg.anthropic) rp.anthropic = normalizeAnthropicRoot(rg.anthropic); if (rg.gemini) rp.gemini = String(rg.gemini); }
+        if (rp.anthropic) rp.anthropic = normalizeAnthropicRoot(rp.anthropic);
+        return { id: rg.id, name: rg.name || rg.id, nameEn: rg.nameEn || rg.name || rg.id, protocols: rp, models: Array.isArray(rg.models) ? rg.models : undefined };
+      }) : []
+    };
+  }
+
+  function applyPresetList(list) {
+    if (!Array.isArray(list)) return false;
+    var norm = [];
+    for (var i = 0; i < list.length; i++) { var n = normalizeRpcPreset(list[i]); if (n) norm.push(n); }
+    if (norm.length < 20) return false;
+    PRESETS.length = 0;
+    for (var j = 0; j < norm.length; j++) PRESETS.push(norm[j]);
+    for (var k in PRESET_BY_ID) if (Object.prototype.hasOwnProperty.call(PRESET_BY_ID, k)) delete PRESET_BY_ID[k];
+    for (var m = 0; m < PRESETS.length; m++) PRESET_BY_ID[PRESETS[m].id] = PRESETS[m];
+    return true;
+  }
+
+  function loadPresets() {
+    return rpc('upstreams.presets').then(function (res) {
+      var list = Array.isArray(res) ? res : (res && (res.presets || res.items || res.list));
+      if (applyPresetList(list)) PRESETS_SOURCE = 'rpc';
+      return PRESETS.length;
+    }).catch(function () { return PRESETS.length; });
+  }
+
   function loadAll() {
     state.loading = true;
     return Promise.all([
+      loadPresets().catch(function () {}),
       rpc('gateway.status').then(function (r) { state.status = r; syncServerDraft(r); }).catch(function () {}),
       rpc('stats.summary', { window: state.statsWindow }).then(function (r) { state.stats = r; }).catch(function () {}),
       rpc('upstreams.list').then(function (r) { state.upstreams = (r && r.upstreams) || []; }).catch(function () {}),
@@ -2035,6 +2222,7 @@ tbody tr:hover { background: var(--surface-hover); }
   function doSyncKettuProvider(protocol) {
     state.syncProtocol = protocol || state.syncProtocol;
     rpc('kettu.syncRegisteredProvider', { protocol: state.syncProtocol }).then(function (res) {
+      state.syncResult = { at: Date.now(), result: res || {} };
       if (res && (res.needsSetup || res.needsLoopbackKey || res.needsGatewayOrigin)) {
         var kind = res.needsSetup || (res.needsLoopbackKey ? 'loopbackKey' : (res.needsGatewayOrigin ? 'gatewayOrigin' : ''));
         state.setupGuide = { needsSetup: kind, origin: res.expectedOrigin || (state.status && state.status.baseUrl) || 'http://127.0.0.1:18425' };
@@ -2042,9 +2230,9 @@ tbody tr:hover { background: var(--surface-hover); }
         render();
         return;
       }
-      if (res && res.noModels) { toast(t('noModelsToSync'), 'warn'); return; }
+      if (res && res.noModels) { toast(t('noModelsToSync'), 'warn'); render(); return; }
       state.setupGuide = null;
-      toast(t('syncedProvider') + (res && res.provider ? ' (' + res.provider + ')' : ''), 'ok');
+      toast(t('syncedProvider') + (res && typeof res.modelCount === 'number' ? ' · ' + t('injectedCount') + ' ' + res.modelCount : ''), 'ok');
       render();
     }).catch(function (err) {
       if (err && err.data && err.data.needsSetup) {
@@ -2317,45 +2505,85 @@ tbody tr:hover { background: var(--surface-hover); }
       // Accounts pool
       h('div', null,
         h('div', { className: 'row-between mb-8' },
-          h('span', { className: 'field-label' }, t('accountsPool') + ' (' + accounts.length + ') · ' + t('strategy') + ': ' + (u.accountStrategy || 'smart')),
-          accounts.length > 0 ? h('div', { className: 'row-gap' },
+          h('div', { className: 'row-gap' },
+            h('span', { className: 'field-label' }, t('accountsPool') + ' (' + accounts.length + ')'),
+            h('span', { className: 'small muted' }, t('accountStrategyLabel')),
+            h('select', {
+              className: 'select select-sm w-auto', value: u.accountStrategy || 'smart',
+              onChange: function (e) {
+                u.accountStrategy = e.target.value;
+                rpc('upstreams.save', Object.assign({}, u, { accounts: u.accounts || [] })).then(function () { toast(t('saved'), 'ok'); }).catch(function (err) { toast(errMsg(err), 'err'); });
+              }
+            }, ['smart', 'order', 'rotate', 'weight', 'usage', 'pace', 'free', 'fast', 'cheap', 'drain', 'pace-drain', 'expiring', 'free-cheap', 'fit'].map(function (s) { return h('option', { value: s }, s); }))
+          ),
+          h('div', { className: 'row-gap' },
             h('button', {
-              className: 'btn btn-xs', onClick: function () { openUpstreamEditor(u, null, 'accounts'); }
-            }, icon('plus', 12), t('addAccount'))
-          ) : null
+              className: 'btn btn-xs btn-primary',
+              onClick: function () {
+                if (u.authType === 'cli_claude') bindCliUpstream({ upstreamId: u.id, authType: 'cli_claude', label: u.name });
+                else if (u.authType !== 'api_key') startOAuthFlow({ upstreamId: u.id, authType: u.authType, label: u.name + ' · ' + t('loginAgain') }, presetForUpstream(u));
+                else openUpstreamEditor(u, null, 'accounts');
+              }
+            }, icon('plus', 12), u.authType === 'api_key' ? t('addAccount') : t('addAccountOauth'))
+          )
         ),
         accounts.length === 0
           ? h('div', { className: 'small muted' }, isApiKey ? (u.apiKey === '***' ? t('keySet') : t('noKey')) : '—')
-          : h('div', { className: 'list-stack' }, accounts.map(function (acc) {
+          : h('div', { className: 'list-stack' }, accounts.map(function (acc, accIdx) {
               var cooling = acc.cooldownUntil && acc.cooldownUntil > Date.now();
+              var cdSec = cooling ? Math.max(1, Math.round((acc.cooldownUntil - Date.now()) / 1000)) : 0;
               var windows = (acc.quotaInfo && acc.quotaInfo.windows) || [];
-              return h('div', { className: 'sub-card row-between' },
-                h('div', { className: 'row-gap' },
-                  h('strong', null, acc.label || acc.id),
-                  h('span', { className: 'badge ' + (acc.enabled ? (cooling ? 'badge-warn' : 'badge-ok') : 'badge-neutral') }, !acc.enabled ? t('disabled') : (cooling ? t('cooling') : t('healthy'))),
-                  acc.quotaInfo && acc.quotaInfo.plan ? h('span', { className: 'badge badge-info' }, acc.quotaInfo.plan) : null,
-                  acc.tokenData && acc.tokenData.source ? h('span', { className: 'small muted' }, acc.tokenData.source) : null,
-                  h('span', { className: 'small muted' }, t('weight') + ': ' + acc.weight)
+              var saveAcc = function () {
+                return rpc('upstreams.save', Object.assign({}, u, { accounts: u.accounts || [] })).then(function () { toast(t('saved'), 'ok'); return refreshUpstreams(); }).catch(function (err) { toast(errMsg(err), 'err'); });
+              };
+              return h('div', { className: 'sub-card', style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+                h('div', { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
+                  h('div', { className: 'row-gap' },
+                    h('strong', null, acc.label || acc.id),
+                    h('span', { className: 'badge ' + (acc.enabled ? (cooling ? 'badge-warn' : 'badge-ok') : 'badge-neutral') }, !acc.enabled ? t('disabled') : (cooling ? (t('accCoolingFor') + ' ' + cdSec + 's') : t('healthy'))),
+                    acc.cooldownReason ? h('span', { className: 'small muted' }, '· ' + acc.cooldownReason) : null,
+                    acc.quotaInfo && acc.quotaInfo.plan ? h('span', { className: 'badge badge-info' }, acc.quotaInfo.plan) : null,
+                    acc.tokenData && acc.tokenData.source ? h('span', { className: 'small muted' }, acc.tokenData.source) : null
+                  ),
+                  h('div', { className: 'row-gap' },
+                    h('label', { className: 'switch', title: t('enabled') },
+                      h('input', { type: 'checkbox', checked: Boolean(acc.enabled), onChange: function (e) { acc.enabled = e.target.checked; saveAcc(); } }),
+                      h('span', { className: 'switch-track' })),
+                    h('span', { className: 'small muted' }, t('weight')),
+                    h('input', { className: 'input input-sm mono', type: 'number', step: '0.5', min: '0.1', style: { width: '62px' }, value: acc.weight == null ? 1 : acc.weight, onInput: function (e) { acc.weight = parseFloat(e.target.value) || 1; }, onChange: function () { saveAcc(); } }),
+                    h('button', {
+                      className: 'btn btn-xs', title: t('accTest'),
+                      onClick: function () {
+                        rpc('upstreams.test', { id: u.id, accountId: acc.id }).then(function (r) {
+                          toast(r.ok ? (t('testOk') + ' (' + r.latencyMs + 'ms)') : (t('testFail') + ': ' + r.detail), r.ok ? 'ok' : 'err');
+                        }).catch(function (err) { toast(errMsg(err), 'err'); });
+                      }
+                    }, icon('zap', 12)),
+                    u.authType !== 'api_key' ? h('button', {
+                      className: 'btn btn-xs', title: t('accRelogin'),
+                      onClick: function () {
+                        if (u.authType === 'cli_claude') bindCliUpstream({ upstreamId: u.id, authType: 'cli_claude', label: acc.label });
+                        else startOAuthFlow({ upstreamId: u.id, authType: u.authType, accountId: acc.id, label: acc.label }, presetForUpstream(u));
+                      }
+                    }, icon('refresh', 12)) : null,
+                    h('button', {
+                      className: 'btn btn-xs btn-danger', title: t('accDelete'),
+                      onClick: function () { u.accounts.splice(accIdx, 1); saveAcc(); }
+                    }, icon('trash', 12))
+                  )
                 ),
-                h('div', { className: 'row-gap' }, windows.map(function (w) {
+                windows.length ? h('div', { className: 'row-gap', style: { flexWrap: 'wrap' } }, windows.map(function (w) {
                   var cls = w.usedPercent >= 90 ? 'err' : (w.usedPercent >= 70 ? 'warn' : 'ok');
                   return h('div', { className: 'row-gap' },
                     h('span', { className: 'small mono' }, w.name + ' ' + w.usedPercent + '%'),
                     h('div', { className: 'bar', style: { width: '64px' } }, h('div', { className: 'bar-fill ' + cls, style: { width: Math.min(100, Math.max(0, w.usedPercent)) + '%' } }))
                   );
-                }))
+                })) : null
               );
             }))
       ),
-      // OAuth quick-add for subscription upstreams
+      // Quick edit
       h('div', { className: 'row-gap' },
-        u.authType !== 'api_key' ? h('button', {
-          className: 'btn btn-xs',
-          onClick: function () {
-            if (u.authType === 'cli_claude') bindCliUpstream({ upstreamId: u.id, authType: 'cli_claude', label: u.name });
-            else startOAuthFlow({ upstreamId: u.id, authType: u.authType, label: u.name + ' · ' + t('loginAgain') }, presetForUpstream(u));
-          }
-        }, icon('plus', 12), u.authType === 'cli_claude' ? t('bindCliAgain') : t('loginAgain')) : null,
         h('button', { className: 'btn btn-xs', onClick: function () { openUpstreamEditor(u); } }, icon('edit', 12), t('edit'))
       )
     );
@@ -2422,7 +2650,7 @@ tbody tr:hover { background: var(--surface-hover); }
         for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].auth === item.authType) { pr = PRESETS[i]; break; }
         return h('div', { className: 'row-between' },
           h('div', { className: 'row-gap' },
-            h('span', { style: { width: '26px', height: '26px', display: 'inline-flex' } }, pr ? BRAND_GLYPHS[pr.icon]() : fallbackMonogram(item.label || item.authType, '')),
+            h('span', { style: { width: '26px', height: '26px', display: 'inline-flex' } }, pr ? presetGlyph(pr) : fallbackMonogram(item.label || item.authType, '')),
             h('strong', null, item.label || item.authType),
             item.plan ? h('span', { className: 'badge badge-accent' }, item.plan) : null,
             h('span', { className: 'badge badge-neutral' }, item.authType),
@@ -2447,25 +2675,69 @@ tbody tr:hover { background: var(--surface-hover); }
 
   function renderCatalogSections(q) {
     var any = false;
-    var sections = CATEGORIES.map(function (cat) {
+    var out = [];
+    CATEGORIES.forEach(function (cat) {
       var items = PRESETS.filter(function (p) {
         if (p.cat !== cat.id) return false;
         if (!q) return true;
-        var hay = (p.id + ' ' + p.name + ' ' + p.nameEn + ' ' + p.desc + ' ' + p.descEn + ' ' + p.auth).toLowerCase();
+        var hay = (p.id + ' ' + p.name + ' ' + p.nameEn + ' ' + p.desc + ' ' + p.descEn + ' ' + p.auth + ' ' + (p.note || '')).toLowerCase();
         return hay.indexOf(q) >= 0;
       });
-      if (!items.length) return null;
+      if (!items.length) return;
       any = true;
-      return h('section', null,
+      out.push(h('section', null,
         h('div', { className: 'catalog-section-title' },
           h('h3', null, catName(cat)),
           h('span', { className: 'hint' }, catHint(cat)),
           h('span', { className: 'count' }, items.length + ' ' + t('categoryCount'))
         ),
         h('div', { className: 'catalog-grid' }, items.map(function (pr) { return renderPresetTile(pr); }))
-      );
+      ));
     });
-    if (!any) return (q && (/^https?:\/\/\S+$/i.test(q) || /^sk-[A-Za-z0-9_\-]{8,}$/.test(q))) ? null : h('div', { className: 'empty' }, h('div', { className: 'empty-title' }, t('noMatch')));
+    if (!any && !(q && (/^https?:\/\/\S+$/i.test(q) || /^sk-[A-Za-z0-9_\-]{8,}$/.test(q)))) {
+      out.push(h('div', { className: 'empty' }, h('div', { className: 'empty-title' }, t('noMatch'))));
+    }
+    return out.concat(renderCatalogExtras(q));
+  }
+
+  function renderCatalogExtras(q) {
+    var show = function (txt) { return !q || String(txt).toLowerCase().indexOf(q) >= 0 || q.indexOf('custom') >= 0 || q.indexOf('import') >= 0 || q.indexOf('导入') >= 0 || q.indexOf('自定义') >= 0; };
+    var sections = [];
+    if (show('自定义供应商 custom provider')) {
+      sections.push(h('section', null,
+        h('div', { className: 'catalog-section-title' }, h('h3', null, t('sectionCustom')), h('span', { className: 'hint' }, t('sectionCustomHint'))),
+        h('div', { className: 'catalog-grid' },
+          h('button', { className: 'preset-tile', title: t('sectionCustomHint'), onClick: function () { openUpstreamEditor(null, smartPrefill(q)); } },
+            h('span', { className: 'tile-logo' }, icon('plus', 24)),
+            h('span', { className: 'tile-text' },
+              h('span', { className: 'tile-name', style: { display: 'block' } }, t('customProvider')),
+              h('span', { className: 'tile-desc', style: { display: 'block' } }, t('sectionCustomHint'))
+            )
+          )
+        )
+      ));
+    }
+    if (show('import 导入 kettu 本机')) {
+      sections.push(h('section', null,
+        h('div', { className: 'catalog-section-title' }, h('h3', null, t('sectionImport')), h('span', { className: 'hint' }, t('sectionImportHint'))),
+        h('div', { className: 'catalog-grid' },
+          h('button', { className: 'preset-tile', title: t('importFromKettu'), onClick: function () { openKettuDraftsModal(); } },
+            h('span', { className: 'tile-logo' }, icon('download', 24)),
+            h('span', { className: 'tile-text' },
+              h('span', { className: 'tile-name', style: { display: 'block' } }, t('importFromKettu')),
+              h('span', { className: 'tile-desc', style: { display: 'block' } }, t('importFromKettuHint'))
+            )
+          ),
+          h('button', { className: 'preset-tile', title: t('discoverLocalCli'), onClick: function () { runLocalDiscover(); } },
+            h('span', { className: 'tile-logo' }, icon('terminal', 24)),
+            h('span', { className: 'tile-text' },
+              h('span', { className: 'tile-name', style: { display: 'block' } }, t('discoverLocalCli')),
+              h('span', { className: 'tile-desc', style: { display: 'block' } }, t('discoverLocalCliHint'))
+            )
+          )
+        )
+      ));
+    }
     return sections;
   }
 
@@ -2474,7 +2746,7 @@ tbody tr:hover { background: var(--surface-hover); }
       className: 'preset-tile', title: presetDesc(pr) || presetName(pr),
       onClick: function () { pickPreset(pr); }
     },
-      h('span', { className: 'tile-logo' }, BRAND_GLYPHS[pr.icon]()),
+      h('span', { className: 'tile-logo' }, presetGlyph(pr)),
       h('span', { className: 'tile-text' },
         h('span', { className: 'tile-name', style: { display: 'block' } }, presetName(pr)),
         h('span', { className: 'tile-desc', style: { display: 'block' } }, presetDesc(pr))
@@ -2505,7 +2777,7 @@ tbody tr:hover { background: var(--surface-hover); }
       name: presetName(pr),
       authType: authType,
       presetId: pr.id,
-      protocols: pr.protocols ? Object.assign({}, pr.protocols) : {},
+      protocols: pr.protocols ? cloneProtocols(pr.protocols) : {},
       models: models,
       apiKey: ''
     };
@@ -2560,6 +2832,7 @@ tbody tr:hover { background: var(--surface-hover); }
 
   function strategyLabel(id) {
     for (var i = 0; i < STRATEGIES.length; i++) if (STRATEGIES[i].id === id) return state.lang === 'en' ? STRATEGIES[i].en : STRATEGIES[i].zh;
+    for (var j = 0; j < EXTRA_STRATEGIES.length; j++) if (EXTRA_STRATEGIES[j].id === id) return state.lang === 'en' ? EXTRA_STRATEGIES[j].en : EXTRA_STRATEGIES[j].zh;
     return id || 'order';
   }
 
@@ -2652,7 +2925,7 @@ tbody tr:hover { background: var(--surface-hover); }
   function openGroupEditor(existing) {
     var isNew = !existing;
     var base = existing ? JSON.parse(JSON.stringify(existing)) : {
-      id: '', name: '', enabled: true, strategy: 'smart', sticky: 'off', cooldownSec: 60,
+      id: '', name: '', enabled: true, strategy: 'smart', sticky: 'auto', cooldownSec: 60,
       members: [{ target: '', weight: 1, enabled: true }], rules: []
     };
     if (!base.members) base.members = [];
@@ -2707,14 +2980,20 @@ tbody tr:hover { background: var(--surface-hover); }
               type: 'button', className: 'strategy-card' + ((d.strategy || 'order') === s.id ? ' active' : ''),
               onClick: function () { d.strategy = s.id; render(); }
             }, h('div', { className: 's-name' }, state.lang === 'en' ? s.en : s.zh), h('div', { className: 's-desc' }, state.lang === 'en' ? s.enDesc : s.zhDesc));
-          }))
+          })),
+          h('div', { className: 'field', style: { marginTop: '8px', maxWidth: '320px' } },
+            h('label', { className: 'small muted' }, t('moreStrategies')),
+            h('select', { className: 'select select-sm', value: (function () { for (var i = 0; i < EXTRA_STRATEGIES.length; i++) if (EXTRA_STRATEGIES[i].id === d.strategy) return d.strategy; return ''; })(), onChange: function (e) { if (e.target.value) d.strategy = e.target.value; render(); } },
+              h('option', { value: '' }, '—'),
+              EXTRA_STRATEGIES.map(function (s) { return h('option', { value: s.id }, state.lang === 'en' ? s.en : s.zh); }))
+          )
         ),
 
         h('div', { className: 'form-row' },
           h('div', { className: 'field' },
             h('label', { className: 'field-label' }, t('sticky')),
             h('select', { className: 'select', value: d.sticky || 'off', onChange: function (e) { d.sticky = e.target.value; } },
-              h('option', { value: 'off' }, t('stickyOff')), h('option', { value: 'turn' }, t('stickyTurn')), h('option', { value: 'session' }, t('stickySession')))
+              h('option', { value: 'off' }, t('stickyOff')), h('option', { value: 'auto' }, t('stickyAuto')), h('option', { value: 'turn' }, t('stickyTurn')), h('option', { value: 'session' }, t('stickySession')))
           ),
           h('div', { className: 'field' },
             h('label', { className: 'field-label' }, t('cooldownSec')),
@@ -2977,7 +3256,15 @@ tbody tr:hover { background: var(--surface-hover); }
                   h('option', { value: 'gemini' }, 'Google Gemini (/v1beta/models)')
                 )
               ),
-              h('button', { className: 'btn btn-primary', onClick: function () { doSyncKettuProvider(state.syncProtocol); } }, icon('zap', 14), t('syncProvider'))
+              h('button', { className: 'btn btn-primary', onClick: function () { doSyncKettuProvider(state.syncProtocol); } }, icon('zap', 14), t('injectToKettu'))
+            ),
+            state.syncResult ? renderSyncResult() : null,
+            h('div', { className: 'row-between mb-8', style: { marginTop: '10px', gap: '10px' } },
+              h('label', { className: 'switch', title: t('autoInjectHint') },
+                h('input', { type: 'checkbox', checked: true, disabled: true }),
+                h('span', { className: 'switch-track' }),
+                h('span', { className: 'small' }, t('autoInject'))),
+              h('span', { className: 'small muted', style: { flex: '1 1 auto' } }, t('autoInjectHint'))
             ),
             h('div', { className: 'row-gap mt-12' },
               h('button', {
@@ -3006,6 +3293,16 @@ tbody tr:hover { background: var(--surface-hover); }
         )
       )
     );
+  }
+
+  function renderSyncResult() {
+    var sr = state.syncResult; var r = (sr && sr.result) || {};
+    var ok = !!r.synced;
+    var line;
+    if (ok) line = t('injectedCount') + ': ' + (typeof r.modelCount === 'number' ? r.modelCount : '?') + (r.provider ? ' · ' + r.provider : '');
+    else if (r.needsLoopbackKey || r.needsGatewayOrigin || r.needsSetup) line = t('setupGuideTitle');
+    else line = (r.message || t('noModelsToSync'));
+    return h('div', { className: 'alert ' + (ok ? 'alert-ok' : 'alert-warn') + ' mt-8 small' }, icon(ok ? 'check' : 'info', 13), ' ' + t('injectResult') + ': ' + line);
   }
 
   function renderSetupGuide() {
@@ -3373,7 +3670,7 @@ tbody tr:hover { background: var(--surface-hover); }
         enabled: true,
         authType: (fromDraft && fromDraft.authType) || 'api_key',
         presetId: (fromDraft && fromDraft.presetId) || null,
-        protocols: (fromDraft && fromDraft.protocols) ? Object.assign({}, fromDraft.protocols) : { chat: '' },
+        protocols: (fromDraft && fromDraft.protocols) ? cloneProtocols(fromDraft.protocols) : { chat: '' },
         apiKey: '',
         extraHeaders: {},
         models: (fromDraft && Array.isArray(fromDraft.models)) ? fromDraft.models.map(function (m) { return typeof m === 'string' ? { id: m, reasoning: false } : Object.assign({}, m); }) : [],
@@ -3398,7 +3695,13 @@ tbody tr:hover { background: var(--surface-hover); }
       hasSavedKey: !isNew && base.apiKey === '***',
       clearApiKey: false,
       apiKeyInput: apiKeyInput,
-      extraHeadersText: JSON.stringify(base.extraHeaders || {}, null, 2),
+      headers: headersToRows(base.extraHeaders || {}),
+      headersMode: 'rows',
+      headersJsonText: JSON.stringify(base.extraHeaders || {}, null, 2),
+      extraBodyText: base.extraBody ? JSON.stringify(base.extraBody, null, 2) : '',
+      passHeadersText: Array.isArray(base.passHeaders) ? base.passHeaders.join(', ') : '',
+      replyHeadersText: Array.isArray(base.replyHeaders) ? base.replyHeaders.join(', ') : '',
+      showAdvanced: false,
       data: base,
       preset: pr,
       iconDataUrl: base.iconDataUrl || '',
@@ -3411,6 +3714,23 @@ tbody tr:hover { background: var(--surface-hover); }
     };
     render();
     // If editing an existing upstream that already had protocols, keep icon; otherwise icon may be fetched on blur.
+  }
+
+  function headersToRows(obj) {
+    var rows = [];
+    if (obj && typeof obj === 'object') {
+      var ks = Object.keys(obj);
+      for (var i = 0; i < ks.length; i++) rows.push({ k: ks[i], v: String(obj[ks[i]] == null ? '' : obj[ks[i]]) });
+    }
+    return rows;
+  }
+  function rowsToHeaders(rows) {
+    var out = {};
+    for (var i = 0; i < rows.length; i++) {
+      var k = String(rows[i].k || '').trim();
+      if (k) out[k] = String(rows[i].v == null ? '' : rows[i].v);
+    }
+    return out;
   }
 
   function setModalIcon(m, dataUrl, sourceUrl, status, detail) {
@@ -3515,12 +3835,76 @@ tbody tr:hover { background: var(--surface-hover); }
     var d = m.data;
     if (!d.protocols) d.protocols = {};
     var isApiKey = d.authType === 'api_key';
+    if (!m.headers) m.headers = headersToRows(d.extraHeaders || {});
+
+    var advRow = function (label, node) {
+      return h('div', { className: 'field' }, h('label', { className: 'small muted' }, label), node);
+    };
+
+    // Third-party Anthropic key header selector
+    var showAuthHeader = isApiKey && d.protocols && d.protocols.anthropic && !/api\.anthropic\.com|amazonaws\.com|openai\.azure\.com/i.test(String(d.protocols.anthropic));
+
+    // Region segmented control (presets that carry Regions)
+    var regionNode = null;
+    if (m.preset && Array.isArray(m.preset.regions) && m.preset.regions.length) {
+      regionNode = h('div', { className: 'field' },
+        h('label', { className: 'field-label' }, t('regionLabel')),
+        h('div', { className: 'chips' }, m.preset.regions.map(function (rg) {
+          var active = m.regionId === rg.id || (!m.regionId && m.preset.regions[0].id === rg.id);
+          return h('button', {
+            type: 'button', className: 'chip' + (active ? ' active' : ''),
+            onClick: function () {
+              m.regionId = rg.id;
+              if (rg.protocols) d.protocols = cloneProtocols(rg.protocols);
+              if (Array.isArray(rg.models) && rg.models.length) d.models = rg.models.map(function (x) { return Object.assign({}, x); });
+              m.lastFetchedUrl = ''; m.fetchSeq = (m.fetchSeq || 0) + 1; setModalIcon(m, '', '', 'idle', '');
+              render();
+              var u = primaryProtocolUrl(d); if (u) autoFetchIcon(m, u, false);
+            }
+          }, state.lang === 'en' ? (rg.nameEn || rg.name) : rg.name);
+        }))
+      );
+    }
+
+    // Custom headers key/value editor
+    var headersEditor = h('div', null,
+      h('div', { className: 'row-between mb-8' },
+        h('span', { className: 'field-label' }, t('headersTitle')),
+        h('div', { className: 'row-gap' },
+          h('button', { type: 'button', className: 'btn btn-xs' + (m.headersMode !== 'json' ? ' btn-primary' : ''), onClick: function () { m.headersMode = 'rows'; render(); } }, t('headersRowsMode')),
+          h('button', { type: 'button', className: 'btn btn-xs' + (m.headersMode === 'json' ? ' btn-primary' : ''), onClick: function () { m.headersJsonText = JSON.stringify(rowsToHeaders(m.headers), null, 2); m.headersMode = 'json'; render(); } }, t('headersJsonMode'))
+        )
+      ),
+      m.headersMode === 'json'
+        ? h('textarea', { className: 'textarea mono small', value: m.headersJsonText, onInput: function (e) { m.headersJsonText = e.target.value; } })
+        : h('div', null,
+            h('div', { className: 'list-stack' }, (m.headers || []).map(function (row, idx) {
+              return h('div', { className: 'form-row', style: { gap: '6px', alignItems: 'center' } },
+                h('input', { className: 'input input-sm mono', style: { flex: '1 1 160px' }, placeholder: t('headerName'), value: row.k || '', onInput: function (e) { row.k = e.target.value; } }),
+                h('input', { className: 'input input-sm mono', style: { flex: '1.4 1 200px' }, placeholder: t('headerValue'), value: row.v || '', onInput: function (e) { row.v = e.target.value; } }),
+                h('button', { type: 'button', className: 'btn btn-xs btn-danger', title: t('del'), onClick: function () { m.headers.splice(idx, 1); render(); } }, icon('x', 12))
+              );
+            })),
+            m.headers.length === 0 ? h('div', { className: 'small muted' }, '—') : null
+          ),
+      h('div', { className: 'row-between mt-8' },
+        h('div', { className: 'row-gap' },
+          h('button', { type: 'button', className: 'btn btn-xs', onClick: function () { m.headers.push({ k: '', v: '' }); render(); } }, icon('plus', 12), t('addHeader')),
+          (m.preset && Array.isArray(m.preset.headerHints) ? m.preset.headerHints : []).map(function (hn) {
+            return h('button', { type: 'button', className: 'btn btn-xs btn-ghost', onClick: function () { m.headers.push({ k: hn, v: '' }); render(); } }, '+ ' + hn);
+          })
+        ),
+        null
+      ),
+      h('div', { className: 'field-hint' }, t('headerPlaceholderHint'))
+    );
 
     return modalShell(m.isNew ? (m.preset ? t('customTitle') + ' · ' + presetName(m.preset) : t('customTitle')) : (t('editTitle') + ': ' + d.id), 'modal-wide',
       h('div', { className: 'list-stack' },
         m.error ? h('div', { className: 'alert alert-err' }, m.error) : null,
         // Icon preview at top (auto-fetch for custom/edit)
         renderIconPreview(m),
+        regionNode,
         m.isNew && isApiKey ? h('div', null,
           h('div', { className: 'field-label mb-8' }, t('presetQuickFill')),
           h('div', { className: 'chips' }, PRESETS.filter(function (x) { return x.cat !== 'subscription'; }).map(function (pr) {
@@ -3529,12 +3913,13 @@ tbody tr:hover { background: var(--surface-hover); }
               type: 'button', className: 'chip' + (active ? ' active' : ''),
               onClick: function () {
                 m.preset = pr;
+                m.regionId = null;
                 d.presetId = pr.id;
                 if (!d.id || /^[a-z0-9_-]*$/.test(d.id)) {
-                  if (!d.id || !PRESET_BY_ID[d.id] || PRESET_BY_ID[d.id].id === d.presetId) d.id = uniqueUpstreamId(pr.id === 'kimi_code' ? 'kimi-code' : pr.id === '302ai' ? 'ai302' : pr.id === 'xiaomi' ? 'xiaomi-mimo' : pr.id.replace(/_/g, '-'));
+                  if (!d.id || !PRESET_BY_ID[d.id] || PRESET_BY_ID[d.id].id === d.presetId) d.id = uniqueUpstreamId(pr.id.replace(/_/g, '-'));
                 }
                 d.name = presetName(pr);
-                d.protocols = pr.protocols ? Object.assign({}, pr.protocols) : {};
+                d.protocols = pr.protocols ? cloneProtocols(pr.protocols) : {};
                 d.models = (pr.models || []).map(function (x) { return Object.assign({}, x); });
                 m.lastFetchedUrl = '';
                 m.fetchSeq = (m.fetchSeq || 0) + 1;
@@ -3565,20 +3950,15 @@ tbody tr:hover { background: var(--surface-hover); }
           )
         ),
 
-        isApiKey ? h('div', { className: 'form-row' },
-          h('div', { className: 'field' },
+        isApiKey ? h('div', { className: 'form-row', style: { alignItems: 'flex-end' } },
+          h('div', { className: 'field', style: { flex: '2 1 240px' } },
             h('label', { className: 'field-label' }, t('apiKeyLabel')),
             h('input', {
               className: 'input', type: 'password', autocomplete: 'off',
               value: m.apiKeyInput,
               placeholder: m.hasSavedKey && !m.clearApiKey ? t('apiKeyKeepHint') : 'sk-...',
-              onInput: function (e) {
-                var v = e.target.value;
-                m.apiKeyInput = v; m.clearApiKey = false;
-                // Detect sk- key pasted into URL? Keep simple: no-op here.
-              },
+              onInput: function (e) { m.apiKeyInput = e.target.value; m.clearApiKey = false; },
               onBlur: function (e) {
-                // Smart paste: if the user pasted a URL into the key field, hint.
                 var v = String(e.target.value || '').trim();
                 if (/^https?:\/\//i.test(v)) {
                   m.apiKeyInput = '';
@@ -3593,6 +3973,7 @@ tbody tr:hover { background: var(--surface-hover); }
               }
             })
           ),
+          (m.preset && m.preset.keysUrl) ? h('button', { type: 'button', className: 'btn btn-sm', onClick: function () { openExternalUrl(m.preset.keysUrl); } }, icon('external', 13), 'Get a key') : null,
           m.hasSavedKey ? h('button', {
             type: 'button', className: 'btn btn-danger',
             onClick: function () { m.clearApiKey = true; m.apiKeyInput = ''; toast(t('clearKey'), 'warn'); render(); }
@@ -3621,17 +4002,38 @@ tbody tr:hover { background: var(--surface-hover); }
           }))
         ),
 
+        showAuthHeader ? h('div', { className: 'field', style: { maxWidth: '260px' } },
+          h('label', { className: 'field-label' }, t('fieldAuthHeader')),
+          h('select', { className: 'select', value: d.authHeader || '', onChange: function (e) { d.authHeader = e.target.value; } },
+            h('option', { value: '' }, t('authHeaderBoth')), h('option', { value: 'x-api-key' }, 'x-api-key'), h('option', { value: 'bearer' }, 'Authorization: Bearer'))
+        ) : null,
+
         // Models editor
         h('div', null,
           h('div', { className: 'row-between mb-8' },
             h('span', { className: 'field-label' }, t('modelsList') + ' (' + d.models.length + ')'),
-            h('button', { type: 'button', className: 'btn btn-xs', onClick: function () { d.models.push({ id: '', alias: '', contextWindow: 128000, reasoning: false }); render(); } }, icon('plus', 12), t('addModel'))
+            h('div', { className: 'row-gap' },
+              !m.isNew ? h('button', {
+                type: 'button', className: 'btn btn-xs', onClick: function () {
+                  rpc('upstreams.fetchModels', { id: d.id }).then(function (r) {
+                    var fetched = (r && r.models) || [];
+                    var existing = {};
+                    d.models.forEach(function (x) { existing[x.id] = x; });
+                    fetched.forEach(function (fm) { if (!existing[fm.id]) d.models.push(fm); });
+                    toast(t('fetchedModels') + ': ' + fetched.length, 'ok'); render();
+                  }).catch(function (err) { toast(errMsg(err), 'err'); });
+                }
+              }, icon('download', 12), t('fetchModels')) : null,
+              h('button', { type: 'button', className: 'btn btn-xs', onClick: function () { d.models.push({ id: '', alias: '', name: '', contextWindow: 128000, maxOutputTokens: undefined, reasoning: false }); render(); } }, icon('plus', 12), t('addModel'))
+            )
           ),
           h('div', { className: 'list-stack' }, d.models.map(function (mod, idx) {
-            return h('div', { className: 'form-row', style: { gap: '6px', alignItems: 'center' } },
-              h('input', { className: 'input input-sm mono', style: { flex: 2 }, placeholder: t('modelId'), value: mod.id || '', onInput: function (e) { mod.id = e.target.value.trim(); } }),
-              h('input', { className: 'input input-sm mono', style: { flex: 1.5 }, placeholder: t('modelAlias'), value: mod.alias || '', onInput: function (e) { mod.alias = e.target.value.trim(); } }),
-              h('input', { className: 'input input-sm mono', type: 'number', style: { width: '105px', flex: 'none' }, placeholder: t('contextWindow'), value: mod.contextWindow || '', onInput: function (e) { mod.contextWindow = parseInt(e.target.value, 10) || undefined; } }),
+            return h('div', { className: 'form-row', style: { gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+              h('input', { className: 'input input-sm mono', style: { flex: '2 1 150px' }, placeholder: t('modelId'), value: mod.id || '', onInput: function (e) { mod.id = e.target.value.trim(); } }),
+              h('input', { className: 'input input-sm mono', style: { flex: '1.4 1 120px' }, placeholder: t('modelAlias'), value: mod.alias || '', onInput: function (e) { mod.alias = e.target.value.trim(); } }),
+              h('input', { className: 'input input-sm', style: { flex: '1.2 1 110px' }, placeholder: t('modelNameLabel'), value: mod.name || '', onInput: function (e) { mod.name = e.target.value; } }),
+              h('input', { className: 'input input-sm mono', type: 'number', style: { width: '100px', flex: 'none' }, placeholder: t('contextWindow'), value: mod.contextWindow || '', onInput: function (e) { mod.contextWindow = parseInt(e.target.value, 10) || undefined; } }),
+              h('input', { className: 'input input-sm mono', type: 'number', style: { width: '100px', flex: 'none' }, placeholder: t('maxOutputTokens'), value: mod.maxOutputTokens || '', onInput: function (e) { mod.maxOutputTokens = parseInt(e.target.value, 10) || undefined; } }),
               h('label', { className: 'row-gap small', style: { whiteSpace: 'nowrap' } },
                 h('input', { type: 'checkbox', checked: Boolean(mod.reasoning), onChange: function (e) { mod.reasoning = e.target.checked; } }), t('reasoning')),
               h('button', { type: 'button', className: 'btn btn-xs btn-danger', title: t('del'), onClick: function () { d.models.splice(idx, 1); render(); } }, icon('x', 12))
@@ -3639,10 +4041,49 @@ tbody tr:hover { background: var(--surface-hover); }
           }))
         ),
 
-        // Extra headers
-        h('div', { className: 'field' },
-          h('label', { className: 'field-label' }, t('extraHeaders')),
-          h('textarea', { className: 'textarea mono small', value: m.extraHeadersText, onInput: function (e) { m.extraHeadersText = e.target.value; } })
+        // Custom headers editor
+        headersEditor,
+
+        // Advanced fold
+        h('div', null,
+          h('button', {
+            type: 'button', className: 'btn btn-sm btn-ghost', onClick: function () { m.showAdvanced = !m.showAdvanced; render(); }
+          }, icon(m.showAdvanced ? 'arrowUp' : 'arrowDown', 14), t('advSection')),
+          m.showAdvanced ? h('div', { className: 'list-stack mt-8' },
+            h('div', { className: 'form-row' },
+              advRow(t('fieldUserAgent'), h('input', { className: 'input input-sm mono', placeholder: 'kettu-gateway/…', value: d.userAgent || '', onInput: function (e) { d.userAgent = e.target.value; } })),
+              h('div', { className: 'field' },
+                h('label', { className: 'small muted' }, t('fieldPassUserAgent')),
+                h('label', { className: 'switch', style: { marginTop: '4px' } },
+                  h('input', { type: 'checkbox', checked: Boolean(d.passUserAgent), onChange: function (e) { d.passUserAgent = e.target.checked; } }),
+                  h('span', { className: 'switch-track' })
+                )
+              )
+            ),
+            h('div', { className: 'form-row' },
+              advRow(t('fieldPassHeaders'), h('input', { className: 'input input-sm mono', placeholder: 'X-Tenant-Id, X-Foo', value: m.passHeadersText, onInput: function (e) { m.passHeadersText = e.target.value; } })),
+              advRow(t('fieldReplyHeaders'), h('input', { className: 'input input-sm mono', placeholder: 'X-Trace-Id', value: m.replyHeadersText, onInput: function (e) { m.replyHeadersText = e.target.value; } }))
+            ),
+            advRow(t('fieldExtraBody'), h('textarea', { className: 'textarea mono small', placeholder: '{\n  "store": false\n}', value: m.extraBodyText, onInput: function (e) { m.extraBodyText = e.target.value; } })),
+            h('div', { className: 'form-row' },
+              advRow(t('fieldFirstToken'), h('input', { className: 'input input-sm mono', type: 'number', min: 0, max: 600, value: d.firstTokenSec || 0, onInput: function (e) { d.firstTokenSec = parseInt(e.target.value, 10) || 0; } })),
+              advRow(t('fieldMaxRPM'), h('input', { className: 'input input-sm mono', type: 'number', min: 0, value: d.maxRPM || 0, onInput: function (e) { d.maxRPM = parseInt(e.target.value, 10) || 0; } })),
+              advRow(t('fieldMaxConcurrency'), h('input', { className: 'input input-sm mono', type: 'number', min: 0, value: d.maxConcurrency || 0, onInput: function (e) { d.maxConcurrency = parseInt(e.target.value, 10) || 0; } }))
+            ),
+            h('div', { className: 'field-label mb-8' }, t('retryPolicy')),
+            h('div', { className: 'form-row' },
+              advRow(t('retryMax'), h('input', { className: 'input input-sm mono', type: 'number', min: 0, max: 10, value: (d.retryPolicy && d.retryPolicy.maxRetries) || '', onInput: function (e) { d.retryPolicy = d.retryPolicy || {}; d.retryPolicy.maxRetries = e.target.value === '' ? undefined : parseInt(e.target.value, 10); } })),
+              advRow(t('retryCodes'), h('input', { className: 'input input-sm mono', placeholder: '408,429,500-599', value: (d.retryPolicy && d.retryPolicy.retryCodes) || '', onInput: function (e) { d.retryPolicy = d.retryPolicy || {}; d.retryPolicy.retryCodes = e.target.value; } })),
+              advRow(t('passCodes'), h('input', { className: 'input input-sm mono', placeholder: '400,401', value: (d.retryPolicy && d.retryPolicy.passCodes) || '', onInput: function (e) { d.retryPolicy = d.retryPolicy || {}; d.retryPolicy.passCodes = e.target.value; } }))
+            ),
+            h('div', { className: 'form-row' },
+              h('label', { className: 'row-gap small', style: { whiteSpace: 'nowrap' } },
+                h('input', { type: 'checkbox', checked: Boolean(d.retryPolicy && d.retryPolicy.retryInPlaceOff), onChange: function (e) { d.retryPolicy = d.retryPolicy || {}; d.retryPolicy.retryInPlaceOff = e.target.checked; } }), t('retryInPlaceOff')),
+              advRow(t('fieldNote'), h('input', { className: 'input input-sm', value: d.note || '', onInput: function (e) { d.note = e.target.value; } })),
+              advRow(t('fieldCategory'), h('select', { className: 'select select-sm', value: d.category || (m.preset ? m.preset.kind : 'custom'), onChange: function (e) { d.category = e.target.value; } },
+                ['vendor', 'relay', 'local', 'remote', 'custom'].map(function (c) { return h('option', { value: c }, c); })))
+            )
+          ) : null
         )
       ),
       [
@@ -3654,19 +4095,33 @@ tbody tr:hover { background: var(--surface-hover); }
             if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(d.id) || d.id === 'group' || d.id === 'auto') { m.error = 'Invalid upstream id (lowercase a-z, 0-9, -, _; cannot be group or auto)'; render(); return; }
             if (!d.name.trim()) { m.error = 'Name is required'; render(); return; }
             var headers = {};
-            try {
-              var parsedH = m.extraHeadersText.trim() ? JSON.parse(m.extraHeadersText) : {};
-              if (typeof parsedH !== 'object' || Array.isArray(parsedH) || !parsedH) throw new Error('Must be JSON object');
-              headers = parsedH;
-            } catch (je) { m.error = 'Invalid extraHeaders JSON: ' + je.message; render(); return; }
+            if (m.headersMode === 'json') {
+              try {
+                var parsedH = String(m.headersJsonText || '').trim() ? JSON.parse(m.headersJsonText) : {};
+                if (typeof parsedH !== 'object' || Array.isArray(parsedH) || !parsedH) throw new Error('Must be JSON object');
+                headers = parsedH;
+              } catch (je) { m.error = 'Invalid headers JSON: ' + je.message; render(); return; }
+            } else {
+              headers = rowsToHeaders(m.headers || []);
+            }
+            var extraBody = null;
+            if (String(m.extraBodyText || '').trim()) {
+              try {
+                extraBody = JSON.parse(m.extraBodyText);
+                if (typeof extraBody !== 'object' || Array.isArray(extraBody) || !extraBody) throw new Error('Must be JSON object');
+              } catch (je) { m.error = 'Invalid extraBody JSON: ' + je.message; render(); return; }
+            }
             var cleanProtos = {};
             ['chat', 'responses', 'anthropic', 'gemini'].forEach(function (pk) { if (d.protocols[pk] && d.protocols[pk].trim()) cleanProtos[pk] = d.protocols[pk].trim(); });
             var cleanModels = (d.models || []).filter(function (x) { return x.id && x.id.trim(); }).map(function (x) {
               var out = { id: x.id.trim(), reasoning: Boolean(x.reasoning) };
               if (x.alias && x.alias.trim()) out.alias = x.alias.trim();
+              if (x.name && x.name.trim()) out.name = x.name.trim();
               if (x.contextWindow && x.contextWindow > 0) out.contextWindow = Number(x.contextWindow);
+              if (x.maxOutputTokens && x.maxOutputTokens > 0) out.maxOutputTokens = Number(x.maxOutputTokens);
               return out;
             });
+            var splitList = function (txt) { return String(txt || '').split(new RegExp('[' + String.fromCharCode(10, 13, 44) + ']')).map(function (s) { return s.trim(); }).filter(Boolean); };
             var payload = {
               id: d.id, name: d.name.trim(), enabled: Boolean(d.enabled), authType: d.authType,
               extraHeaders: headers, models: cleanModels, accounts: d.accounts || [], accountStrategy: d.accountStrategy || 'smart'
@@ -3680,6 +4135,19 @@ tbody tr:hover { background: var(--surface-hover); }
               else if (m.apiKeyInput) payload.apiKey = m.apiKeyInput;
               else if (m.hasSavedKey) payload.apiKey = '***';
             }
+            // Magpie-parity optional fields (only include when set, to avoid overriding server defaults)
+            if (d.authHeader) payload.authHeader = d.authHeader;
+            if (d.userAgent && d.userAgent.trim()) payload.userAgent = d.userAgent.trim();
+            if (d.passUserAgent) payload.passUserAgent = true;
+            var ph = splitList(m.passHeadersText); if (ph.length) payload.passHeaders = ph;
+            var rh = splitList(m.replyHeadersText); if (rh.length) payload.replyHeaders = rh;
+            if (extraBody) payload.extraBody = extraBody;
+            if (d.firstTokenSec) payload.firstTokenSec = Number(d.firstTokenSec);
+            if (d.maxRPM) payload.maxRPM = Number(d.maxRPM);
+            if (d.maxConcurrency) payload.maxConcurrency = Number(d.maxConcurrency);
+            if (d.retryPolicy && Object.keys(d.retryPolicy).some(function (k) { return d.retryPolicy[k] !== undefined && d.retryPolicy[k] !== ''; })) payload.retryPolicy = d.retryPolicy;
+            if (d.note && d.note.trim()) payload.note = d.note.trim();
+            if (d.category) payload.category = d.category;
             rpc('upstreams.save', payload).then(function () {
               toast(t('saved'), 'ok');
               closeModal();
@@ -3751,25 +4219,37 @@ tbody tr:hover { background: var(--surface-hover); }
 
     // Device flow
     if (fl.userCode) {
+      if (!m.copiedOnce) { m.copiedOnce = true; copyText(fl.userCode); }
       body.push(h('div', { className: 'small muted' }, t('deviceCodeHint')));
       body.push(h('div', { className: 'user-code' }, fl.userCode));
+      if (m.copiedOnce) body.push(h('div', { className: 'small muted', style: { textAlign: 'center' } }, '✓ ' + t('oauthAutoCopied')));
+      if (fl.expiresIn) body.push(h('div', { className: 'small muted', style: { textAlign: 'center' } }, t('oauthExpiresIn') + ' ' + fl.expiresIn + 's'));
       body.push(h('div', { className: 'row-gap', style: { justifyContent: 'center' } },
         h('button', {
           className: 'btn btn-primary',
           onClick: function () { copyText(fl.userCode); if (fl.verificationUri) openExternalUrl(fl.verificationUri); }
         }, icon('external', 14), t('oauthOpenAndCopy')),
         h('button', { className: 'btn', onClick: function () { copyText(fl.userCode); } }, icon('copy', 13), t('oauthCopyCode')),
-        fl.verificationUri ? h('button', { className: 'btn', onClick: function () { openExternalUrl(fl.verificationUri); } }, icon('external', 14), fl.verificationUri.replace(/^https?:\/\//, '')) : null
+        fl.verificationUri ? h('button', { className: 'btn', onClick: function () { openExternalUrl(fl.verificationUri); } }, icon('external', 14), t('oauthOpenAgain')) : null
       ));
+      if (fl.verificationUri) body.push(h('div', { className: 'small muted mono', style: { textAlign: 'center', wordBreak: 'break-all' } }, fl.verificationUri));
     }
 
     // PKCE
     if (fl.authUrl) {
       body.push(h('div', { className: 'small muted' }, t('pkceHint')));
+      if (fl.expiresIn) body.push(h('div', { className: 'small muted', style: { textAlign: 'center' } }, t('oauthExpiresIn') + ' ' + fl.expiresIn + 's'));
       body.push(h('div', { className: 'row-gap', style: { justifyContent: 'center' } },
         h('button', { className: 'btn btn-primary', onClick: function () { openExternalUrl(fl.authUrl); } }, icon('external', 14), t('oauthOpenBrowser')),
+        h('button', { className: 'btn', onClick: function () { openExternalUrl(fl.authUrl); } }, icon('external', 13), t('oauthOpenAgain')),
         h('button', { className: 'btn', onClick: function () { copyText(fl.authUrl); } }, icon('copy', 13), t('oauthCopyUrl'))
       ));
+      body.push(h('div', { className: 'small muted mono', style: { textAlign: 'center', wordBreak: 'break-all' } }, fl.authUrl));
+    }
+
+    if (fl.callbackBlocked) {
+      body.push(h('div', { className: 'alert alert-warn small' }, icon('info', 13), ' ' + t('oauthCallbackBlocked')));
+      body.push(h('input', { className: 'input input-sm mono', placeholder: 'http://localhost:1455/auth/callback?code=…&state=…' }));
     }
 
     if (isDone) body.push(h('div', { className: 'alert alert-ok' }, icon('check', 14), ' ' + t('oauthSuccess')));
