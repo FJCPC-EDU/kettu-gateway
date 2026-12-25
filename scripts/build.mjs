@@ -69,9 +69,13 @@ function buildGateway(targets, version) {
     fs.mkdirSync(path.dirname(outPath), { recursive: true })
 
     console.log(`[build] Building Go gateway for ${key} (${target.goos}/${target.goarch}) -> ${path.relative(repoRoot, outPath)}`)
+    // The vendored Magpie core builds headless with -tags nogui (no Wails
+    // desktop window); gateway/cmd/kettugw mounts gui.Handler in process.
+    // grpcnotrace is the upstream Makefile's LEAN tag (drops gRPC request
+    // tracing, which magpie never serves).
     execFileSync(
       goBin,
-      ['build', '-trimpath', `-ldflags=${ldflags}`, '-o', outPath, './cmd/gateway'],
+      ['build', '-trimpath', '-tags', 'nogui,grpcnotrace', `-ldflags=${ldflags}`, '-o', outPath, './cmd/kettugw'],
       {
         cwd: gatewayRoot,
         stdio: 'inherit',
