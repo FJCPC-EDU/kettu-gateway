@@ -61,17 +61,6 @@
         "system.open",
         "system.clipboard"
       ],
-      "events": [
-        "native.message",
-        "native.exited",
-        "background.wake",
-        "settings.changed",
-        "app.locale",
-        "ui.message",
-        "view.data",
-        "view.action",
-        "action.run"
-      ],
       "background": {
         "start": true
       },
