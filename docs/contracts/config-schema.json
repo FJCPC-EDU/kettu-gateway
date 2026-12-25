@@ -85,9 +85,118 @@
         "models": { "type": "array", "items": { "$ref": "#/$defs/model" } },
         "accounts": { "type": "array", "items": { "$ref": "#/$defs/account" } },
         "accountStrategy": {
-          "enum": ["smart", "order", "rotate", "weight"],
+          "enum": ["smart", "order", "rotate", "weight", "usage", "pace", "free", "fast", "cheap", "drain", "pace-drain", "expiring", "free-cheap", "fit"],
           "default": "smart",
-          "description": "账号池内的选择方式：smart 综合冷却/额度/权重/延迟；order 按数组顺序；rotate 轮询；weight 按权重随机。"
+          "description": "账号池内的选择方式（对齐 Magpie Provider.Routing）。smart 综合额度续期/冷却/权重/延迟；order 按数组顺序；rotate 轮换；weight 平滑加权轮询（SWRR）；usage 已用份额最少；pace 每周期余量/剩余小时最高；free 免费模型优先；fast 近期 TTFT/TPS 最快；cheap 现价最低；drain 用到耗尽再换下一个；pace-drain 按 pace 选中后用到耗尽；expiring 免费额度先到期先用；free-cheap 免费优先再最便宜；fit 上下文窗口最小的优先。v0.2 已实现 smart/order/rotate/weight；其余为 Magpie 对齐枚举，见 docs/parity/routing.md §2。"
+        },
+        "userAgent": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "可选（Magpie 对齐）：固定发往上游的 User-Agent。优先级：extraHeaders 里的 User-Agent > userAgent > passUserAgent/默认。"
+        },
+        "passUserAgent": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.PassesUserAgent）：true 时透传调用方 agent 的 User-Agent（Magpie 对 key+URL 供应商默认如此）；false/省略 时发网关默认 UA（kettu-gateway/<version>）或 userAgent。"
+        },
+        "passHeaders": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$" },
+          "uniqueItems": true,
+          "description": "可选（Magpie 对齐，Provider.PassHeaders）：透传给上游的调用方请求头名称列表。Authorization、Cookie、Content-*、Proxy-*、Sec-*、X-Kettu-* 永不透传。"
+        },
+        "replyHeaders": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$" },
+          "uniqueItems": true,
+          "description": "可选（Magpie 对齐，Provider.ReplyHeaders）：把上游响应中的这些头回传给调用方。"
+        },
+        "extraBody": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "可选（Magpie 对齐，Provider.ExtraBody）：附加到每个上游请求体顶层的 JSON 字段；已有字段保留，键名前缀 \"!\" 时覆盖。"
+        },
+        "authHeader": {
+          "enum": ["", "x-api-key", "bearer"],
+          "default": "",
+          "description": "可选（Magpie 对齐，Provider.AuthHeader）：第三方 Anthropic 端点的 Key 请求头。\"\"=同时发送 x-api-key 与 Authorization: Bearer（默认）；\"x-api-key\" 或 \"bearer\" 只发其一。anthropic.com / Bedrock / Azure 永远只发 x-api-key。"
+        },
+        "firstTokenSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600,
+          "default": 0,
+          "description": "可选（Magpie 对齐，Provider.FirstToken）：流式回答允许等待首内容（文本/推理/工具调用）的秒数；超时且尚未向客户端写出内容时换下一个候选。0 表示不启用（沿用组级 firstTokenSec）。"
+        },
+        "restCapMin": {
+          "type": "integer",
+          "minimum": -1,
+          "description": "可选（Magpie 对齐，Provider.RestCap）：钥匙/账号连续失败休息的最大分钟数；0/省略 用内置（失败 10 分钟，限流 30 分钟）；-1 表示未知失败不休息。"
+        },
+        "limitRestCapMin": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选（Magpie 对齐，Provider.LimitRestCap）：额度/余额/限流类冷却的上限分钟数；0/省略 不设额外上限。"
+        },
+        "limitRestOff": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.LimitRestOff）：为 true 时额度耗尽或 429 限流不冷却；key 被拒/模型不存在/普通失败仍按原规则冷却。"
+        },
+        "rateRestOff": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.RateRestOff）：为 true 时仅当额度窗口已满（100%）才因 429 冷却；有余额的限流不冷却、不计数。"
+        },
+        "quotaRestMin": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选（Magpie 对齐，Provider.QuotaRest）：额度耗尽且上游未告知回复时间时的冷却分钟数；0/省略 默认 15 分钟。"
+        },
+        "useFirst": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.UseFirst）：在跨供应商的 Smart 排序中，该上游有额度的钥匙/账号排在其它上游之前。"
+        },
+        "sink": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.Sink）：仍有额度却被 429 限流的钥匙/账号移到该上游顺序末尾，等前面都被限流后再轮回来。"
+        },
+        "noStandIn": {
+          "type": "boolean",
+          "default": false,
+          "description": "可选（Magpie 对齐，Provider.NoStandIn）：其它模型失败后的兜底不会落到该上游。"
+        },
+        "maxConcurrency": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选（Magpie 对齐，Provider.MaxConcurrency）：每个钥匙/账号同时进行中的请求上限；0/省略 不限。"
+        },
+        "maxRPM": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选（Magpie 对齐，Provider.MaxRPM）：每个钥匙/账号每分钟（滚动 60 秒）请求上限；0/省略 不限。"
+        },
+        "retryPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "可选（Magpie 对齐，Provider.RetryCount/RetryCodes/PassCodes/RetryInPlaceOff）：失败重试策略。",
+          "properties": {
+            "maxRetries": { "type": "integer", "minimum": 0, "maximum": 10, "description": "最后一个候选失败后在原位再试的最大次数（Magpie RetryCount，0..10）。省略用 Magpie 默认：busy 2 次、429 3 次。" },
+            "retryCodes": { "type": "string", "maxLength": 256, "description": "以逗号/空格分隔的 HTTP 状态码或区间（如 \"408,429,500-599\"），只在原位重试这些状态。" },
+            "passCodes": { "type": "string", "maxLength": 256, "description": "直接返回给调用方、不在原位重试的状态码列表（格式同 retryCodes）。" },
+            "retryInPlaceOff": { "type": "boolean", "default": false, "description": "为 true 时最后候选的可恢复失败不在原位重试，直接返回或交给调用方。" }
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "可选（Magpie 对齐，PresetDef.Note）：一行说明，显示在卡片/弹窗。"
+        },
+        "category": {
+          "enum": ["vendor", "relay", "local", "remote", "custom"],
+          "description": "可选（Magpie 对齐，PresetDef.Kind）：供应商分类，仅用于 UI 分组与默认排序。"
         }
       },
       "allOf": [
@@ -126,6 +235,9 @@
         "tokenData": { "$ref": "#/$defs/tokenData" },
         "expiresAt": { "$ref": "#/$defs/ms", "description": "当前可用凭证的过期时间；省略表示不过期。" },
         "cooldownUntil": { "$ref": "#/$defs/ms", "description": "冷却结束时间；在此之前该账号不参与选路。" },
+        "cooldownReason": { "type": "string", "maxLength": 64, "description": "可选（Magpie 对齐，Rest.Why/By）：当前冷却的原因分类，如 credit/quota/rate/backoff/overloaded/restricted/disabled/verify/slow。" },
+        "cooldownFailures": { "type": "integer", "minimum": 0, "description": "可选（Magpie 对齐，Rest.Failures）：连续失败计数（退避阶梯位置）。" },
+        "copilotHost": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.]ghe[.]com$", "description": "可选（Magpie 对齐，copilotApp.Host）：GitHub Copilot Enterprise 的 <name>.ghe.com；省略表示 github.com。" },
         "quotaInfo": { "$ref": "#/$defs/quotaInfo" }
       }
     },
@@ -163,7 +275,11 @@
       "properties": {
         "name": { "type": "string", "description": "窗口名，如 \"5h\"、\"7d\"。" },
         "usedPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
-        "resetsAt": { "$ref": "#/$defs/ms" }
+        "resetsAt": { "$ref": "#/$defs/ms" },
+        "model": { "type": "string", "description": "可选（Magpie 对齐，QuotaWindow.Model）：该窗口只计此模型；省略表示账号级。" },
+        "pool": { "type": "string", "description": "可选（Magpie 对齐，QuotaWindow.Pool）：共享池名称（如 OpenRouter free）。" },
+        "lane": { "type": "string", "description": "可选（Magpie 对齐，QuotaWindow.Lane）：独立通道（如 images）。" },
+        "family": { "type": "string", "description": "可选（Magpie 对齐，QuotaWindow.Family）：模型家族（如 Claude 的 Fable/Opus 周限额）。" }
       }
     },
     "group": {
@@ -175,16 +291,36 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
         "enabled": { "type": "boolean" },
         "strategy": {
-          "enum": ["order", "weight", "rotate", "fast", "smart"],
+          "enum": ["order", "weight", "rotate", "fast", "smart", "usage", "pace", "free", "cheap", "drain", "pace-drain", "expiring", "free-cheap", "fit", "manual"],
           "default": "order",
-          "description": "order 按数组顺序；weight 按权重随机；rotate 轮询；fast 取近期延迟最低；smart 综合冷却/额度/权重/延迟。"
+          "description": "成员排序策略（对齐 Magpie Group.Routing）。order 按数组顺序；weight 平滑加权轮询（SWRR）；rotate 轮转；fast 近期 TTFT/TPS 最快；smart 额度续期优先（Magpie 默认；本契约保持 order 默认以兼容既有配置，UI 新建组建议 smart）；usage 已用份额最少；pace 每周期余量/剩余小时最高；free 免费优先；cheap 现价最低；drain 用到耗尽再换；pace-drain 按 pace 选中后用到耗尽；expiring 免费额度先到期先用；free-cheap 免费优先再最便宜；fit 小上下文优先；manual 只发往 pick 指定的成员。精确排序规则见 docs/parity/routing.md §2。"
         },
         "sticky": {
-          "enum": ["off", "turn", "session"],
+          "enum": ["off", "turn", "session", "auto", "strict"],
           "default": "off",
-          "description": "off 不粘；turn 同一轮对话（同一请求头 x-kettu-turn）粘；session 同一会话（x-kettu-session）粘。"
+          "description": "会话粘性（对齐 Magpie Group.Affinity）。off 不粘；turn 同一轮对话（同一请求头 X-Kettu-Turn）粘；session 同一会话（X-Kettu-Session）粘；auto：回合内保持，跨回合按上次缓存读写 token（≥1024）与冷窗口（默认 5 分钟；ChatGPT 1 小时；DeepSeek 自建 1 小时）判断；strict：始终粘在最近应答者，即使其冷却/额度用尽，错误返回调用方（安全过滤拒绝除外）。"
         },
-        "cooldownSec": { "type": "integer", "minimum": 1, "default": 60, "description": "成员失败后的冷却秒数。省略或为 0 时取 60。" },
+        "cooldownSec": { "type": "integer", "minimum": 1, "default": 60, "description": "成员失败后的兜底冷却秒数（省略或为 0 时取 60）。Magpie 对齐后仅作为无更具体冷却规则时的基础冷却（Magpie fallbackCooldown=60s）；其余按失败类型分级，见 docs/parity/routing.md §4。" },
+        "firstTokenSec": { "type": "integer", "minimum": -1, "maximum": 600, "default": 0, "description": "可选（Magpie 对齐，Group.FirstToken）：流式回答等待成员首内容（文本/推理/工具调用）的秒数，超时且未写出任何内容时换下一个成员。-1 表示对每个成员都等到有内容为止；0 表示使用全局默认；1..600 为显式秒数。" },
+        "patienceSec": { "type": "integer", "minimum": -1, "maximum": 240, "default": 0, "description": "可选（Magpie 对齐，Group.Patience）：所有成员都以可恢复错误（busy/限流等）失败且尚未写出内容时，继续轮询重试的秒数。0 用默认 60 秒；-1 关闭；1..240 显式秒数。" },
+        "note": { "type": "string", "maxLength": 200, "description": "可选（Magpie 对齐，Group.Note）：一行备注，显示在路由组卡片上并作为 /v1/models 的 description。" },
+        "listedAs": { "type": "string", "maxLength": 128, "pattern": "^[^\\s/]+$", "description": "可选（Magpie 对齐，Group.ListedAs）：对外展示的组 id（对 agent 显示为 group/<listedAs>）；省略则用 group/<id>。" },
+        "pick": { "type": "string", "pattern": "^(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\\S+|[a-z0-9][a-z0-9_-]{0,47}/\\S+)$", "description": "可选（Magpie 对齐，Group.Pick）：manual 策略下发往的成员 target。" },
+        "sink": { "type": "boolean", "default": false, "description": "可选（Magpie 对齐，Group.Sink）：成员限流但仍有额度时移到队尾（rotate/manual 不适用）。" },
+        "noSink": { "type": "boolean", "default": false, "description": "可选（Magpie 对齐，Group.NoSink）：显式对本组关闭 sink，覆盖全局默认。" },
+        "waitFull": { "type": "boolean", "default": false, "description": "可选（Magpie 对齐，Group.WaitFull）：选中成员达到并发/限速上限时排队等待而非换下一个成员。" },
+        "first": { "type": "string", "description": "可选（Magpie 对齐，Group.First）：置顶的账号/成员（\"<provider>/<accountId>\" 或 \"member:<provider>/<model>[:<effort>]\"），路由排序后放到最前。" },
+        "off": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "可选（Magpie 对齐，Group.Off）：停用成员列表（保留在 members 中的位置，但不参与路由）。等价于成员对象 enabled=false 的集中写法。" },
+        "weights": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }, "description": "可选（Magpie 对齐，Group.Weights）：按成员 target 的权重（weight 策略下使用）；未列出的成员权重为 1。等价于成员对象 weight 的集中写法。" },
+        "accounts": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "可选（Magpie 对齐，Group.Accounts）：限定该组只能使用这些账号/钥匙（\"<provider>/<account stable id>\"）；省略表示该上游全部账号。" },
+        "keys": { "type": "array", "items": { "$ref": "#/$defs/id" }, "uniqueItems": true, "description": "可选（Magpie 对齐，Group.Keys）：限定只有这些网关 key 能使用该路由组（gatewayKeys[].id）；省略表示所有 key。" },
+        "unlists": { "type": "boolean", "default": false, "description": "可选（Magpie 对齐，Group.Unlists）：该组命名的模型不在模型列表单独列出，只通过路由组提供。" },
+        "context": { "type": "integer", "minimum": 1, "description": "可选（Magpie 对齐，Group.Context）：对外公布的上下文窗口（/v1/models 的 context_window），覆盖成员窗口。" },
+        "output": { "type": "integer", "minimum": 1, "description": "可选（Magpie 对齐，Group.Output）：对外公布的最大输出 token（/v1/models 的 max_output_tokens）。" },
+        "levels": { "type": "array", "items": { "type": "string" }, "description": "可选（Magpie 对齐，Group.Levels）：该组对外提供的 reasoning 级别（lowest first）。" },
+        "match": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 256 }, "description": "可选（Magpie 对齐，Group.Match）：按 provider/model 通配（*）或 \"re:<regex>\" 自动匹配的成员，匹配结果追加在 members 之后。" },
+        "noReroute": { "type": "boolean", "default": false, "description": "可选（Magpie 对齐，Group.NoReroute）：sticky=strict 时，若粘住的账号消失（停用/移除/移出组）则返回 400 拒绝，而不是重新路由。" },
+        "classifier": { "type": "string", "pattern": "^(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\\S+|[a-z0-9][a-z0-9_-]{0,47}/\\S+)$", "description": "可选（Magpie 对齐，Group.Classifier）：用于规则 intent 分类的模型 target。" },
         "members": { "type": "array", "items": { "$ref": "#/$defs/member" } },
         "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } }
       }
@@ -202,17 +338,20 @@
     "rule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "enabled", "match", "action", "target"],
+      "required": ["id", "enabled", "match", "action"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "enabled": { "type": "boolean" },
         "match": { "$ref": "#/$defs/ruleMatch" },
         "action": {
           "enum": ["prefer", "pause"],
-          "description": "prefer：把 target 排到候选列表最前；pause：本次请求跳过 target（不改持久冷却）。"
+          "description": "prefer：把 target（及 targets 中的成员依次）排到候选列表最前；pause：本次请求跳过 target（不改持久冷却）。"
         },
-        "target": { "$ref": "#/$defs/target" }
-      }
+        "target": { "$ref": "#/$defs/target", "description": "主目标（Magpie Rule.Use）；省略时必须给 targets。" },
+        "targets": { "type": "array", "items": { "$ref": "#/$defs/target" }, "minItems": 1, "description": "可选（Magpie 对齐，Rule.More）：命中后依次优先的成员 target 列表（在 target 之后）；target 与 targets 至少给出一个。" },
+        "useEffort": { "enum": ["low", "medium", "high", "xhigh", "max"], "description": "可选（Magpie 对齐，Rule.UseEffort）：命中后对该成员要求的 reasoning 级别。" }
+      },
+      "anyOf": [{ "required": ["target"] }, { "required": ["targets"] }]
     },
     "ruleMatch": {
       "type": "object",
@@ -232,7 +371,16 @@
           "description": "0 = 周日 … 6 = 周六。"
         },
         "modelPattern": { "type": "string", "minLength": 1, "maxLength": 256, "description": "对请求的模型 ID 做通配匹配（* 任意多字符，? 单字符）。" },
-        "systemRegex": { "type": "string", "minLength": 1, "description": "对系统提示词全文做 RE2 正则匹配（Go regexp 语法）。" }
+        "systemRegex": { "type": "string", "minLength": 1, "description": "对系统提示词全文做 RE2 正则匹配（Go regexp 语法）。" },
+        "effort": { "enum": ["on", "low", "medium", "high", "xhigh", "max"], "description": "可选（Magpie 对齐，Rule.Effort）：agent 请求的 reasoning 级别；\"on\" 表示任意推理，否则要求级别不低于该值。" },
+        "agents": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "uniqueItems": true, "description": "可选（Magpie 对齐，Rule.Agents）：来自这些 agent（如 codex、claude）的请求。" },
+        "compact": { "type": "boolean", "description": "可选（Magpie 对齐，Rule.Compact）：agent 正在压缩上下文（/compact 等）。" },
+        "folders": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "可选（Magpie 对齐，Rule.Folders）：请求工作目录等于或位于其下的路径列表。" },
+        "exceptFolders": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "可选（Magpie 对齐，Rule.ExceptFolders）：请求工作目录不在这些路径下。" },
+        "maxTokens": { "type": "integer", "minimum": 0, "description": "可选（Magpie 对齐，Cond tokens lt）：请求预估输入 token 数小于此值。" },
+        "intent": { "type": "string", "maxLength": 200, "description": "可选（Magpie 对齐，Rule.Intent）：需 group.classifier 判定用户消息意图。" },
+        "afterTokens": { "type": "integer", "minimum": 1, "description": "可选（Magpie 对齐，Rule.After）：仅 action=pause：该模型在时间窗内已用 token 达到此值后暂停才生效。" },
+        "where": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": false, "required": ["field", "op"], "properties": { "field": { "enum": ["tokens", "effort", "agent", "subagent", "refused", "message", "system", "last"] }, "op": { "enum": ["gte", "gt", "lt", "lte", "is", "not", "contains", "excludes", "starts", "matches"] }, "value": { "type": "string", "maxLength": 500 } } }, "description": "可选（Magpie 对齐，Rule.Where）：通用条件列表（全部 AND），见 docs/parity/routing.md §3.1。" }
       }
     },
     "timeRange": {
