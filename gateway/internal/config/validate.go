@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -23,7 +25,19 @@ var (
 	reKeyHint     = regexp.MustCompile(`^[0-9a-z]{4}$`)
 	reUsageDay    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	reTargetShape = regexp.MustCompile(`^(?:group/[a-z0-9][a-z0-9_-]{0,47}|auto/\S+|[a-z0-9][a-z0-9_-]{0,47}/\S+)$`)
+	reHeaderName  = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 )
+
+// passHeadersNever are request headers a client's value is never relayed in, mirroring Magpie's
+// requestheaders.go: the gateway's own credential, cookies, transport and its own X-Kettu-* headers.
+var passHeadersNever = map[string]bool{
+	"authorization": true, "x-api-key": true, "x-goog-api-key": true, "api-key": true,
+	"cookie": true, "set-cookie": true, "host": true, "connection": true, "keep-alive": true,
+	"te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "expect": true,
+	"accept": true, "accept-encoding": true, "origin": true,
+}
+
+var passHeadersNeverPrefix = []string{"Content-", "Proxy-", "Sec-", "X-Magpie-", "X-Kettu-"}
 
 const maxIconDataURLLen = 48 * 1024 // 48 KB limit to prevent config bloat
 
@@ -115,6 +129,54 @@ func Validate(cfg *types.Config) error {
 		case types.StrategySmart, types.StrategyOrder, types.StrategyRotate, types.StrategyWeight:
 		default:
 			add(p+".accountStrategy", fmt.Sprintf("must be one of smart, order, rotate, weight (got %q)", u.AccountStrategy))
+		}
+
+		// v0.3 Magpie-parity fields.
+		if utf8.RuneCountInString(u.UserAgent) > 512 {
+			add(p+".userAgent", "length must be at most 512")
+		}
+		switch u.AuthHeader {
+		case "", "x-api-key", "bearer":
+		default:
+			add(p+".authHeader", fmt.Sprintf("must be empty, \"x-api-key\" or \"bearer\" (got %q)", u.AuthHeader))
+		}
+		if u.FirstTokenSec < 0 || u.FirstTokenSec > 600 {
+			add(p+".firstTokenSec", "must be 0..600 (0 = not set)")
+		}
+		if u.MaxConcurrency < 0 {
+			add(p+".maxConcurrency", "must be >= 0")
+		}
+		if u.MaxRPM < 0 {
+			add(p+".maxRPM", "must be >= 0")
+		}
+		switch u.Category {
+		case "", "vendor", "relay", "local", "remote", "custom":
+		default:
+			add(p+".category", fmt.Sprintf("must be one of vendor, relay, local, remote, custom (got %q)", u.Category))
+		}
+		if utf8.RuneCountInString(u.Note) > 200 {
+			add(p+".note", "length must be at most 200")
+		}
+		if utf8.RuneCountInString(u.KeyHint) > 512 {
+			add(p+".keyHint", "length must be at most 512")
+		}
+		for j, hint := range u.HeaderHints {
+			if utf8.RuneCountInString(hint) > 128 {
+				add(fmt.Sprintf("%s.headerHints[%d]", p, j), "length must be at most 128")
+			}
+		}
+		validateURLField(u.Website, p+".website", add)
+		validateURLField(u.KeysURL, p+".keysUrl", add)
+		validatePassHeaders(u.PassHeaders, p+".passHeaders", add)
+		validateHeaderNames(u.ReplyHeaders, p+".replyHeaders", add)
+		validateRetryPolicy(u.RetryPolicy, p+".retryPolicy", add)
+		for name, raw := range u.ExtraBody {
+			if name == "" || name == "!" {
+				add(p+".extraBody", "field names must be non-empty (a leading \"!\" means overwrite)")
+			}
+			if !json.Valid(raw) {
+				add(fmt.Sprintf("%s.extraBody[%q]", p, name), "value must be valid JSON")
+			}
 		}
 
 		seenModelNames := make(map[string]bool, len(u.Models)*2)
@@ -570,4 +632,76 @@ func matchesAutoCatalog(catalog map[string]bool, requested string) bool {
 		return false
 	}
 	return catalog[lower] || catalog[NormalizeModelBase(lower)]
+}
+
+func validateURLField(raw, path string, add func(string, string)) {
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		add(path, "must be a valid http:// or https:// URL")
+	}
+}
+
+func validateHeaderNames(list []string, path string, add func(string, string)) {
+	for i, name := range list {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			add(fmt.Sprintf("%s[%d]", path, i), "must not be empty")
+			continue
+		}
+		if !reHeaderName.MatchString(trimmed) {
+			add(fmt.Sprintf("%s[%d]", path, i), "must be a valid HTTP header name")
+		}
+	}
+}
+
+func validatePassHeaders(list []string, path string, add func(string, string)) {
+	for i, name := range list {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			add(fmt.Sprintf("%s[%d]", path, i), "must not be empty")
+			continue
+		}
+		if !reHeaderName.MatchString(trimmed) {
+			add(fmt.Sprintf("%s[%d]", path, i), "must be a valid HTTP header name")
+			continue
+		}
+		if forbiddenPassHeader(trimmed) {
+			add(fmt.Sprintf("%s[%d]", path, i), fmt.Sprintf("header %q may never be relayed to an upstream", trimmed))
+		}
+	}
+}
+
+func forbiddenPassHeader(name string) bool {
+	canon := http.CanonicalHeaderKey(strings.TrimSpace(name))
+	if passHeadersNever[strings.ToLower(canon)] {
+		return true
+	}
+	for _, prefix := range passHeadersNeverPrefix {
+		if strings.HasPrefix(canon, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateRetryPolicy(rp *types.RetryPolicy, path string, add func(string, string)) {
+	if rp == nil {
+		return
+	}
+	if rp.MaxRetries < 0 {
+		add(path+".maxRetries", "must be >= 0")
+	}
+	for i, code := range rp.RetryCodes {
+		if code < 100 || code > 599 {
+			add(fmt.Sprintf("%s.retryCodes[%d]", path, i), "must be a 100..599 status code")
+		}
+	}
+	for i, code := range rp.PassCodes {
+		if code < 100 || code > 599 {
+			add(fmt.Sprintf("%s.passCodes[%d]", path, i), "must be a 100..599 status code")
+		}
+	}
 }

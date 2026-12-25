@@ -47,13 +47,16 @@ type baseHTTPDoer struct {
 	client *http.Client
 }
 
-func (b *baseHTTPDoer) send(
+// buildHTTPRequest renders the request payload and request object for a call. It sets the body's
+// content type and, for a stream, the SSE Accept header, then applies applyHeaders.
+func (b *baseHTTPDoer) buildHTTPRequest(
 	ctx context.Context,
 	call types.UpstreamCall,
 	baseURL string,
+	stream bool,
 	applyHeaders func(h http.Header),
-) (*types.Response, error) {
-	reqURL, contentType, body, err := buildUpstreamHTTPPayload(baseURL, call.Protocol, call.Model, call.Request, false)
+) (*http.Request, error) {
+	reqURL, contentType, body, err := buildUpstreamHTTPPayload(baseURL, call.Protocol, call.Model, call.Request, stream, call.Upstream.ExtraBody)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +65,28 @@ func (b *baseHTTPDoer) send(
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", contentType)
+	if stream {
+		httpReq.Header.Set("Accept", "text/event-stream")
+	}
 	if applyHeaders != nil {
 		applyHeaders(httpReq.Header)
 	}
-	applyExtraHeaders(httpReq.Header, call.Upstream.ExtraHeaders)
+	return httpReq, nil
+}
 
+// open sends the request and returns the raw response, leaving the body unread so a caller can
+// inspect the status (for an authentication retry) before completing. The caller closes the body.
+func (b *baseHTTPDoer) open(
+	ctx context.Context,
+	call types.UpstreamCall,
+	baseURL string,
+	stream bool,
+	applyHeaders func(h http.Header),
+) (*http.Response, error) {
+	httpReq, err := b.buildHTTPRequest(ctx, call, baseURL, stream, applyHeaders)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := b.client.Do(httpReq)
 	if err != nil {
 		return nil, &types.UpstreamError{
@@ -77,6 +97,11 @@ func (b *baseHTTPDoer) send(
 			Err:        err,
 		}
 	}
+	return resp, nil
+}
+
+// completeSend reads and decodes a response into a full answer.
+func (b *baseHTTPDoer) completeSend(call types.UpstreamCall, resp *http.Response) (*types.Response, error) {
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
@@ -110,43 +135,13 @@ func (b *baseHTTPDoer) send(
 	if decoded.Model == "" {
 		decoded.Model = call.Model
 	}
+	decoded.ReplyHeaders = copyReplyHeaders(call.Upstream.ReplyHeaders, resp.Header)
 	return decoded, nil
 }
 
-func (b *baseHTTPDoer) stream(
-	ctx context.Context,
-	call types.UpstreamCall,
-	baseURL string,
-	applyHeaders func(h http.Header),
-	events chan<- types.StreamEvent,
-) error {
-	reqURL, contentType, body, err := buildUpstreamHTTPPayload(baseURL, call.Protocol, call.Model, call.Request, true)
-	if err != nil {
-		return err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", contentType)
-	httpReq.Header.Set("Accept", "text/event-stream")
-	if applyHeaders != nil {
-		applyHeaders(httpReq.Header)
-	}
-	applyExtraHeaders(httpReq.Header, call.Upstream.ExtraHeaders)
-
-	resp, err := b.client.Do(httpReq)
-	if err != nil {
-		return &types.UpstreamError{
-			UpstreamID: call.Upstream.ID,
-			AccountID:  accountIDOf(call.Account),
-			Status:     0,
-			Body:       RedactExcerpt(err.Error()),
-			Err:        err,
-		}
-	}
+// completeStream checks the status and decodes the response body as a stream.
+func (b *baseHTTPDoer) completeStream(ctx context.Context, call types.UpstreamCall, resp *http.Response, events chan<- types.StreamEvent) error {
 	defer resp.Body.Close()
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
 		return &types.UpstreamError{
@@ -159,7 +154,55 @@ func (b *baseHTTPDoer) stream(
 	return protocol.DecodeUpstreamStream(ctx, call.Protocol, resp.Body, events)
 }
 
-func buildUpstreamHTTPPayload(baseURL string, proto types.Protocol, model string, req *types.Request, stream bool) (fullURL, contentType string, body []byte, err error) {
+func (b *baseHTTPDoer) send(
+	ctx context.Context,
+	call types.UpstreamCall,
+	baseURL string,
+	applyHeaders func(h http.Header),
+) (*types.Response, error) {
+	resp, err := b.open(ctx, call, baseURL, false, applyHeaders)
+	if err != nil {
+		return nil, err
+	}
+	return b.completeSend(call, resp)
+}
+
+func (b *baseHTTPDoer) stream(
+	ctx context.Context,
+	call types.UpstreamCall,
+	baseURL string,
+	applyHeaders func(h http.Header),
+	events chan<- types.StreamEvent,
+) error {
+	resp, err := b.open(ctx, call, baseURL, true, applyHeaders)
+	if err != nil {
+		return err
+	}
+	return b.completeStream(ctx, call, resp, events)
+}
+
+// copyReplyHeaders picks the named upstream response headers into a map for relaying to the client.
+func copyReplyHeaders(names []string, header http.Header) map[string]string {
+	if len(names) == 0 || header == nil {
+		return nil
+	}
+	out := make(map[string]string, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if values, ok := header[http.CanonicalHeaderKey(name)]; ok && len(values) > 0 {
+			out[name] = strings.Join(values, ", ")
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func buildUpstreamHTTPPayload(baseURL string, proto types.Protocol, model string, req *types.Request, stream bool, extraBody map[string]json.RawMessage) (fullURL, contentType string, body []byte, err error) {
 	path, ct, encoded, err := protocol.EncodeUpstreamRequest(proto, model, req, stream)
 	if err != nil {
 		return "", "", nil, err
@@ -171,8 +214,42 @@ func buildUpstreamHTTPPayload(baseURL string, proto types.Protocol, model string
 			encoded = rewritten
 		}
 	}
+	if len(extraBody) > 0 {
+		encoded = mergeExtraBody(encoded, extraBody)
+	}
 	fullURL = joinBasePath(baseURL, path)
 	return fullURL, ct, encoded, nil
+}
+
+// mergeExtraBody merges the upstream's ExtraBody fields into an encoded request body. A key that
+// starts with "!" overwrites an existing field (the "!" is stripped); other keys are added only
+// when the body does not already have them. A body that is not a JSON object is left unchanged.
+func mergeExtraBody(body []byte, extra map[string]json.RawMessage) []byte {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	for key, value := range extra {
+		if key == "" {
+			continue
+		}
+		if strings.HasPrefix(key, "!") {
+			name := strings.TrimPrefix(key, "!")
+			if name == "" {
+				continue
+			}
+			obj[name] = value
+			continue
+		}
+		if _, exists := obj[key]; !exists {
+			obj[key] = value
+		}
+	}
+	merged, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return merged
 }
 
 func joinBasePath(baseURL, relPath string) string {
@@ -189,6 +266,30 @@ func applyExtraHeaders(h http.Header, extra map[string]string) {
 			h.Set(k, v)
 		}
 	}
+}
+
+// mergeBuiltHeaders merges BuildHeadersWithClient's result into an existing header set.
+func mergeBuiltHeaders(h http.Header, u types.Upstream, acc *types.Account, req *types.Request, proto types.Protocol, client http.Header) {
+	bh := BuildHeadersWithClient(u, acc, req, proto, client)
+	for name, values := range bh {
+		for _, v := range values {
+			h.Set(name, v)
+		}
+	}
+}
+
+// doModelsGET executes a prepared model-list request and parses the response.
+func doModelsGET(client *http.Client, u types.Upstream, accountID string, req *http.Request) ([]types.Model, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, &types.UpstreamError{UpstreamID: u.ID, AccountID: accountID, Status: 0, Body: RedactExcerpt(err.Error()), Err: err}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &types.UpstreamError{UpstreamID: u.ID, AccountID: accountID, Status: resp.StatusCode, Body: RedactExcerpt(string(body))}
+	}
+	return parseModelsPayload(body)
 }
 
 func accountIDOf(acc *types.Account) string {

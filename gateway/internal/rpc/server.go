@@ -175,6 +175,8 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 		res, err = s.handleUpstreamsFetchModels(ctx, params)
 	case "upstreams.fetchIcon":
 		res, err = s.handleUpstreamsFetchIcon(ctx, params)
+	case "upstreams.presets":
+		res, err = s.handleUpstreamsPresets(ctx)
 
 	case "oauth.start":
 		res, err = s.handleOAuthStart(ctx, params)

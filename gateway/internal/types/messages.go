@@ -234,6 +234,9 @@ type Response struct {
 	Parts      []Part     `json:"parts"`
 	StopReason StopReason `json:"stopReason"`
 	Usage      Usage      `json:"usage"`
+	// ReplyHeaders holds the upstream response headers named by an upstream's ReplyHeaders, so the
+	// server can relay them back to the client.
+	ReplyHeaders map[string]string `json:"replyHeaders,omitempty"`
 }
 
 // StreamEventKind is what a streaming event carries.

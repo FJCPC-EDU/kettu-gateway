@@ -135,6 +135,57 @@ type Upstream struct {
 	// Accounts is the credential pool. Empty for an api_key upstream that authenticates with APIKey.
 	Accounts        []Account `json:"accounts"`
 	AccountStrategy Strategy  `json:"accountStrategy"`
+
+	// The fields below are the v0.3 Magpie-parity additions (docs/parity/upstreams.md §6.1). They
+	// are optional metadata and request-shaping knobs: none changes the meaning of the fields above.
+
+	// UserAgent pins the User-Agent sent upstream (max 512 chars). Precedence: a User-Agent header in
+	// ExtraHeaders > UserAgent > PassUserAgent/default.
+	UserAgent string `json:"userAgent,omitempty"`
+	// PassUserAgent, when true, sends the client's own User-Agent upstream (Magpie Provider.PassesUserAgent).
+	PassUserAgent bool `json:"passUserAgent,omitempty"`
+	// PassHeaders lists client request headers to relay upstream (case-insensitive). Credential,
+	// cookie, content, transport and X-Magpie-* headers are never relayed.
+	PassHeaders []string `json:"passHeaders,omitempty"`
+	// ReplyHeaders lists upstream response headers to relay back to the client.
+	ReplyHeaders []string `json:"replyHeaders,omitempty"`
+	// ExtraBody holds JSON fields merged into the request body. A key prefixed with "!" overwrites.
+	ExtraBody map[string]json.RawMessage `json:"extraBody,omitempty"`
+	// AuthHeader narrows the key header for a third-party Anthropic endpoint: "" (both), "x-api-key"
+	// or "bearer". It has no effect on Anthropic's own host, Bedrock, Azure or subscription accounts.
+	AuthHeader string `json:"authHeader,omitempty"`
+	// FirstTokenSec is the "slow to start" threshold in seconds, 0 meaning not set.
+	FirstTokenSec int `json:"firstTokenSec,omitempty"`
+	// MaxConcurrency caps concurrent in-flight requests to this upstream (0 = unlimited).
+	MaxConcurrency int `json:"maxConcurrency,omitempty"`
+	// MaxRPM caps requests per minute to this upstream (0 = unlimited).
+	MaxRPM int `json:"maxRPM,omitempty"`
+	// RetryPolicy overrides the gateway's retry behavior for this upstream.
+	RetryPolicy *RetryPolicy `json:"retryPolicy,omitempty"`
+	// Note is a one-line UI description (max 200 chars).
+	Note string `json:"note,omitempty"`
+	// Category groups the upstream in the picker: vendor, relay, local, remote or custom.
+	Category string `json:"category,omitempty"`
+	// NoKey marks a local server whose key is optional.
+	NoKey bool `json:"noKey,omitempty"`
+	// KeyHint is the key field's placeholder for a preset.
+	KeyHint string `json:"keyHint,omitempty"`
+	// HeaderHints names optional request headers a vendor documents.
+	HeaderHints []string `json:"headerHints,omitempty"`
+	// Website is the vendor's site, used by the UI's link.
+	Website string `json:"website,omitempty"`
+	// KeysURL is where the vendor issues API keys.
+	KeysURL string `json:"keysUrl,omitempty"`
+}
+
+// RetryPolicy overrides how the gateway retries a call to an upstream.
+type RetryPolicy struct {
+	MaxRetries int   `json:"maxRetries,omitempty"`
+	RetryCodes []int `json:"retryCodes,omitempty"`
+	// PassCodes are status codes returned to the client as-is instead of being retried or failed over.
+	PassCodes []int `json:"passCodes,omitempty"`
+	// RetryInPlaceOff disables retrying at the same upstream and fails over instead.
+	RetryInPlaceOff bool `json:"retryInPlaceOff,omitempty"`
 }
 
 // Model is one model an upstream offers.
@@ -350,6 +401,15 @@ func (c *Config) Normalize() {
 		if u.AccountStrategy == "" {
 			u.AccountStrategy = StrategySmart
 		}
+		if u.PassHeaders == nil {
+			u.PassHeaders = []string{}
+		}
+		if u.ReplyHeaders == nil {
+			u.ReplyHeaders = []string{}
+		}
+		if u.HeaderHints == nil {
+			u.HeaderHints = []string{}
+		}
 		for j := range u.Accounts {
 			u.Accounts[j].normalize()
 		}
@@ -433,6 +493,23 @@ func (u Upstream) Clone() Upstream {
 	out.Accounts = make([]Account, len(u.Accounts))
 	for i := range u.Accounts {
 		out.Accounts[i] = u.Accounts[i].Clone()
+	}
+	out.PassHeaders = append([]string{}, u.PassHeaders...)
+	out.ReplyHeaders = append([]string{}, u.ReplyHeaders...)
+	out.HeaderHints = append([]string{}, u.HeaderHints...)
+	if u.ExtraBody != nil {
+		out.ExtraBody = make(map[string]json.RawMessage, len(u.ExtraBody))
+		for name, value := range u.ExtraBody {
+			cp := make([]byte, len(value))
+			copy(cp, value)
+			out.ExtraBody[name] = json.RawMessage(cp)
+		}
+	}
+	if u.RetryPolicy != nil {
+		rp := *u.RetryPolicy
+		rp.RetryCodes = append([]int{}, u.RetryPolicy.RetryCodes...)
+		rp.PassCodes = append([]int{}, u.RetryPolicy.PassCodes...)
+		out.RetryPolicy = &rp
 	}
 	return out
 }

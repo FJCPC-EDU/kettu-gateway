@@ -390,6 +390,11 @@ func (s *Server) handleUpstreamsFetchModels(ctx context.Context, raw json.RawMes
 	}, nil
 }
 
+// handleUpstreamsPresets returns the built-in Magpie preset inventory (docs/parity/upstreams.md §2).
+func (s *Server) handleUpstreamsPresets(_ context.Context) ([]upstream.Preset, error) {
+	return upstream.Presets(), nil
+}
+
 func (s *Server) handleUpstreamsFetchIcon(ctx context.Context, raw json.RawMessage) (types.FetchIconResult, error) {
 	var params types.FetchIconParams
 	if err := json.Unmarshal(raw, &params); err != nil {

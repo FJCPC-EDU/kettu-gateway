@@ -3,6 +3,7 @@ package types
 import (
 	"context"
 	"fmt"
+	"net/http"
 )
 
 // The interfaces in this file are the seams between the gateway's packages: each has one
@@ -80,6 +81,9 @@ type UpstreamCall struct {
 	// Model is the model as the upstream calls it.
 	Model   string   `json:"model"`
 	Request *Request `json:"request"`
+	// ClientHeaders are the inbound client's request headers, when the server has them. An adapter
+	// uses them for PassUserAgent and PassHeaders; a nil value simply means nothing to relay.
+	ClientHeaders http.Header `json:"-"`
 }
 
 // ProtocolEndpoint is a protocol an upstream can be called with and the address to call.

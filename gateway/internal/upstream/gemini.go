@@ -65,12 +65,9 @@ func (a *GeminiOAuthAdapter) ensureAccount(ctx context.Context, upstreamID strin
 	return fresh, nil
 }
 
-func applyGeminiOAuthHeaders(h http.Header, acc types.Account) {
-	if acc.TokenData.AccessToken != "" {
-		h.Set("Authorization", "Bearer "+acc.TokenData.AccessToken)
-	}
-	if acc.TokenData.ProjectID != "" {
-		h.Set("x-goog-user-project", acc.TokenData.ProjectID)
+func (a *GeminiOAuthAdapter) applyHeaders(call types.UpstreamCall, acc *types.Account) func(http.Header) {
+	return func(h http.Header) {
+		mergeBuiltHeaders(h, call.Upstream, acc, call.Request, call.Protocol, call.ClientHeaders)
 	}
 }
 
@@ -83,9 +80,7 @@ func (a *GeminiOAuthAdapter) Send(ctx context.Context, call types.UpstreamCall) 
 	if err != nil {
 		return nil, err
 	}
-	return a.doer.send(ctx, call, baseURL, func(h http.Header) {
-		applyGeminiOAuthHeaders(h, acc)
-	})
+	return a.doer.send(ctx, call, baseURL, a.applyHeaders(call, &acc))
 }
 
 func (a *GeminiOAuthAdapter) Stream(ctx context.Context, call types.UpstreamCall, events chan<- types.StreamEvent) error {
@@ -98,19 +93,20 @@ func (a *GeminiOAuthAdapter) Stream(ctx context.Context, call types.UpstreamCall
 	if err != nil {
 		return err
 	}
-	return a.doer.stream(ctx, call, baseURL, func(h http.Header) {
-		applyGeminiOAuthHeaders(h, acc)
-	}, events)
+	return a.doer.stream(ctx, call, baseURL, a.applyHeaders(call, &acc), events)
 }
 
 func (a *GeminiOAuthAdapter) FetchModels(ctx context.Context, u types.Upstream, account *types.Account) ([]types.Model, error) {
 	if account != nil {
 		if acc, err := a.ensureAccount(ctx, u.ID, account); err == nil {
 			eps := a.Protocols(u)
-			if models, mErr := fetchModelsFromURL(ctx, a.doer.client, u.ID, acc.ID, joinBasePath(eps[0].BaseURL, "/models"), func(h http.Header) {
-				applyGeminiOAuthHeaders(h, acc)
-			}, u.ExtraHeaders); mErr == nil && len(models) > 0 {
-				return models, nil
+			req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, joinBasePath(eps[0].BaseURL, "/models")+"?pageSize=1000", nil)
+			if rErr == nil {
+				req.Header.Set("Accept", "application/json")
+				mergeBuiltHeaders(req.Header, u, &acc, nil, types.ProtocolGemini, nil)
+				if models, mErr := doModelsGET(a.doer.client, u, acc.ID, req); mErr == nil && len(models) > 0 {
+					return models, nil
+				}
 			}
 		}
 	}
