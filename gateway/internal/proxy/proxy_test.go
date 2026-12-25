@@ -267,6 +267,64 @@ func TestPipelineStreamFailoverBeforeFirstEventOnly(t *testing.T) {
 	}
 }
 
+func TestPipelineStreamFirstTokenTimeoutFailover(t *testing.T) {
+	cfgStore := newMemConfigStore(&types.Config{
+		Upstreams: []types.Upstream{
+			{ID: "u1", Name: "U1", Enabled: true, AuthType: types.AuthAPIKey, Protocols: types.Protocols{Chat: "https://u1.test/v1"}, APIKey: "sk-u1"},
+			{ID: "u2", Name: "U2", Enabled: true, AuthType: types.AuthAPIKey, Protocols: types.Protocols{Chat: "https://u2.test/v1"}, APIKey: "sk-u2"},
+		},
+	})
+	router := &fakeRouter{decision: &types.RouteDecision{
+		Model: "group/main",
+		Candidates: []types.Candidate{
+			{Target: "u1/m", UpstreamID: "u1", Model: "m", Protocol: types.ProtocolChat},
+			{Target: "u2/m", UpstreamID: "u2", Model: "m", Protocol: types.ProtocolChat},
+		},
+	}}
+
+	u2Called := false
+	adapter := &fakeAdapter{
+		authType: types.AuthAPIKey,
+		streamFn: func(ctx context.Context, call types.UpstreamCall, events chan<- types.StreamEvent) error {
+			if call.Upstream.ID == "u1" {
+				// Never produce content: block until the pipeline cancels this candidate.
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			u2Called = true
+			events <- types.StreamEvent{Kind: types.StreamText, Text: "from-u2"}
+			events <- types.StreamEvent{Kind: types.StreamUsage, Usage: &types.Usage{Input: 4, Output: 2}}
+			events <- types.StreamEvent{Kind: types.StreamStop, StopReason: types.StopEndTurn}
+			return nil
+		},
+	}
+
+	pipe := NewPipeline(PipelineDeps{
+		Config:   cfgStore,
+		Router:   router,
+		Adapters: types.AdapterRegistry{types.AuthAPIKey: adapter},
+		FirstToken: func(*types.Request, *types.RouteDecision) time.Duration {
+			return 60 * time.Millisecond
+		},
+	})
+
+	events := make(chan types.StreamEvent, 8)
+	err := pipe.Stream(context.Background(), &types.Request{ID: "req-ft", Model: "group/main", Stream: true}, types.GatewayKey{ID: "k1"}, events)
+	if err != nil {
+		t.Fatalf("expected silent failover after first-token timeout, got err: %v", err)
+	}
+	if !u2Called {
+		t.Fatalf("expected failover to u2 after u1 first-token timeout")
+	}
+	var got []types.StreamEvent
+	for ev := range events {
+		got = append(got, ev)
+	}
+	if len(got) == 0 || got[0].Text != "from-u2" {
+		t.Fatalf("expected first content from u2, got %+v", got)
+	}
+}
+
 func TestHTTPPassthroughFastPathAndFailover(t *testing.T) {
 	// Upstream 1 returns 429; Upstream 2 streams SSE with usage.
 	u1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -21,6 +21,12 @@ type PipelineDeps struct {
 	Accounter   TokenAccounter
 	Passthrough PassthroughHook
 	Now         func() time.Time
+	// FirstToken, when set, returns how long a streaming candidate may take to produce its first
+	// content event before the pipeline treats it as failed and fails over to the next candidate
+	// (Magpie Group.FirstToken / Provider.FirstToken). A zero result disables the timeout. The
+	// gateway wires this to the resolved route's group/upstream firstTokenSec once the types carry
+	// it; nil keeps the current behavior (wait for whatever the upstream does).
+	FirstToken func(req *types.Request, decision *types.RouteDecision) time.Duration
 }
 
 // Pipeline implements types.Pipeline with automatic failover, cooldown reporting,
@@ -35,6 +41,7 @@ type Pipeline struct {
 	accounter   TokenAccounter
 	passthrough PassthroughHook
 	now         func() time.Time
+	firstToken  func(req *types.Request, decision *types.RouteDecision) time.Duration
 }
 
 // NewPipeline constructs a Pipeline from deps.
@@ -52,6 +59,7 @@ func NewPipeline(deps PipelineDeps) *Pipeline {
 		accounter:   deps.Accounter,
 		passthrough: deps.Passthrough,
 		now:         nowFn,
+		firstToken:  deps.FirstToken,
 	}
 }
 
@@ -202,6 +210,9 @@ func (p *Pipeline) Stream(ctx context.Context, req *types.Request, key types.Gat
 		finalUsage   types.Usage
 	)
 
+	sentAny := false
+	ftTimeout := p.firstTokenTimeout(req, decision)
+
 	for _, cand := range decision.Candidates {
 		call, err := buildUpstreamCall(snap, cand, req)
 		if err != nil {
@@ -239,55 +250,151 @@ func (p *Pipeline) Stream(ctx context.Context, req *types.Request, key types.Gat
 		lastProto = cand.Protocol
 
 		attStart := p.now()
+		candCtx, cancel := context.WithCancel(ctx)
 		candEvents := make(chan types.StreamEvent, 32)
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- adapter.Stream(ctx, call, candEvents)
+			errCh <- adapter.Stream(candCtx, call, candEvents)
 		}()
 
-		sentAny := false
+		var buf []types.StreamEvent
+		contentSeen := false
 		var candUsage types.Usage
+		var timer *time.Timer
+		var timeoutC <-chan time.Time
+		if ftTimeout > 0 {
+			timer = time.NewTimer(ftTimeout)
+			timeoutC = timer.C
+		}
 
-		for ev := range candEvents {
-			if ev.Usage != nil {
-				candUsage = mergeUsage(candUsage, *ev.Usage)
-			}
-			sentAny = true
+		sendEvent := func(ev types.StreamEvent) error {
 			select {
 			case events <- ev:
+				return nil
 			case <-ctx.Done():
-				// Drain remaining events so the adapter goroutine does not block forever.
-				go func() {
-					for range candEvents {
-					}
-				}()
-				callErr := <-errCh
-				if callErr == nil {
-					callErr = ctx.Err()
-				}
-				att := types.Attempt{
-					RequestID:  req.ID,
-					Target:     cand.Target,
-					UpstreamID: cand.UpstreamID,
-					AccountID:  cand.AccountID,
-					Protocol:   cand.Protocol,
-					LatencyMs:  p.now().Sub(attStart).Milliseconds(),
-					Tokens:     candUsage.Normalized(),
-					Error:      obs.RedactText(callErr.Error(), obs.MaxExcerptLen),
-					Outcome:    types.OutcomeFailover,
-					At:         p.now().UnixMilli(),
-				}
-				attempts = append(attempts, att)
-				decisionCopy := *decision
-				decisionCopy.Attempts = attempts
-				p.recordOutcome(ctx, req, key, &decisionCopy, cand.UpstreamID, cand.Protocol, start, candUsage.Normalized(), callErr, len(attempts) > 1)
-				return callErr
+				return ctx.Err()
 			}
 		}
 
+		timedOut := false
+		clientGone := false
+		var fwdErr error
+
+	loop:
+		for {
+			select {
+			case ev, ok := <-candEvents:
+				if !ok {
+					break loop
+				}
+				if ev.Usage != nil {
+					candUsage = mergeUsage(candUsage, *ev.Usage)
+				}
+				if !contentSeen {
+					buf = append(buf, ev)
+					if !isContentEvent(ev) {
+						continue
+					}
+					// First content arrived: stop the first-token timer and flush buffered events.
+					contentSeen = true
+					if timer != nil {
+						timer.Stop()
+						timer, timeoutC = nil, nil
+					}
+					for _, be := range buf {
+						if err := sendEvent(be); err != nil {
+							fwdErr, clientGone = err, true
+							break loop
+						}
+					}
+					buf = nil
+					sentAny = true
+				} else if err := sendEvent(ev); err != nil {
+					fwdErr, clientGone = err, true
+					break loop
+				}
+			case <-timeoutC:
+				timedOut = true
+				break loop
+			}
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if timedOut || clientGone {
+			// Stop the adapter and drain its events so its goroutine can exit.
+			cancel()
+			go func() {
+				for range candEvents {
+				}
+			}()
+		}
 		callErr := <-errCh
+		cancel()
 		attLatency := p.now().Sub(attStart).Milliseconds()
 		candUsage = candUsage.Normalized()
+
+		if clientGone {
+			if callErr == nil {
+				callErr = fwdErr
+			}
+			if callErr == nil {
+				callErr = context.Canceled
+			}
+			att := types.Attempt{
+				RequestID:  req.ID,
+				Target:     cand.Target,
+				UpstreamID: cand.UpstreamID,
+				AccountID:  cand.AccountID,
+				Protocol:   cand.Protocol,
+				LatencyMs:  attLatency,
+				Tokens:     candUsage,
+				Error:      obs.RedactText(callErr.Error(), obs.MaxExcerptLen),
+				Outcome:    types.OutcomeFailover,
+				At:         p.now().UnixMilli(),
+			}
+			attempts = append(attempts, att)
+			decisionCopy := *decision
+			decisionCopy.Attempts = attempts
+			p.recordOutcome(ctx, req, key, &decisionCopy, cand.UpstreamID, cand.Protocol, start, candUsage, callErr, len(attempts) > 1)
+			return callErr
+		}
+
+		if timedOut && !contentSeen {
+			// First-token timeout before any content was written: fail over to the next candidate.
+			lastErr = fmt.Errorf("first token timeout after %s", ftTimeout)
+			att := types.Attempt{
+				RequestID:  req.ID,
+				Target:     cand.Target,
+				UpstreamID: cand.UpstreamID,
+				AccountID:  cand.AccountID,
+				Protocol:   cand.Protocol,
+				LatencyMs:  attLatency,
+				Tokens:     candUsage,
+				Error:      "first token timeout",
+				Outcome:    types.OutcomeFailover,
+				At:         p.now().UnixMilli(),
+			}
+			attempts = append(attempts, att)
+			p.router.Report(att)
+			finalUsage = candUsage
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+
+		if callErr == nil {
+			if !contentSeen && len(buf) > 0 {
+				for _, be := range buf {
+					if err := sendEvent(be); err != nil {
+						callErr = err
+						break
+					}
+				}
+				sentAny = true
+			}
+		}
 
 		if callErr == nil {
 			finalUsage = candUsage
@@ -331,7 +438,7 @@ func (p *Pipeline) Stream(ctx context.Context, req *types.Request, key types.Gat
 		lastErr = callErr
 		finalUsage = candUsage
 
-		// Once any event has been written to the client, never fail over.
+		// Once any content has been written to the client, never fail over.
 		if sentAny || !retryable || ctx.Err() != nil {
 			break
 		}
@@ -620,6 +727,26 @@ func buildUpstreamCall(snap *types.Config, cand types.Candidate, req *types.Requ
 		Model:    cand.Model,
 		Request:  req,
 	}, nil
+}
+
+// isContentEvent says whether a streaming event carries real answer content (text, thinking, a
+// tool call, or the stop marker). Stream start markers and usage deltas alone are not content, so a
+// candidate that has only emitted those can still be failed over before the first content.
+func isContentEvent(ev types.StreamEvent) bool {
+	switch ev.Kind {
+	case types.StreamText, types.StreamThinking, types.StreamToolUse, types.StreamStop:
+		return true
+	}
+	return false
+}
+
+// firstTokenTimeout returns how long a streaming candidate may wait for its first content event
+// before failing over (0 disables the timeout).
+func (p *Pipeline) firstTokenTimeout(req *types.Request, decision *types.RouteDecision) time.Duration {
+	if p.firstToken == nil {
+		return 0
+	}
+	return p.firstToken(req, decision)
 }
 
 func classifyError(err error) (retryable bool, status int, outcome types.AttemptOutcome) {

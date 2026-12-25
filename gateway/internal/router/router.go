@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -62,7 +61,9 @@ type Engine struct {
 	groupRotate     map[string]uint64              // groupID -> rotation counter
 	groupLastTurn   map[string]string              // groupID -> last seen conversation/session key for rotate
 	accountRotate   map[string]uint64              // upstreamID -> rotation counter
-	groupFastCalls  map[string]uint64              // groupID -> fast strategy call counter
+	groupProbe      map[string]*fastProbeState     // groupID -> fast strategy probe state
+	accountProbe    map[string]*fastProbeState     // upstreamID -> fast strategy probe state
+	ruleCache       *stickyLRU                     // groupID|turn -> held prefer rule decision (turn-scoped)
 	targetBindings  map[string]string              // requestID|target -> sticky cache key to update on OutcomeOK
 	bindingOrder    []string                       // FIFO ring to bound targetBindings size
 	defaultCooldown int
@@ -81,7 +82,9 @@ func New(store types.ConfigStore, opts ...Option) *Engine {
 		groupRotate:     make(map[string]uint64),
 		groupLastTurn:   make(map[string]string),
 		accountRotate:   make(map[string]uint64),
-		groupFastCalls:  make(map[string]uint64),
+		groupProbe:      make(map[string]*fastProbeState),
+		accountProbe:    make(map[string]*fastProbeState),
+		ruleCache:       newStickyLRU(defaultMaxStickySessions),
 		targetBindings:  make(map[string]string),
 		defaultCooldown: types.DefaultCooldownSec,
 	}
@@ -263,11 +266,21 @@ func (e *Engine) expandGroup(
 		return nil, nil, false, ""
 	}
 
-	// 1. Evaluate enabled rules against features.
+	// 1. Evaluate enabled rules against features. Prefer is decided once per user turn (Magpie
+	// holds the decision within a turn, when a turn id is present) so a tool-result continuation
+	// keeps the same member; pause is re-checked every request.
 	pausedRaw := make(map[string]bool)
 	pausedCanonical := make(map[string]bool)
 	preferTarget := ""
 	preferRuleID := ""
+
+	turnRuleKey := ruleTurnKey(g, req)
+	if turnRuleKey != "" {
+		if held, ok := e.ruleCache.get(turnRuleKey); ok {
+			preferRuleID, preferTarget = splitRuleHold(held)
+		}
+	}
+	heldFromCache := preferTarget != ""
 
 	for _, rule := range g.Rules {
 		if !rule.Enabled {
@@ -284,11 +297,14 @@ func (e *Engine) expandGroup(
 				pausedCanonical[canon] = true
 			}
 		case types.RulePrefer:
-			if preferTarget == "" {
+			if !heldFromCache && preferTarget == "" {
 				preferTarget = rule.Target
 				preferRuleID = rule.ID
 			}
 		}
+	}
+	if turnRuleKey != "" && !heldFromCache && preferTarget != "" {
+		e.ruleCache.put(turnRuleKey, joinRuleHold(preferRuleID, preferTarget))
 	}
 
 	isPausedCandidate := func(rawMemberTarget string, c types.Candidate) bool {
@@ -383,7 +399,8 @@ func (e *Engine) expandGroup(
 		}
 	}
 
-	// 4. Apply Sticky session/turn promotion (only if target is still present, not paused, and healthy/not in cooldown).
+	// 4. Apply Sticky session/turn promotion (only if target is still present, not paused, and
+	// healthy/not in cooldown — except in strict mode, which keeps the last responder regardless).
 	if stickyKey != "" {
 		if remembered, ok := e.sticky.get(stickyKey); ok {
 			stickyIdx := -1
@@ -393,7 +410,8 @@ func (e *Engine) expandGroup(
 					break
 				}
 			}
-			if stickyIdx >= 0 && !e.isTargetCoolingDown(flattened[stickyIdx], view, nowMs) {
+			strict := stickyModeIsStrict(g)
+			if stickyIdx >= 0 && (strict || !e.isTargetCoolingDown(flattened[stickyIdx], view, nowMs)) {
 				promoted := flattened[stickyIdx]
 				promoted.Reason = "sticky"
 				rest := make([]types.Candidate, 0, len(flattened))
@@ -632,18 +650,21 @@ func (e *Engine) orderSubsetByStrategy(
 
 	case types.StrategyFast:
 		e.mu.Lock()
-		stats := make([]*targetRuntimeStats, n)
+		seats := make([]fastSeat, n)
 		for i, m := range subset {
-			stats[i] = e.bestMemberStatsLocked(m)
+			seats[i] = e.memberFastSeatLocked(view, m, nowMs)
 		}
-		var callNum uint64
+		var st *fastProbeState
 		if advanceState {
-			callNum = e.groupFastCalls[g.ID]
-			e.groupFastCalls[g.ID] = callNum + 1
+			st = e.groupProbe[g.ID]
+			if st == nil {
+				st = &fastProbeState{}
+				e.groupProbe[g.ID] = st
+			}
 		} else {
-			callNum = e.groupFastCalls[g.ID]
+			st = e.groupProbe[g.ID]
 		}
-		indices := sortFastIndices(n, stats, callNum)
+		indices := fastOrder(seats, st)
 		e.mu.Unlock()
 
 		out := make([]resolvedMember, n)
@@ -655,48 +676,14 @@ func (e *Engine) orderSubsetByStrategy(
 		return out
 
 	case types.StrategySmart:
-		type smartScored struct {
-			member          resolvedMember
-			origIdx         int
-			exhausted       bool
-			unhealthy       bool
-			remainingRatio  float64
-			earliestResetMs int64
-			ewmaMs          float64
-			score           float64
-		}
-		e.mu.Lock()
-		scored := make([]smartScored, n)
+		metrics := make([]smartMetrics, n)
 		for i, m := range subset {
-			sc := e.computeMemberSmartScoreLocked(view, m, nowMs)
-			sc.member = m
-			sc.origIdx = i
-			scored[i] = sc
+			metrics[i] = e.memberSmartMetricsLocked(view, m, nowMs)
 		}
-		e.mu.Unlock()
-
-		sort.SliceStable(scored, func(i, j int) bool {
-			a, b := scored[i], scored[j]
-			if a.exhausted != b.exhausted {
-				return !a.exhausted
-			}
-			if a.unhealthy != b.unhealthy {
-				return !a.unhealthy
-			}
-			// Higher composite smart score wins.
-			if math.Abs(a.score-b.score) > 1e-6 {
-				return a.score > b.score
-			}
-			// Tie-breaker: earlier quota reset window wins (burn quota that resets sooner!).
-			if a.earliestResetMs != b.earliestResetMs {
-				return a.earliestResetMs < b.earliestResetMs
-			}
-			return a.origIdx < b.origIdx
-		})
-
+		order := smartOrder(metrics)
 		out := make([]resolvedMember, n)
-		for i, s := range scored {
-			rm := s.member
+		for i, idx := range order {
+			rm := subset[idx]
 			setCandidateReason(rm.cands, "smart")
 			out[i] = rm
 		}
@@ -707,79 +694,34 @@ func (e *Engine) orderSubsetByStrategy(
 	}
 }
 
-type memberSmartScore = struct {
-	member          resolvedMember
-	origIdx         int
-	exhausted       bool
-	unhealthy       bool
-	remainingRatio  float64
-	earliestResetMs int64
-	ewmaMs          float64
-	score           float64
-}
-
-func (e *Engine) computeMemberSmartScoreLocked(view *configView, m resolvedMember, nowMs int64) (res struct {
-	member          resolvedMember
-	origIdx         int
-	exhausted       bool
-	unhealthy       bool
-	remainingRatio  float64
-	earliestResetMs int64
-	ewmaMs          float64
-	score           float64
-}) {
-	res.remainingRatio = 1.0
-	res.earliestResetMs = math.MaxInt64
+// memberSmartMetricsLocked derives Smart metrics from a member's primary candidate account. A
+// member whose upstream has no account pool (an api_key upstream) keeps the zero metrics (fine,
+// no quota windows), which sorts it after members with known, soon-renewing quota.
+func (e *Engine) memberSmartMetricsLocked(view *configView, m resolvedMember, nowMs int64) smartMetrics {
 	if len(m.cands) == 0 {
-		res.exhausted = true
-		return res
+		return smartMetrics{tier: 2, used: 100}
 	}
-
 	primary := m.cands[0]
-	st := e.lookupTargetStatsLocked(m.rawTarget, primary.Target)
-	if st != nil {
-		if st.everRecorded && !st.healthy {
-			res.unhealthy = true
-		}
-		res.ewmaMs = st.ewmaLatencyMs
-	}
-
 	if u := view.upstreams[primary.UpstreamID]; u != nil && primary.AccountID != "" {
 		for i := range u.Accounts {
-			acc := &u.Accounts[i]
-			if acc.ID == primary.AccountID {
-				ex, rem, earliest := evaluateQuota(acc.QuotaInfo, nowMs)
-				res.exhausted = ex
-				res.remainingRatio = rem
-				res.earliestResetMs = earliest
-				if ast := e.accountStats[accountKey(u.ID, acc.ID)]; ast != nil && ast.everRecorded && !ast.healthy {
-					res.unhealthy = true
-				}
-				break
+			if u.Accounts[i].ID == primary.AccountID {
+				return quotaMetrics(u.Accounts[i].QuotaInfo, nowMs)
 			}
 		}
 	}
+	return smartMetrics{}
+}
 
-	// Score combines remaining quota [0..1], urgency bonus for soon-resetting quota, weight bonus,
-	// and latency bonus.
-	quotaTerm := res.remainingRatio * 100.0
-	urgencyBonus := 0.0
-	if res.earliestResetMs < math.MaxInt64 && res.remainingRatio > 0 {
-		hoursToReset := float64(res.earliestResetMs-nowMs) / float64(time.Hour.Milliseconds())
-		if hoursToReset < 0.1 {
-			hoursToReset = 0.1
-		}
-		// Up to +25 points for windows resetting very soon so expiring quota is used first.
-		urgencyBonus = 25.0 / (1.0 + hoursToReset/6.0)
+// memberFastSeatLocked derives Fast metrics from a member's stats and primary account quota.
+func (e *Engine) memberFastSeatLocked(view *configView, m resolvedMember, nowMs int64) fastSeat {
+	fs := fastSeat{resting: m.cooldown}
+	if st := e.bestMemberStatsLocked(m); st != nil {
+		fs.ttft = st.ttftMs
+		fs.tps = st.tps
 	}
-	weightBonus := math.Min(m.weight, 10.0) * 2.0
-	latencyPenalty := 0.0
-	if res.ewmaMs > 0 {
-		latencyPenalty = math.Min(res.ewmaMs/200.0, 20.0)
-	}
-
-	res.score = quotaTerm + urgencyBonus + weightBonus - latencyPenalty
-	return res
+	met := e.memberSmartMetricsLocked(view, m, nowMs)
+	fs.spent = met.tier == 2
+	return fs
 }
 
 func (e *Engine) bestMemberStatsLocked(m resolvedMember) *targetRuntimeStats {
@@ -1025,57 +967,35 @@ func (e *Engine) selectAccount(u *types.Upstream, nowMs int64) (string, bool) {
 		order := swrr.nextOrder(items)
 		return pool[order[0]].ID, true
 
-	case types.StrategySmart:
-		bestIdx := 0
-		bestExhausted := true
-		bestUnhealthy := true
-		bestScore := -math.MaxFloat64
-		var bestReset int64 = math.MaxInt64
-
+	case types.StrategyFast:
+		seats := make([]fastSeat, len(pool))
 		for i, acc := range pool {
-			ex, rem, earliest := evaluateQuota(acc.QuotaInfo, nowMs)
-			ast := e.accountStats[accountKey(u.ID, acc.ID)]
-			unhealthy := ast != nil && ast.everRecorded && !ast.healthy
-			ewma := 0.0
-			if ast != nil {
-				ewma = ast.ewmaLatencyMs
+			if ast := e.accountStats[accountKey(u.ID, acc.ID)]; ast != nil {
+				seats[i].ttft = ast.ttftMs
+				seats[i].tps = ast.tps
 			}
-			w := acc.Weight
-			if w <= 0 {
-				w = 1.0
-			}
-			urgency := 0.0
-			if earliest < math.MaxInt64 && rem > 0 {
-				hrs := float64(earliest-nowMs) / float64(time.Hour.Milliseconds())
-				if hrs < 0.1 {
-					hrs = 0.1
-				}
-				urgency = 25.0 / (1.0 + hrs/6.0)
-			}
-			score := rem*100.0 + urgency + math.Min(w, 10.0)*2.0 - math.Min(ewma/200.0, 20.0)
-
-			better := false
-			if i == 0 {
-				better = true
-			} else if ex != bestExhausted {
-				better = !ex
-			} else if unhealthy != bestUnhealthy {
-				better = !unhealthy
-			} else if math.Abs(score-bestScore) > 1e-6 {
-				better = score > bestScore
-			} else if earliest != bestReset {
-				better = earliest < bestReset
-			}
-
-			if better {
-				bestIdx = i
-				bestExhausted = ex
-				bestUnhealthy = unhealthy
-				bestScore = score
-				bestReset = earliest
-			}
+			seats[i].spent = quotaMetrics(acc.QuotaInfo, nowMs).tier == 2
 		}
-		return pool[bestIdx].ID, true
+		var st *fastProbeState
+		if advance {
+			st = e.accountProbe[u.ID]
+			if st == nil {
+				st = &fastProbeState{}
+				e.accountProbe[u.ID] = st
+			}
+		} else {
+			st = e.accountProbe[u.ID]
+		}
+		order := fastOrder(seats, st)
+		return pool[order[0]].ID, true
+
+	case types.StrategySmart:
+		metrics := make([]smartMetrics, len(pool))
+		for i, acc := range pool {
+			metrics[i] = quotaMetrics(acc.QuotaInfo, nowMs)
+		}
+		order := smartOrder(metrics)
+		return pool[order[0]].ID, true
 
 	default:
 		return pool[0].ID, true
@@ -1118,29 +1038,30 @@ func (e *Engine) Report(attempt types.Attempt) {
 
 	switch attempt.Outcome {
 	case types.OutcomeOK:
-		st.recordSuccess(attempt.LatencyMs)
+		st.recordSuccess(attempt.LatencyMs, 0, attempt.Tokens.Output)
 		if ast != nil {
-			ast.recordSuccess(attempt.LatencyMs)
+			ast.recordSuccess(attempt.LatencyMs, 0, attempt.Tokens.Output)
 		}
-	case types.OutcomeCooldown:
-		cdUntil := nowMs + int64(cooldownSec)*1000
+	case types.OutcomeCooldown, types.OutcomeFailover:
 		errMsg := attempt.Error
 		if errMsg == "" && attempt.Status > 0 {
 			errMsg = fmt.Sprintf("HTTP %d", attempt.Status)
 		}
-		st.recordFailure(attempt.LatencyMs, errMsg, cdUntil)
-		if ast != nil {
-			ast.recordFailure(attempt.LatencyMs, errMsg, cdUntil)
+		// A cooldown is always a rest; a failover only rests on statuses that are about the
+		// upstream (no response / timeout / rate limit / server error), as before.
+		shouldRest := attempt.Outcome == types.OutcomeCooldown
+		if attempt.Outcome == types.OutcomeFailover {
+			shouldRest = attempt.Status == 0 || attempt.Status == 408 || attempt.Status == 429 || attempt.Status >= 500
 		}
-	case types.OutcomeFailover:
-		errMsg := attempt.Error
-		if errMsg == "" && attempt.Status > 0 {
-			errMsg = fmt.Sprintf("HTTP %d", attempt.Status)
-		}
-		// If HTTP 429 or 5xx/timeout, apply passive cooldown automatically as well.
 		var cdUntil int64
-		if attempt.Status == 0 || attempt.Status == 408 || attempt.Status == 429 || attempt.Status >= 500 {
-			cdUntil = nowMs + int64(cooldownSec)*1000
+		if shouldRest {
+			durMs, reason, newCount := restDuration(attempt, cooldownSec, st.failCount, st.lastFailAt, nowMs)
+			cdUntil = nowMs + durMs
+			st.restReason, st.failCount, st.lastFailAt = reason, newCount, nowMs
+			if ast != nil {
+				_, _, acctCount := restDuration(attempt, cooldownSec, ast.failCount, ast.lastFailAt, nowMs)
+				ast.restReason, ast.failCount, ast.lastFailAt = reason, acctCount, nowMs
+			}
 		}
 		st.recordFailure(attempt.LatencyMs, errMsg, cdUntil)
 		if ast != nil {
@@ -1322,21 +1243,73 @@ func accountKey(upstreamID, accountID string) string {
 	return upstreamID + "#" + accountID
 }
 
+// Sticky modes beyond the shared types constants (Magpie Group.Affinity adds auto and strict).
+const (
+	stickyAutoMode   types.StickyMode = "auto"
+	stickyStrictMode types.StickyMode = "strict"
+)
+
+func stickyModeIsStrict(g *types.RouteGroup) bool {
+	return g != nil && g.Sticky == stickyStrictMode
+}
+
 func buildStickyCacheKey(g *types.RouteGroup, req *types.Request) string {
 	if g == nil || req == nil || len(req.Metadata) == 0 {
 		return ""
 	}
+	sid := strings.TrimSpace(req.Metadata[types.MetadataSession])
+	tid := strings.TrimSpace(req.Metadata[types.MetadataTurn])
 	switch g.Sticky {
 	case types.StickySession:
-		if sid := strings.TrimSpace(req.Metadata[types.MetadataSession]); sid != "" {
+		if sid != "" {
 			return "group:" + g.ID + ":session:" + sid
 		}
 	case types.StickyTurn:
-		if tid := strings.TrimSpace(req.Metadata[types.MetadataTurn]); tid != "" {
+		if tid != "" {
+			return "group:" + g.ID + ":turn:" + tid
+		}
+	case stickyAutoMode:
+		// Within a turn keep the member; across turns keep the session (cache-driven sticky needs
+		// cache tokens, which the router does not observe here, so auto behaves as session+turn).
+		if tid != "" {
+			return "group:" + g.ID + ":turn:" + tid
+		}
+		if sid != "" {
+			return "group:" + g.ID + ":session:" + sid
+		}
+	case stickyStrictMode:
+		if sid != "" {
+			return "group:" + g.ID + ":session:" + sid
+		}
+		if tid != "" {
 			return "group:" + g.ID + ":turn:" + tid
 		}
 	}
 	return ""
+}
+
+// ruleTurnKey is the cache key that holds a group's prefer-rule decision for one user turn, or ""
+// when the request carries no turn id.
+func ruleTurnKey(g *types.RouteGroup, req *types.Request) string {
+	if g == nil || req == nil || len(req.Metadata) == 0 {
+		return ""
+	}
+	tid := strings.TrimSpace(req.Metadata[types.MetadataTurn])
+	if tid == "" {
+		return ""
+	}
+	return "rule:" + g.ID + ":turn:" + tid
+}
+
+const ruleHoldSep = "\x00"
+
+func joinRuleHold(ruleID, target string) string { return ruleID + ruleHoldSep + target }
+
+func splitRuleHold(v string) (ruleID, target string) {
+	if i := strings.Index(v, ruleHoldSep); i >= 0 {
+		return v[:i], v[i+1:]
+	}
+	return "", v
 }
 
 func conversationKeyForRotate(req *types.Request) string {
