@@ -296,14 +296,22 @@ func TestAllFiveRoutingStrategies(t *testing.T) {
 		t.Fatalf("expected rotate strategy to switch targets on new conversation, got %s twice", dRot1.Candidates[0].Target)
 	}
 
-	// 3. FAST: initially explores unmeasured, then picks lower EWMA latency
+	// 3. FAST: measured-but-faster wins; an unmeasured member is probed once every 5 requests
+	// (Magpie fastest.go ProbeEvery=5).
 	eng.Report(types.Attempt{Target: "up-a/m1", UpstreamID: "up-a", LatencyMs: 900, Outcome: types.OutcomeOK, At: nowMs})
-	// up-b/m1 is still unmeasured -> exploration places up-b/m1 first on exploration tick (call 0)
-	dFastExplore, _ := eng.Route(ctx, &types.Request{ID: "f-0", Model: "group/g-fast"}, nil)
-	if dFastExplore.Candidates[0].Target != "up-b/m1" {
-		t.Fatalf("expected fast strategy to explore unmeasured up-b/m1, got %s", dFastExplore.Candidates[0].Target)
+	// With up-a measured and up-b unmeasured, the measured one leads on non-probe requests.
+	for i := 0; i < 4; i++ {
+		d, _ := eng.Route(ctx, &types.Request{ID: fmt.Sprintf("f-pre-%d", i), Model: "group/g-fast"}, nil)
+		if d.Candidates[0].Target != "up-a/m1" {
+			t.Fatalf("non-probe request %d expected measured up-a/m1 first, got %s", i, d.Candidates[0].Target)
+		}
 	}
-	// Now measure up-b/m1 at 120ms (much faster than up-a's 900ms)
+	// The 5th request is a probe: it gives the unmeasured up-b/m1 the front.
+	dProbe, _ := eng.Route(ctx, &types.Request{ID: "f-probe", Model: "group/g-fast"}, nil)
+	if dProbe.Candidates[0].Target != "up-b/m1" {
+		t.Fatalf("expected probe to promote unmeasured up-b/m1 on the 5th request, got %s", dProbe.Candidates[0].Target)
+	}
+	// Now measure up-b/m1 much faster: it wins on speed.
 	eng.Report(types.Attempt{Target: "up-b/m1", UpstreamID: "up-b", LatencyMs: 120, Outcome: types.OutcomeOK, At: nowMs})
 	dFastWinner, _ := eng.Route(ctx, &types.Request{ID: "f-1", Model: "group/g-fast"}, nil)
 	if dFastWinner.Candidates[0].Target != "up-b/m1" {
