@@ -92,9 +92,54 @@ test('single self-contained page: no network resources, iframe, eval, XHR or Web
     'kettu.openExternal',
     'openExternal',
     'RATE_MAX_PER_WINDOW',
+    '__kgNoop',
+    '__kgNavGuard',
   ]) {
     assert.ok(js.includes(marker), 'bundle missing runtime marker: ' + marker)
   }
+})
+
+test('navigation guard: location calls neutralised, history pure no-op, guard before core scripts', () => {
+  const open = html.indexOf('<script>')
+  const close = html.lastIndexOf('</script>')
+  const js = html.slice(open + '<script>'.length, close)
+
+  // Kettu stops a plugin page on any navigation: no built script may call
+  // location.reload()/replace()/assign() (or assign location.href).
+  for (const call of ['location.reload(', 'location.replace(', 'location.assign(']) {
+    assert.equal(js.includes(call), false, 'bundle still contains ' + call)
+  }
+  assert.doesNotMatch(js, /location\s*\.\s*(?:reload|replace|assign)\s*\(/, 'bundle calls a location navigation method')
+  assert.doesNotMatch(js, /\blocation\.href\s*=(?!=)/, 'bundle assigns location.href')
+
+  // The guard runs first, before the core scripts inside the app factory,
+  // and defines window.__kgNoop before any rewritten call uses it.
+  const guardAt = js.indexOf('__kgNavGuard')
+  const appAt = js.indexOf('window.__kgApp')
+  const callAt = js.search(/__kgNoop\s*\(/)
+  assert.ok(guardAt >= 0, 'guard script marker missing')
+  assert.ok(appAt > guardAt, 'guard script must be emitted before the core scripts')
+  assert.ok(callAt > guardAt, 'window.__kgNoop must be defined before rewritten navigation calls')
+  assert.ok(js.includes('__kgNoop'), 'bundle missing window.__kgNoop')
+  assert.ok(js.includes('a[href]'), 'bundle missing anchor click guard')
+  const clickAt = js.indexOf('addEventListener("click"')
+  assert.ok(clickAt > guardAt && clickAt < appAt, 'anchor click guard must be installed before the core scripts')
+
+  // The bridge's history wrappers are pure no-ops: the source must not
+  // bind or call the real History methods.
+  const bridgeSrc = fs.readFileSync(path.join(repo, 'ui/runtime/bridge.js'), 'utf8')
+  for (const name of ['replaceState', 'pushState']) {
+    const m = new RegExp(`W\\.history\\.${name}\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{([^}]*)\\}`).exec(bridgeSrc)
+    assert.ok(m, `history.${name} wrapper missing from bridge.js`)
+    assert.doesNotMatch(m[1], /\b(?:apply|call|bind)\s*\(/, `history.${name} wrapper must not invoke a real history method`)
+    assert.doesNotMatch(m[1], /\breplaceState\s*\(|\bpushState\s*\(/, `history.${name} wrapper must not call a real history method`)
+  }
+  assert.doesNotMatch(bridgeSrc, /realReplace|realPush/, 'old real history method bindings must be gone')
+
+  // The guard source defines the no-op and the capture-phase anchor listener.
+  const guardSrc = fs.readFileSync(path.join(repo, 'ui/runtime/guard.js'), 'utf8')
+  assert.match(guardSrc, /W\.__kgNoop\s*=\s*noop/)
+  assert.match(guardSrc, /addEventListener\(\s*['"]click['"]\s*,\s*onClick\s*,\s*true\s*\)/)
 })
 
 test('nav shell: three groups and exactly seven data-view pages in order', () => {
@@ -130,6 +175,7 @@ test('port source declares commit, nav, limit and build option flags', async () 
   assert.deepEqual(cfg.NAV_VIEWS, ['providers', 'routing', 'groups', 'gateway', 'usage', 'masking', 'plugins'])
   assert.equal(cfg.ASSETS_SUBDIR, 'internal/gui/assets')
   assert.deepEqual(cfg.RUNTIME_FILES, {
+    guard: 'ui/runtime/guard.js',
     bridge: 'ui/runtime/bridge.js',
     relocate: 'ui/runtime/relocate.js',
     boot: 'ui/runtime/boot.js',
@@ -179,6 +225,7 @@ test('runtime and adaptation sources are present alongside the build script', ()
   for (const rel of [
     'scripts/ui-port.mjs',
     'ui/port.config.mjs',
+    'ui/runtime/guard.js',
     'ui/runtime/bridge.js',
     'ui/runtime/relocate.js',
     'ui/runtime/boot.js',

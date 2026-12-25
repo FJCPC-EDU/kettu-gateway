@@ -97,6 +97,7 @@ export const STUB_FUNCTIONS = [
 ]
 
 export const RUNTIME_FILES = {
+  guard: 'ui/runtime/guard.js',
   bridge: 'ui/runtime/bridge.js',
   relocate: 'ui/runtime/relocate.js',
   appHelpers: 'ui/runtime/app-helpers.js',

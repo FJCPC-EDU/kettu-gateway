@@ -15,7 +15,8 @@ iframe、没有 `localStorage`/`cookie` 原生访问、没有 `eval`/`new Functi
 | 路径 | 作用 |
 |---|---|
 | `ui/port.config.mjs` | 移植清单：上游 commit、核心脚本/懒模块入口、导航三组七页、排除列表、样式与 runtime 文件、5 MB 上限 |
-| `ui/runtime/bridge.js` | 页面运行时：`window.kettu` 桥、`fetch` shim（`http.request` + `http.chunk`）、限流队列、host 事件节流/隐藏页延迟、`localStorage` 内存 shim + uiState 白名单、图标、外链、主题/语言、Trusted Types、mock host 与 golden 夹具 |
+| `ui/runtime/guard.js` | 导航守卫（最先执行）：`window.__kgNoop`、运行时中和 `Location.reload/replace/assign`、捕获阶段拦截 `a[href]` 点击 |
+| `ui/runtime/bridge.js` | 页面运行时：`window.kettu` 桥、`fetch` shim（`http.request` + `http.chunk`）、限流队列、host 事件节流/隐藏页延迟、`localStorage` 内存 shim + uiState 白名单、图标、外链、主题/语言、Trusted Types、mock host 与 golden 夹具；`history.replaceState/pushState` 为纯 no-op |
 | `ui/runtime/relocate.js` | 把 Settings 的网关网络设置与脱敏隐私设置搬进 Gateway / Masking 页面（`#kgGatewaySettings` / `#kgMaskSettings`），隐藏被移除的页面 |
 | `ui/runtime/boot.js` | 启动顺序：`bridge.ready()`（uiState 水合）→ `__kgApp()` → `__kgRelocate()` → 导出 `window.*` → 上游 `start.js` |
 | `ui/runtime/app-helpers.js` | 注入 `__kgApp` 的辅助函数：图标走 bridge、`__kgRedirectView` 把已移除页面重定向到嵌入宿主 |
@@ -79,6 +80,13 @@ terser（约 4.26 MB，余量约 737 KB）；`--minify esbuild` 也可用（约 
   agents-only 懒模块、`tray*.js`。对应顶层函数以 no-op 桩补位（`libWay`
   返回 `[]`）。
 - **core 补丁**（`patchCore`）：
+  - 导航中和（`rewriteImports`，覆盖 core 脚本与懒模块）：所有
+    `location.reload()` / `location.replace(...)` / `location.assign(...)`
+    改写成 `window.__kgNoop(...)`（返回 `undefined`）；`window.__kgNoop`
+    由最先执行的 `ui/runtime/guard.js` 定义。Kettu 会把插件页的任何导航/
+    重载当作越界并停止页面，`history.replaceState`/`pushState` 在
+    `bridge.js` 中是纯 no-op（不改 URL、不调用真实方法），导航状态仍存
+    uiState（`magpie.lastView` / `magpie.nav`）。
   - `plugins/gateway/client.js`：`prefs` 在 app.js 之前读取时改走
     `window.prefs`（上游是 `#prefs` named property，此处避免 TDZ）。
   - `app.js`：去掉 `NAV_SUBS.library`（`#view-library` 不存在）。
@@ -244,7 +252,11 @@ window.kettu = {
 `window.open` 被替换为 `openExternal(url,'open')`（返回 `null`，不导航）；
 `/api/open` 表单统一走同一路径；拒绝 `javascript:`、`data:`、`file:`。上游
 `<a href="https://...">`（插件写插件、npm/GitHub/Homepage 等）自带
-`preventDefault()` + `api("open")`，不会触发页面导航。
+`preventDefault()` + `api("open")`，不会触发页面导航。`guard.js` 还在捕获
+阶段拦截所有 `a[href]` 点击并 `preventDefault()`：无自有 `onclick` 的
+http(s) 外链走 `bridge.openExternal`，`#` 锚点及其它 scheme 只阻止默认；
+`button`、`summary`、`label` 与表单控件不拦截（带自有 `onclick` 的链接不
+重复打开）。
 
 ### 主题 / 语言 / Trusted Types
 
@@ -291,9 +303,10 @@ window.kettu = {
 
 ```bash
 cd plugin
-node --test test/ui-port.test.mjs     # 静态门禁：体积、单文件、无 iframe/eval/XHR、导航结构、夹具
-node --test test/ui-bridge.test.mjs   # bridge 运行时（纯 vm + 假宿主，无需 jsdom）
-node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、内嵌设置、隐藏写入、切页
+node --test test/ui-port.test.mjs     # 静态门禁：体积、单文件、无 iframe/eval/XHR、导航结构、导航守卫、夹具
+node --test test/ui-bridge.test.mjs   # bridge 运行时（纯 vm + 假宿主，无需 jsdom；含 history 纯 no-op）
+node --test test/ui-guard.test.mjs    # guard.js 单元测试：Location 中和、a[href] 捕获拦截、控件不拦截
+node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、内嵌设置、隐藏写入、切页、URL 不变
 ```
 
 - **`ui-port.test.mjs`**：`plugin/sh.kettu/ui/**` 只有 `index.html` 且
@@ -323,7 +336,14 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
   `data:`/`blob:`；在 Providers 与 Gateway 上触发
   `state`/`usage`/`plugin.install` 时隐藏页面（含 `#view-agents`、
   `#view-settings`）零 MutationObserver 记录；空闲 1.6 s 零写入；隐藏文档
-  零写入且可见后补发一次；打开/关闭供应商编辑弹窗无错误。
+  零写入且可见后补发一次；打开/关闭供应商编辑弹窗无错误；守卫已安装且
+  `history.replaceState/pushState` 不改变页面 URL。
+- **导航守卫回归**：`ui-port.test.mjs` 断言产物不含 `location.reload(` /
+  `location.replace(` / `location.assign(` 与 `location.href =`；守卫
+  marker 与 `window.__kgNoop` 定义出现在 `window.__kgApp`（core 脚本）之前；
+  `bridge.js` 的 `history.replaceState/pushState` 包装体不调用真实方法；
+  `ui-guard.test.mjs` 断言外链走 `openExternal`、`#`/其它 scheme 仅
+  `preventDefault`、带自有 `onclick` 的链接不重复打开、控件不被拦截。
 
 ## 与上游 DOM 的差异
 
@@ -363,9 +383,12 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
    `<span class="mask">` 的 `--i` 改为 `data:`/`blob:`（由
    `__kgSetIcon` / `__kgMaskSpan` 写入）；DOM 结构仍是 `<img>` /
    `<span class="mask">`，首次绘制为内联占位 SVG，bridge 返回后替换。
-6. **外链**：`<a href="https://...">` 的 `href` 属性仍保留（帮助/hover 显示），
-   点击由原有 `onclick` 的 `preventDefault()` + `api("open")` 接管；
-   `location.href = SPONSOR_MAIL` 分支改成 `api("open")`（不触发导航）。
+6. **外链与导航**：`<a href="https://...">` 的 `href` 属性仍保留（帮助/hover
+   显示），点击由原有 `onclick` 的 `preventDefault()` + `api("open")` 接管，
+   并由 `guard.js` 在捕获阶段兜底 `preventDefault()`（无自有 `onclick` 的
+   http(s) 外链走 `openExternal`）；`location.href = SPONSOR_MAIL` 分支改成
+   `api("open")`（不触发导航）；`location.reload/replace/assign` 统一改写成
+   `window.__kgNoop(...)`，`history.replaceState/pushState` 为纯 no-op。
 7. **状态/错误呈现**：无 `window.kettu` 时为 mock 模式；有宿主时失败请求以
    HTTP 502 进入上游错误处理；启动失败时 `#kgBootError` 显示
    `Kettu Gateway UI failed to start: ...`（仅在 boot 抛错时出现，正常启动不
@@ -379,11 +402,11 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
 最近一次生产构建（terser，上游 `4a359a7`）：
 
 ```text
-output plugin/sh.kettu/ui/index.html   4,262,938 bytes
+output plugin/sh.kettu/ui/index.html   4,263,740 bytes
   shell html   56,076 B
   css         655,320 B (7 files)
-  js        3,551,227 B (28 core scripts, 191 lazy modules, 20 excluded)
-  dir total  4,262,938 B / limit 5,000,000 B   (737,062 B headroom)
+  js        3,552,029 B (28 core scripts, 191 lazy modules, 20 excluded)
+  dir total  4,263,740 B / limit 5,000,000 B   (736,260 B headroom)
 ```
 
 （精确数值以 `node scripts/ui-port.mjs <upstream>` 末尾输出与
