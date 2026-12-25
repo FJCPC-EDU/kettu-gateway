@@ -1,0 +1,83 @@
+/* Kettu theme bridge.
+ *
+ * The page gets Kettu's CSS custom properties on :root (--bg-app,
+ * --bg-surface, --text-primary, --primary-from, …) and never loads Kettu's
+ * own stylesheet. Map Magpie's palette variables to them; when a token is
+ * absent (a plain browser, the mock preview), fall back to Magpie's own
+ * light/dark values.
+ */
+:root,
+:root[data-theme="light"] {
+  --bg: var(--bg-app, #f4f4f6);
+  --card: var(--bg-surface, #ffffff);
+  --card-2: var(--bg-surface-2, var(--bg-elevated, #f9f9fb));
+  --pill: var(--bg-elevated, var(--bg-surface-2, #f1f1f4));
+  --pill-hover: var(--bg-hover, #e9e9ee);
+  --seg-track: var(--bg-elevated, #e6e6eb);
+  --seg-thumb: var(--bg-surface, var(--card));
+  --line: var(--border-color, var(--border, #e3e3e8));
+  --line-2: var(--border-subtle, #ececf0);
+  --fg: var(--text-primary, #1c1c21);
+  --fg-2: var(--text-secondary, #4b4b53);
+  --muted: var(--text-muted, var(--text-secondary, #68686f));
+  --faint: var(--text-tertiary, var(--text-muted, #6e6e76));
+  --ctl-fg: var(--text-secondary, #63636b);
+  --accent: var(--primary-from, #4f46e5);
+  --accent-soft: var(--primary-soft, #eeedfd);
+  --accent-fg: var(--text-on-primary, #ffffff);
+  --sel: var(--primary-soft, #ecebfb);
+  --green: var(--success, #189a58);
+  --red: var(--danger, #c13232);
+  --amber: var(--warning, #b45309);
+  --pop-bg: var(--bg-surface, rgba(255, 255, 255, 0.94));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--bg-app, #1a1a1e);
+    --card: var(--bg-surface, #232327);
+    --card-2: var(--bg-surface-2, var(--bg-elevated, #1f1f23));
+    --pill: var(--bg-elevated, var(--bg-surface-2, #2d2d33));
+    --pill-hover: var(--bg-hover, #36363d);
+    --seg-track: var(--bg-elevated, rgba(255, 255, 255, 0.035));
+    --seg-thumb: var(--bg-surface, rgba(255, 255, 255, 0.15));
+    --line: var(--border-color, var(--border, #333339));
+    --line-2: var(--border-subtle, #2c2c32);
+    --fg: var(--text-primary, #ededf1);
+    --fg-2: var(--text-secondary, #b9b9c1);
+    --muted: var(--text-muted, var(--text-secondary, #9c9ca6));
+    --faint: var(--text-tertiary, var(--text-muted, #90909a));
+    --ctl-fg: var(--text-secondary, #a1a1aa);
+    --accent: var(--primary-from, #a5b4fc);
+    --accent-soft: var(--primary-soft, #2b2c47);
+    --accent-fg: var(--text-on-primary, #14142a);
+    --sel: var(--primary-soft, #33345a);
+    --green: var(--success, #6fd99b);
+    --red: var(--danger, #f28b82);
+    --amber: var(--warning, #f2b544);
+    --pop-bg: var(--bg-surface, rgba(38, 38, 43, 0.96));
+  }
+}
+:root[data-theme="dark"] {
+  --bg: var(--bg-app, #1a1a1e);
+  --card: var(--bg-surface, #232327);
+  --card-2: var(--bg-surface-2, var(--bg-elevated, #1f1f23));
+  --pill: var(--bg-elevated, var(--bg-surface-2, #2d2d33));
+  --pill-hover: var(--bg-hover, #36363d);
+  --seg-track: var(--bg-elevated, rgba(255, 255, 255, 0.035));
+  --seg-thumb: var(--bg-surface, rgba(255, 255, 255, 0.15));
+  --line: var(--border-color, var(--border, #333339));
+  --line-2: var(--border-subtle, #2c2c32);
+  --fg: var(--text-primary, #ededf1);
+  --fg-2: var(--text-secondary, #b9b9c1);
+  --muted: var(--text-muted, var(--text-secondary, #9c9ca6));
+  --faint: var(--text-tertiary, var(--text-muted, #90909a));
+  --ctl-fg: var(--text-secondary, #a1a1aa);
+  --accent: var(--primary-from, #a5b4fc);
+  --accent-soft: var(--primary-soft, #2b2c47);
+  --accent-fg: var(--text-on-primary, #14142a);
+  --sel: var(--primary-soft, #33345a);
+  --green: var(--success, #6fd99b);
+  --red: var(--danger, #f28b82);
+  --amber: var(--warning, #f2b544);
+  --pop-bg: var(--bg-surface, rgba(38, 38, 43, 0.96));
+}
