@@ -85,6 +85,45 @@ function normalizeError(err, fallbackCode) {
   return makeRpcError(typeof fallbackCode === 'number' ? fallbackCode : -32000, msg)
 }
 
+// UTF-8 byte length of a JS string (Unicode scalar values; lone surrogates
+// count as the 3-byte U+FFFD that JSON / UTF-8 encoders emit).
+function utf8ByteLength(str) {
+  if (typeof str !== 'string') str = String(str)
+  var total = 0
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i)
+    if (c < 0x80) {
+      total += 1
+    } else if (c < 0x800) {
+      total += 2
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      var next = str.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        total += 4
+        i++
+      } else {
+        total += 3
+      }
+    } else {
+      total += 3
+    }
+  }
+  return total
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function copyOwn(dst, src) {
+  if (!src || typeof src !== 'object') return dst
+  var keys = Object.keys(src)
+  for (var i = 0; i < keys.length; i++) {
+    dst[keys[i]] = src[keys[i]]
+  }
+  return dst
+}
+
 module.exports = {
   isZh: isZh,
   t: t,
@@ -94,4 +133,7 @@ module.exports = {
   formatStatusLine: formatStatusLine,
   makeRpcError: makeRpcError,
   normalizeError: normalizeError,
+  utf8ByteLength: utf8ByteLength,
+  isPlainObject: isPlainObject,
+  copyOwn: copyOwn,
 }

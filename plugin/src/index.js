@@ -4,38 +4,51 @@ var utils = require('./utils')
 var rpcMod = require('./rpc-client')
 var hostMod = require('./host-bridge')
 var viewsMod = require('./views')
+var chunkMod = require('./chunk')
+var bridgeMod = require('./bridge')
+var eventQueueMod = require('./event-queue')
 
-var GATEWAY_EVENT_MAP = {
-  'event.gateway.state': 'gateway.state',
-  'event.log.entry': 'log.entry',
-  'event.oauth.completed': 'oauth.completed',
+var MAX_PAGE_MESSAGE_BYTES = 1024 * 1024 - 4096
+
+// Native event notifications (Go bridge contract v1) mapped to page events.
+var EVENT_MAP = {
+  'event.state': 'state',
+  'event.gateway.state': 'state',
+  'event.usage': 'usage',
+  'event.plugin.install': 'plugin.install',
+  'event.migration.done': 'migration.done',
 }
 
+// Page method -> native JSON-RPC method. Aliases are accepted so both the
+// new page names (kettu.exportInfo / bridge.exportInfo) and the bare names
+// used by bridge envelopes keep working.
 var FORWARDED_METHODS = {
-  'gateway.status': true,
-  'gateway.updateServer': true,
-  'upstreams.list': true,
-  'upstreams.presets': true,
-  'upstreams.save': true,
-  'upstreams.delete': true,
-  'upstreams.test': true,
-  'upstreams.fetchModels': true,
-  'upstreams.fetchIcon': true,
-  'oauth.start': true,
-  'oauth.poll': true,
-  'oauth.status': true,
-  'oauth.cancel': true,
-  'oauth.discoverLocal': true,
-  'groups.list': true,
-  'groups.save': true,
-  'groups.delete': true,
-  'keys.list': true,
-  'keys.create': true,
-  'keys.update': true,
-  'keys.revoke': true,
-  'logs.recent': true,
-  'stats.summary': true,
-  'kettu.exportInfo': true,
+  'http.request': 'http.request',
+  'http.chunk': 'http.chunk',
+  'bridge.exportInfo': 'bridge.exportInfo',
+  'kettu.exportInfo': 'bridge.exportInfo',
+  exportInfo: 'bridge.exportInfo',
+  'bridge.loopbackKey': 'bridge.loopbackKey',
+  'kettu.loopbackKey': 'bridge.loopbackKey',
+  loopbackKey: 'bridge.loopbackKey',
+  'bridge.uiState.get': 'bridge.uiState.get',
+  'uiState.get': 'bridge.uiState.get',
+  'bridge.uiState.set': 'bridge.uiState.set',
+  'uiState.set': 'bridge.uiState.set',
+  'bridge.icon': 'bridge.icon',
+  icon: 'bridge.icon',
+  'bridge.migration': 'bridge.migration',
+  migration: 'bridge.migration',
+  'gateway.status': 'gateway.status',
+}
+
+var LOCAL_METHODS = {
+  'kettu.importProvidersDraft': 'importProvidersDraft',
+  importProvidersDraft: 'importProvidersDraft',
+  'kettu.syncRegisteredProvider': 'syncRegisteredProvider',
+  syncRegisteredProvider: 'syncRegisteredProvider',
+  'kettu.openExternal': 'openExternal',
+  openExternal: 'openExternal',
 }
 
 function init(kettuApi) {
@@ -46,6 +59,7 @@ function init(kettuApi) {
     baseUrl: 'http://127.0.0.1:18425',
     lanEnabled: false,
     lanAddresses: [],
+    lanUrls: [],
     modelCount: 0,
     models: [],
   }
@@ -67,9 +81,31 @@ function init(kettuApi) {
     })
   }
 
-  function broadcastToConsole(message) {
-    return kettuApi.call('ui.postMessage', message, { view: 'console' }).catch(function () {
+  function messageBytes(message) {
+    try {
+      return utils.utf8ByteLength(JSON.stringify(message))
+    } catch (e) {
+      return -1
+    }
+  }
+
+  function sendPageMessage(target, message) {
+    var bytes = messageBytes(message)
+    if (bytes < 0 || bytes > MAX_PAGE_MESSAGE_BYTES) return Promise.resolve(0)
+    return kettuApi.call('ui.postMessage', message, target).catch(function () {
       return 0
+    })
+  }
+
+  function broadcastToConsole(message) {
+    return sendPageMessage({ view: 'console' }, message)
+  }
+
+  function broadcastEvent(name, data) {
+    return broadcastToConsole({
+      type: 'event',
+      event: name,
+      data: data !== undefined ? data : null,
     })
   }
 
@@ -79,29 +115,29 @@ function init(kettuApi) {
     })
   }
 
+  var eventQueue = eventQueueMod.createEventQueue(function (name, data) {
+    broadcastEvent(name, data)
+  })
+
   var hostBridge = null
 
   var rpcClient = rpcMod.createRpcClient(kettuApi, {
     onEvent: function (method, params) {
-      var uiEvent = GATEWAY_EVENT_MAP[method]
-      if (!uiEvent) return
-
-      if (method === 'event.gateway.state' && params && typeof params === 'object') {
-        latestState = params
-        rpcClient.setRunning(!!params.running)
-        updateStatusBar()
-        updateSidebarBadge(null)
-        refreshDeclarativeViews()
-        if (hostBridge && params.running) {
-          hostBridge.autoSyncIfEnabled(currentLocale)
+      if (method === 'event.state' || method === 'event.gateway.state') {
+        if (params && typeof params === 'object') {
+          latestState = params
+          rpcClient.setRunning(!!params.running)
+          updateStatusBar()
+          updateSidebarBadge(params.running ? null : true)
+          refreshDeclarativeViews()
+          if (hostBridge && params.running) {
+            hostBridge.autoSyncIfEnabled(currentLocale)
+          }
         }
       }
-
-      broadcastToConsole({
-        type: 'event',
-        event: uiEvent,
-        data: params !== undefined ? params : null,
-      })
+      var uiEvent = EVENT_MAP[method]
+      if (!uiEvent) return
+      eventQueue.enqueue(uiEvent, params !== undefined ? params : null)
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
@@ -111,6 +147,7 @@ function init(kettuApi) {
         baseUrl: latestState && latestState.baseUrl ? latestState.baseUrl : 'http://127.0.0.1:18425',
         lanEnabled: !!(latestState && latestState.lanEnabled),
         lanAddresses: latestState && Array.isArray(latestState.lanAddresses) ? latestState.lanAddresses : [],
+        lanUrls: latestState && Array.isArray(latestState.lanUrls) ? latestState.lanUrls : [],
         modelCount: latestState && typeof latestState.modelCount === 'number' ? latestState.modelCount : 0,
         models: latestState && Array.isArray(latestState.models) ? latestState.models : [],
         exitOutcome: outcome,
@@ -118,14 +155,12 @@ function init(kettuApi) {
       updateStatusBar()
       updateSidebarBadge(outcome === 'restarting' ? null : true)
       refreshDeclarativeViews()
-      broadcastToConsole({
-        type: 'event',
-        event: 'gateway.state',
-        data: latestState,
-      })
+      eventQueue.enqueue('state', latestState)
     },
   })
 
+  var chunkBridge = chunkMod.createChunkBridge(rpcClient)
+  var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
   function refreshGatewayStatus() {
@@ -145,22 +180,41 @@ function init(kettuApi) {
   }
 
   function dispatchRpc(method, params, reqId, locale) {
-    if (method === 'kettu.importProvidersDraft') {
+    var local = LOCAL_METHODS[method]
+    if (local === 'importProvidersDraft') {
       return hostBridge.importProvidersDraft()
     }
-    if (method === 'kettu.syncRegisteredProvider') {
+    if (local === 'syncRegisteredProvider') {
       return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale })
     }
-    if (method === 'kettu.openExternal') {
+    if (local === 'openExternal') {
       return hostBridge.openExternal(params || {}, locale)
     }
-    if (FORWARDED_METHODS[method]) {
-      return rpcClient.call(method, params !== undefined ? params : {}, reqId).then(function (res) {
-        if ((method === 'gateway.status' || method === 'gateway.updateServer') && res && typeof res === 'object') {
-          latestState = res
+
+    var nativeMethod = FORWARDED_METHODS[method]
+    if (!nativeMethod) {
+      return Promise.reject(
+        utils.makeRpcError(-32601, utils.t(locale, 'Unknown RPC method: ' + method, '未知的 RPC 方法：' + method), {
+          method: method,
+        }),
+      )
+    }
+    if (nativeMethod === 'http.request') return bridgeApi.requestHttp(params, reqId, locale)
+    if (nativeMethod === 'http.chunk') return bridgeApi.requestChunk(params, reqId, locale)
+    if (nativeMethod === 'bridge.exportInfo') return bridgeApi.exportInfo(params, reqId, locale)
+    if (nativeMethod === 'bridge.loopbackKey') return bridgeApi.loopbackKey(params, reqId, locale)
+    if (nativeMethod === 'bridge.uiState.get') return bridgeApi.uiStateGet(params, reqId, locale)
+    if (nativeMethod === 'bridge.uiState.set') return bridgeApi.uiStateSet(params, reqId, locale)
+    if (nativeMethod === 'bridge.icon') return bridgeApi.icon(params, reqId, locale)
+    if (nativeMethod === 'bridge.migration') return bridgeApi.migration(params, reqId, locale)
+    if (nativeMethod === 'gateway.status') {
+      return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
+        if (st && typeof st === 'object') {
+          latestState = st
           updateStatusBar()
+          updateSidebarBadge(st.running ? null : true)
         }
-        return res
+        return st
       })
     }
     return Promise.reject(
@@ -168,6 +222,23 @@ function init(kettuApi) {
         method: method,
       }),
     )
+  }
+
+  function deliverReply(target, replyType, message) {
+    var bytes = messageBytes(message)
+    if (bytes < 0 || bytes > MAX_PAGE_MESSAGE_BYTES) {
+      var errorData = { limit: MAX_PAGE_MESSAGE_BYTES }
+      if (bytes >= 0) errorData.bytes = bytes
+      message = {
+        type: replyType,
+        reqId: message && message.reqId !== undefined ? message.reqId : '',
+        ok: false,
+        error: utils.makeRpcError(-32000, 'Response exceeds the 1 MB message limit', errorData),
+      }
+    }
+    return kettuApi.call('ui.postMessage', message, target).catch(function () {
+      return 0
+    })
   }
 
   // Register listeners synchronously on load
@@ -203,6 +274,10 @@ function init(kettuApi) {
       if (rpcClient.isRunning()) {
         hostBridge.autoSyncIfEnabled(currentLocale)
       }
+      return
+    }
+    if (payload.key === 'autoSyncProvider' && payload.value !== false && rpcClient.isRunning()) {
+      hostBridge.autoSyncIfEnabled(currentLocale)
     }
   })
 
@@ -213,13 +288,16 @@ function init(kettuApi) {
   kettuApi.on('ui.message', function (payload) {
     if (!payload || typeof payload !== 'object') return
     var msg = payload.message
-    if (!msg || typeof msg !== 'object' || msg.type !== 'rpc') return
+    if (!msg || typeof msg !== 'object') return
+    var envelope = msg.type === 'bridge' ? 'bridge' : msg.type === 'rpc' ? 'rpc' : ''
+    if (!envelope) return
 
     var reqId = typeof msg.reqId === 'string' ? msg.reqId : ''
     var method = typeof msg.method === 'string' ? msg.method : ''
     var frame = payload.frame
     var locale = typeof payload.locale === 'string' && payload.locale ? payload.locale : currentLocale
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
+    var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
     return Promise.resolve()
       .then(function () {
@@ -229,28 +307,20 @@ function init(kettuApi) {
         return dispatchRpc(method, msg.params, reqId, locale)
       })
       .then(function (result) {
-        return kettuApi.call(
-          'ui.postMessage',
-          {
-            type: 'rpc.result',
-            reqId: reqId,
-            ok: true,
-            result: result !== undefined ? result : null,
-          },
-          target,
-        )
+        return deliverReply(target, replyType, {
+          type: replyType,
+          reqId: reqId,
+          ok: true,
+          result: result !== undefined ? result : null,
+        })
       })
       .catch(function (err) {
-        return kettuApi.call(
-          'ui.postMessage',
-          {
-            type: 'rpc.result',
-            reqId: reqId,
-            ok: false,
-            error: utils.normalizeError(err, -32000),
-          },
-          target,
-        )
+        return deliverReply(target, replyType, {
+          type: replyType,
+          reqId: reqId,
+          ok: false,
+          error: utils.normalizeError(err, -32000),
+        })
       })
   })
 
@@ -378,4 +448,9 @@ if (typeof kettu !== 'undefined') {
 module.exports = {
   init: init,
   FORWARDED_METHODS: FORWARDED_METHODS,
+  EVENT_MAP: EVENT_MAP,
+  LOCAL_METHODS: LOCAL_METHODS,
+  DEFAULT_RPC_TIMEOUT_MS: rpcMod.DEFAULT_RPC_TIMEOUT_MS,
+  HTTP_RPC_TIMEOUT_MS: rpcMod.HTTP_RPC_TIMEOUT_MS,
+  MAX_PAGE_MESSAGE_BYTES: MAX_PAGE_MESSAGE_BYTES,
 }

@@ -48,6 +48,16 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
+  function exportInfo(protocol) {
+    var params = { protocol: protocol }
+    return rpcClient.call('bridge.exportInfo', params).catch(function (err) {
+      if (err && err.code === -32601) {
+        return rpcClient.call('kettu.exportInfo', params)
+      }
+      throw err
+    })
+  }
+
   function syncRegisteredProvider(params, options) {
     var opts = options || {}
     var silent = !!opts.silent
@@ -57,7 +67,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
-    return rpcClient.call('kettu.exportInfo', { protocol: protocol }).then(function (info) {
+    return exportInfo(protocol).then(function (info) {
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
       }

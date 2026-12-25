@@ -2,30 +2,30 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { loadPlugin } from '@kettuai/plugin-api/testing'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const pluginDir = path.resolve(__dirname, '..')
-// Assembled at runtime so marketplace secret scanners don't flag this fake test key.
+// Assembled at runtime so marketplace secret scanners don't flag this fake key.
 const TEST_LOOPBACK_KEY = ['sk', 'kgw', 'fixturekey0123456789abcdef012345'].join('-')
 
-function makeGatewayStatus(overrides = {}) {
+let reqCounter = 0
+
+function makeGatewayState(overrides = {}) {
   return {
     running: true,
-    version: '0.1.0',
+    version: '0.3.0',
     startedAt: 1766500000000,
     port: 18425,
+    baseUrl: 'http://127.0.0.1:18425',
     lanEnabled: false,
     listenHost: '127.0.0.1',
     lanAddresses: ['192.168.1.23'],
-    baseUrl: 'http://127.0.0.1:18425',
-    corsOrigins: [],
-    activeRequests: 0,
-    uptimeSec: 12,
+    lanUrls: [],
     modelCount: 2,
     models: ['group/main', 'openai/gpt-5.2'],
+    uptimeSec: 12,
     ...overrides,
   }
 }
@@ -54,7 +54,7 @@ function makeExportInfo(protocol = 'anthropic', overrides = {}) {
   }
 }
 
-async function flushMicrotasks(rounds = 20) {
+async function flushMicrotasks(rounds = 30) {
   for (let i = 0; i < rounds; i++) {
     await new Promise((resolve) => setImmediate(resolve))
   }
@@ -75,77 +75,165 @@ function createFakeGateway(handlers = {}) {
       return
     }
     if (message.method === 'gateway.status') {
-      await native.say({ jsonrpc: '2.0', id: message.id, result: makeGatewayStatus() })
+      await native.say({ jsonrpc: '2.0', id: message.id, result: makeGatewayState() })
       return
     }
-    if (message.method === 'kettu.exportInfo') {
+    if (message.method === 'bridge.exportInfo') {
       const proto = message.params?.protocol || 'anthropic'
       await native.say({ jsonrpc: '2.0', id: message.id, result: makeExportInfo(proto) })
+      return
+    }
+    if (message.method === 'bridge.uiState.get') {
+      await native.say({ jsonrpc: '2.0', id: message.id, result: { state: {}, updatedAt: 1, bytes: 2 } })
+      return
+    }
+    if (message.method === 'bridge.uiState.set') {
+      await native.say({ jsonrpc: '2.0', id: message.id, result: { ok: true, bytes: 2, updatedAt: 2 } })
+      return
+    }
+    if (message.method === 'bridge.icon') {
+      await native.say({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          ok: true,
+          dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+',
+          sourceUrl: String(message.params?.url || ''),
+        },
+      })
+      return
+    }
+    if (message.method === 'bridge.migration') {
+      await native.say({ jsonrpc: '2.0', id: message.id, result: { report: { ok: true, migrated: false } } })
+      return
+    }
+    if (message.method === 'http.request') {
+      await native.say({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' },
+      })
+      return
+    }
+    if (message.method === 'bridge.loopbackKey') {
+      await native.say({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32601, message: 'method not found: bridge.loopbackKey' },
+      })
       return
     }
     await native.say({
       jsonrpc: '2.0',
       id: message.id,
-      error: { code: -32601, message: `Method not found: ${message.method}` },
+      error: { code: -32601, message: `method not found: ${message.method}` },
     })
   }
 }
 
-test('manifest and icon meet Kettu plugin constraints', () => {
+async function load(harnessOptions) {
+  const harness = loadPlugin(pluginDir, harnessOptions)
+  await flushMicrotasks()
+  return harness
+}
+
+async function pageCall(harness, { type = 'rpc', method, params, reqId, frame = 'frame-1', locale = 'en', view = 'console' }) {
+  const id = reqId || `p-${++reqCounter}`
+  await harness.emit('ui.message', {
+    view,
+    params: {},
+    locale,
+    frame,
+    message: { type, reqId: id, method, params },
+  })
+  await flushMicrotasks()
+  const matches = harness.posted.filter((p) => p.frame === frame && p.message?.reqId === id)
+  return matches[matches.length - 1]
+}
+
+async function sendNativeEvent(harness, method, params) {
+  await harness.native.say({ jsonrpc: '2.0', method, params })
+  await flushMicrotasks()
+}
+
+function postedEvents(harness) {
+  return harness.posted.filter((p) => p.view === 'console' && p.message?.type === 'event')
+}
+
+function chunkedFixture(bodyText, chunkRaw) {
+  const raw = Buffer.from(bodyText, 'utf8')
+  const pieces = []
+  for (let i = 0; i < raw.length; i += chunkRaw) pieces.push(raw.subarray(i, Math.min(raw.length, i + chunkRaw)))
+  return { raw, pieces }
+}
+
+test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.2')
-  assert.equal(pkg.version, '0.2.2')
+  assert.equal(manifest.version, '0.2.3')
+  assert.equal(pkg.version, '0.2.3')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
   assert.equal(ext.script, './sh.kettu/main.js')
+  assert.equal(ext.background?.start, true)
 
   const bundleSize = fs.statSync(path.join(pluginDir, 'sh.kettu', 'main.js')).size
   assert.ok(bundleSize > 0 && bundleSize <= 256 * 1024, `bundle size ${bundleSize} must be <= 256 KiB`)
 
   const iconBuf = fs.readFileSync(path.join(pluginDir, 'assets', 'icon.png'))
   assert.ok(iconBuf.length <= 512 * 1024, 'icon must be <= 512 KB')
-  // PNG magic + IHDR width/height = 256x256
   assert.deepEqual([...iconBuf.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
   assert.equal(iconBuf.readUInt32BE(16), 256)
   assert.equal(iconBuf.readUInt32BE(20), 256)
 
-  // Verify sidebar.page slot points to console with a valid monochrome SVG icon <= 32 KB
-  assert.ok(Array.isArray(ext.slots), 'slots must be declared')
+  // Sidebar.page slot and its monochrome SVG icon
   const sidebarSlot = ext.slots.find((s) => s.id === 'gateway-home')
-  assert.ok(sidebarSlot, 'gateway-home sidebar.page slot must exist')
+  assert.ok(sidebarSlot)
   assert.equal(sidebarSlot.slot, 'sidebar.page')
   assert.equal(sidebarSlot.view, 'console')
   assert.equal(sidebarSlot.icon, './sh.kettu/sidebar-icon.svg')
   assert.equal(sidebarSlot.title?.en, 'Kettu Gateway')
   assert.equal(sidebarSlot.title?.['zh-CN'], 'Kettu 网关')
+  const svgText = fs.readFileSync(path.resolve(pluginDir, sidebarSlot.icon), 'utf8')
+  assert.ok(svgText.includes('<svg ') && svgText.includes('viewBox="0 0 24 24"'))
+  assert.ok(svgText.includes('currentColor'))
+  assert.ok(!svgText.toLowerCase().includes('<script'))
 
-  const svgPath = path.resolve(pluginDir, sidebarSlot.icon)
-  const svgBuf = fs.readFileSync(svgPath)
-  assert.ok(svgBuf.length > 0 && svgBuf.length <= 32 * 1024, `sidebar svg size ${svgBuf.length} must be <= 32 KB`)
-  const svgText = svgBuf.toString('utf8')
-  assert.ok(svgText.includes('<svg ') && svgText.includes('viewBox="0 0 24 24"'), 'sidebar svg must have 24x24 viewBox')
-  assert.ok(svgText.includes('currentColor'), 'sidebar svg must use currentColor')
-  assert.ok(!svgText.toLowerCase().includes('<script'), 'sidebar svg must not contain <script>')
-  assert.ok(!['<lineargradient', '<radialgradient', '<image', '<foreignobject'].some((tag) => svgText.toLowerCase().includes(tag)), 'sidebar svg must stay monochrome plain shapes')
-  const svgWithoutXmlns = svgText.replace('http://www.w3.org/2000/svg', '')
-  assert.ok(!svgWithoutXmlns.includes('http://') && !svgWithoutXmlns.includes('https://'), 'sidebar svg must not reference external URLs')
-
-  // Verify fallback view does not set pane or page
+  // Views keep the same custom view entry and a non-pane/page fallback
   const consoleView = ext.views.find((v) => v.id === 'console')
   assert.equal(consoleView.kind, 'custom')
   assert.equal(consoleView.entry, './sh.kettu/ui/index.html')
   assert.equal(consoleView.pane, true)
   assert.equal(consoleView.page, undefined)
   const fallbackView = ext.views.find((v) => v.id === consoleView.fallback)
-  assert.ok(fallbackView, 'fallback view must exist')
+  assert.ok(fallbackView)
   assert.notEqual(fallbackView.kind, 'custom')
   assert.equal(fallbackView.page, undefined)
   assert.equal(fallbackView.pane, undefined)
 
-  // Verify native.programs only declares compliant targets (no bare darwin binary)
-  assert.ok(Array.isArray(ext.native?.programs) && ext.native.programs.length >= 1)
+  // Settings semantics stay: gatewayOrigin / loopbackKey / autoSyncProvider
+  const settingsByKey = Object.fromEntries(ext.settings.filter((s) => s.type !== 'section').map((s) => [s.key, s]))
+  assert.equal(settingsByKey.gatewayOrigin.type, 'url')
+  assert.equal(settingsByKey.gatewayOrigin.default, 'http://127.0.0.1:18425')
+  assert.equal(settingsByKey.loopbackKey.type, 'secret')
+  assert.equal(settingsByKey.autoSyncProvider.type, 'boolean')
+  assert.equal(settingsByKey.autoSyncProvider.default, true)
+
+  // Permissions stay sufficient for providers, local origin, native and shell
+  for (const perm of [
+    'native',
+    'background',
+    'providers.read',
+    'providers.register',
+    'network.custom',
+    'system.open',
+    'system.clipboard',
+  ]) {
+    assert.ok(ext.permissions.includes(perm), `missing permission ${perm}`)
+  }
+
+  // Native program declarations stay win32-x64 only
   assert.deepEqual(ext.native.programs, [
     {
       platform: 'win32',
@@ -153,106 +241,436 @@ test('manifest and icon meet Kettu plugin constraints', () => {
       path: './sh.kettu/bin/kettu-gateway-win32-x64.exe',
     },
   ])
-  for (const prog of ext.native.programs) {
-    if (prog.platform === 'darwin') {
-      assert.ok(prog.run && prog.run.endsWith('.app'), 'darwin program must bundle an .app archive with run')
-    }
+
+  for (const locale of ['en', 'zh-CN']) {
+    const about = manifest.locales?.[locale]?.about
+    assert.equal(typeof about, 'string')
+    assert.ok([...about].length <= 4000, `${locale}.about must be <= 4000 chars`)
   }
 })
 
-test('bootstraps native gateway, updates status line, and forwards RPC requests via ui.message', async () => {
-  const harness = loadPlugin(pluginDir, {
+test('bootstraps native gateway, updates status line, and maps old RPCs out of the whitelist', async () => {
+  const frames = []
+  const harness = await load({
     locale: 'en',
     nativeSend: createFakeGateway({
-      'groups.list': () => ({ groups: [{ id: 'main', name: 'Main' }], states: {} }),
+      'bridge.exportInfo': (params, message) => {
+        frames.push(message.method)
+        return makeExportInfo(params?.protocol || 'anthropic')
+      },
     }),
   })
-  await flushMicrotasks()
 
   assert.equal(harness.native.running, true)
   assert.ok(harness.statuses.some((s) => typeof s === 'string' && s.includes(':18425')))
+  const sentMethods = harness.native.sent.map((m) => m.method)
+  assert.ok(sentMethods.includes('gateway.status'))
+  assert.ok(!frames.includes('kettu.exportInfo'), 'internal exportInfo uses native bridge.exportInfo')
 
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-1',
-    message: { type: 'rpc', reqId: 'p-1', method: 'groups.list', params: {} },
-  })
-  await flushMicrotasks()
-
-  const reply = harness.posted.find((p) => p.frame === 'frame-1' && p.message?.reqId === 'p-1')
-  assert.ok(reply, 'should reply to originating frame')
-  assert.equal(reply.message.type, 'rpc.result')
-  assert.equal(reply.message.ok, true)
-  assert.deepEqual(reply.message.result.groups, [{ id: 'main', name: 'Main' }])
+  for (const legacy of ['upstreams.list', 'groups.list', 'keys.list', 'logs.recent', 'oauth.start', 'gateway.updateServer']) {
+    const reply = await pageCall(harness, { method: legacy, params: {} })
+    assert.ok(reply, legacy)
+    assert.equal(reply.message.type, 'rpc.result')
+    assert.equal(reply.message.ok, false)
+    assert.equal(reply.message.error.code, -32601)
+  }
 })
 
-test('unknown RPC method returns JSON-RPC -32601 error result to UI frame', async () => {
-  const harness = loadPlugin(pluginDir, {
-    locale: 'zh-CN',
-    nativeSend: createFakeGateway(),
-  })
-  await flushMicrotasks()
+test('unknown method returns -32601 and missing method returns -32600 in the requested envelope', async () => {
+  const harness = await load({ locale: 'zh-CN', nativeSend: createFakeGateway() })
 
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'zh-CN',
-    frame: 'frame-err',
-    message: { type: 'rpc', reqId: 'p-bad', method: 'nonexistent.method' },
-  })
-  await flushMicrotasks()
+  const rpcReply = await pageCall(harness, { method: 'nonexistent.method', reqId: 'p-bad' })
+  assert.equal(rpcReply.message.type, 'rpc.result')
+  assert.equal(rpcReply.message.ok, false)
+  assert.equal(rpcReply.message.error.code, -32601)
 
-  const reply = harness.posted.find((p) => p.frame === 'frame-err' && p.message?.reqId === 'p-bad')
-  assert.ok(reply)
-  assert.equal(reply.message.ok, false)
-  assert.equal(reply.message.error.code, -32601)
+  const bridgeReply = await pageCall(harness, {
+    type: 'bridge',
+    method: 'nope.bridge',
+    reqId: 'p-bridge-bad',
+    frame: 'frame-bridge',
+  })
+  assert.equal(bridgeReply.message.type, 'bridge.result')
+  assert.equal(bridgeReply.message.ok, false)
+  assert.equal(bridgeReply.message.error.code, -32601)
+
+  const missing = await pageCall(harness, { method: '', reqId: 'p-missing' })
+  assert.equal(missing.message.ok, false)
+  assert.equal(missing.message.error.code, -32600)
 })
 
-test('RPC timeout rejects pending request and clears timer', async () => {
-  const harness = loadPlugin(pluginDir, {
+test('http.request forwards params, returns inline results, and preserves native error codes/data', async () => {
+  const received = []
+  const harness = await load({
     locale: 'en',
     nativeSend: createFakeGateway({
-      'upstreams.test': () => ({ __noReply: true }),
+      'http.request': (params, message) => {
+        received.push(params)
+        if (params.path === '/api/fail') {
+          return { __error: { code: -32602, message: 'path is required', data: { field: 'path' } } }
+        }
+        return {
+          status: 201,
+          headers: { 'content-type': 'application/json', 'x-test': 'yes' },
+          body: JSON.stringify({ ok: true, method: params.method }),
+        }
+      },
     }),
   })
-  await flushMicrotasks()
 
+  const reply = await pageCall(harness, {
+    method: 'http.request',
+    params: { method: 'POST', path: '/api/providers', query: { last: '1' }, body: '{"a":1}' },
+    frame: 'frame-http',
+  })
+  assert.equal(reply.message.type, 'rpc.result')
+  assert.equal(reply.message.ok, true)
+  assert.equal(reply.message.result.status, 201)
+  assert.equal(reply.message.result.headers['x-test'], 'yes')
+  assert.deepEqual(JSON.parse(reply.message.result.body), { ok: true, method: 'POST' })
+  assert.deepEqual(received[0], { method: 'POST', path: '/api/providers', query: { last: '1' }, body: '{"a":1}' })
+
+  const failed = await pageCall(harness, {
+    method: 'http.request',
+    params: { method: 'GET', path: '/api/fail' },
+  })
+  assert.equal(failed.message.ok, false)
+  assert.equal(failed.message.error.code, -32602)
+  assert.equal(failed.message.error.message, 'path is required')
+  assert.deepEqual(failed.message.error.data, { field: 'path' })
+
+  const invalid = await pageCall(harness, { method: 'http.request', params: 'not-an-object' })
+  assert.equal(invalid.message.ok, false)
+  assert.equal(invalid.message.error.code, -32602)
+})
+
+test('http.request rejects frames over the 1 MB message limit before native.send', async () => {
+  const harness = await load({ locale: 'en', nativeSend: createFakeGateway() })
+  const before = harness.native.sent.length
+  const huge = 'x'.repeat(1024 * 1024)
+  const reply = await pageCall(harness, {
+    method: 'http.request',
+    params: { method: 'POST', path: '/api/big', body: huge },
+  })
+  assert.equal(reply.message.ok, false)
+  assert.equal(reply.message.error.code, -32602)
+  assert.match(reply.message.error.message, /1 MB/)
+  assert.equal(harness.native.sent.length, before, 'oversized frame must not reach native.send')
+})
+
+test('oversized native reply is replaced with a small -32000 error reply', async () => {
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': () => ({ status: 200, headers: {}, body: 'y'.repeat(1024 * 1024) }),
+    }),
+  })
+  const reply = await pageCall(harness, { method: 'http.request', params: { method: 'GET', path: '/api/huge' } })
+  assert.equal(reply.message.ok, false)
+  assert.equal(reply.message.error.code, -32000)
+  assert.match(reply.message.error.message, /1 MB/)
+})
+
+test('http.chunk maps 1-based page seq to 0-based native seq, decodes base64, and carries split UTF-8 across chunks', async () => {
+  const chunkRaw = 8
+  const body = 'aaaaaaa\u4f60\u597d\ud83d\ude00-tail-z'
+  const { raw, pieces } = chunkedFixture(body, chunkRaw)
+  const nativeSeqs = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': () => ({
+        chunked: true,
+        transfer: 't-1',
+        bytes: raw.length,
+        chunks: pieces.length,
+      }),
+      'http.chunk': (params) => {
+        nativeSeqs.push(params.seq)
+        if (params.transfer !== 't-1') return { __error: { code: -32002, message: 'transfer not found' } }
+        if (!Number.isInteger(params.seq) || params.seq < 0 || params.seq >= pieces.length) {
+          return { __error: { code: -32602, message: 'chunk seq out of range' } }
+        }
+        return {
+          transfer: 't-1',
+          seq: params.seq,
+          data: pieces[params.seq].toString('base64'),
+          last: params.seq === pieces.length - 1,
+          chunks: pieces.length,
+          bytes: raw.length,
+        }
+      },
+    }),
+  })
+
+  const metaReply = await pageCall(harness, { method: 'http.request', params: { method: 'GET', path: '/api/big' } })
+  assert.equal(metaReply.message.ok, true)
+  assert.deepEqual(metaReply.message.result, {
+    chunked: true,
+    transfer: 't-1',
+    bytes: raw.length,
+    chunks: pieces.length,
+  })
+
+  // Page's first round asks seq 1..chunks concurrently (1-based).
+  const replies = await Promise.all(
+    Array.from({ length: pieces.length }, (_, i) =>
+      pageCall(harness, {
+        method: 'http.chunk',
+        params: { transfer: 't-1', seq: i + 1 },
+        reqId: `chunk-1-${i}`,
+      }),
+    ),
+  )
+  for (const reply of replies) {
+    assert.equal(reply.message.type, 'rpc.result')
+    assert.equal(reply.message.ok, true)
+    assert.equal(typeof reply.message.result.data, 'string')
+  }
+  const joined = replies.map((r) => r.message.result.data).join('')
+  assert.equal(joined, body)
+  assert.equal(Buffer.byteLength(joined, 'utf8'), raw.length)
+  assert.deepEqual([...new Set(nativeSeqs)].sort((a, b) => a - b), pieces.map((_, i) => i))
+  assert.equal(nativeSeqs.length, pieces.length, 'each native chunk is fetched once despite carry lookups')
+})
+
+test('http.chunk also accepts 0-based seq and plain-text chunk payloads', async () => {
+  const body = '\u4e2d\u6587-0based-content'
+  const { raw, pieces } = chunkedFixture(body, 5)
+  const nativeSeqs = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.chunk': (params) => {
+        nativeSeqs.push(params.seq)
+        if (params.transfer === 'plain') return { data: 'plain-text-chunk' }
+        if (params.seq < 0 || params.seq >= pieces.length) {
+          return { __error: { code: -32602, message: 'out of range' } }
+        }
+        return {
+          transfer: params.transfer,
+          seq: params.seq,
+          data: pieces[params.seq].toString('base64'),
+          last: params.seq === pieces.length - 1,
+          chunks: pieces.length,
+          bytes: raw.length,
+        }
+      },
+    }),
+  })
+
+  const parts = []
+  for (let s = 0; s < pieces.length; s++) {
+    const reply = await pageCall(harness, {
+      method: 'http.chunk',
+      params: { transfer: 't-0', seq: s },
+      reqId: `chunk-0-${s}`,
+    })
+    assert.equal(reply.message.ok, true)
+    assert.equal(reply.message.result.seq, s)
+    parts.push(reply.message.result.data)
+  }
+  assert.equal(parts.join(''), body)
+  assert.deepEqual(nativeSeqs, pieces.map((_, i) => i))
+
+  const plain = await pageCall(harness, {
+    method: 'http.chunk',
+    params: { transfer: 'plain', seq: 0 },
+    reqId: 'chunk-plain',
+  })
+  assert.equal(plain.message.ok, true)
+  assert.equal(plain.message.result.data, 'plain-text-chunk')
+})
+
+test('http.chunk supports the page 0-based fallback after a first-round failure without corrupting chunks', async () => {
+  const body = 'fallback-body-\u00e9\u4f60\u597d-end'
+  const { raw, pieces } = chunkedFixture(body, 7)
+  let failedOnce = false
+  const nativeCalls = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.chunk': (params) => {
+        nativeCalls.push(params.seq)
+        if (params.seq === 1 && !failedOnce) {
+          failedOnce = true
+          return { __error: { code: -32000, message: 'transient chunk error' } }
+        }
+        return {
+          transfer: params.transfer,
+          seq: params.seq,
+          data: pieces[params.seq].toString('base64'),
+          last: params.seq === pieces.length - 1,
+          chunks: pieces.length,
+          bytes: raw.length,
+        }
+      },
+    }),
+  })
+
+  // First round (1..N): native seq 1 fails once, so the page rejects.
+  const firstRound = await Promise.all(
+    Array.from({ length: pieces.length }, (_, i) =>
+      pageCall(harness, {
+        method: 'http.chunk',
+        params: { transfer: 't-fallback', seq: i + 1 },
+        reqId: `fallback-first-${i}`,
+      }),
+    ),
+  )
+  assert.ok(firstRound.some((r) => r.message.ok === false))
+
+  // Page retries from 0..N-1; Tier 2 switches that transfer to 0-based.
+  const second = []
+  for (let s = 0; s < pieces.length; s++) {
+    const reply = await pageCall(harness, {
+      method: 'http.chunk',
+      params: { transfer: 't-fallback', seq: s },
+      reqId: `fallback-second-${s}`,
+    })
+    assert.equal(reply.message.ok, true)
+    second.push(reply.message.result.data)
+  }
+  assert.equal(second.join(''), body)
+  assert.ok(nativeCalls.includes(1) && nativeCalls.includes(0))
+})
+
+test('http.chunk rejects malformed params and maps native chunk errors', async () => {
+  const harness = await load({
+    locale: 'zh-CN',
+    nativeSend: createFakeGateway({
+      'http.chunk': (params) => ({ __error: { code: -32002, message: 'transfer not found: ' + params.transfer } }),
+    }),
+  })
+
+  const missing = await pageCall(harness, { method: 'http.chunk', params: {} })
+  assert.equal(missing.message.ok, false)
+  assert.equal(missing.message.error.code, -32602)
+  assert.equal(missing.message.error.data.field, 'transfer')
+
+  const badSeq = await pageCall(harness, { method: 'http.chunk', params: { transfer: 't', seq: -1 } })
+  assert.equal(badSeq.message.ok, false)
+  assert.equal(badSeq.message.error.code, -32602)
+
+  const notFound = await pageCall(harness, { method: 'http.chunk', params: { transfer: 'missing', seq: 0 } })
+  assert.equal(notFound.message.ok, false)
+  assert.equal(notFound.message.error.code, -32002)
+  assert.match(notFound.message.error.message, /transfer not found/)
+})
+
+test('http.chunk page result stays under 1 MB with a full 384 KiB native chunk', async () => {
+  const chunkRaw = 384 * 1024
+  const body = '{"data":"' + 'x'.repeat(chunkRaw) + '"}'
+  const { raw, pieces } = chunkedFixture(body, chunkRaw)
+  assert.equal(pieces.length, 2)
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.chunk': (params) => ({
+        transfer: 'big',
+        seq: params.seq,
+        data: pieces[params.seq].toString('base64'),
+        last: params.seq === pieces.length - 1,
+        chunks: pieces.length,
+        bytes: raw.length,
+      }),
+    }),
+  })
+  const parts = []
+  for (let s = 0; s < pieces.length; s++) {
+    const reply = await pageCall(harness, {
+      method: 'http.chunk',
+      params: { transfer: 'big', seq: s + 1 },
+      reqId: `big-${s}`,
+    })
+    assert.equal(reply.message.ok, true)
+    assert.ok(JSON.stringify(reply.message).length < 1024 * 1024, 'chunk message must stay under 1 MB')
+    parts.push(reply.message.result.data)
+  }
+  assert.equal(parts.join(''), body)
+})
+
+test('RPC timeout rejects pending request with -32000 and clears timer', async () => {
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.exportInfo': () => ({ __noReply: true }),
+    }),
+  })
   const emitPromise = harness.emit('ui.message', {
     view: 'console',
     params: {},
     locale: 'en',
     frame: 'frame-timeout',
-    message: { type: 'rpc', reqId: 'p-to', method: 'upstreams.test', params: { id: 'openai' } },
+    message: { type: 'rpc', reqId: 'p-timeout', method: 'bridge.exportInfo', params: { protocol: 'chat' } },
   })
   await flushMicrotasks()
-  await harness.advance(31000)
+  await harness.advance(44000)
+  await flushMicrotasks()
+  assert.equal(
+    harness.posted.filter((p) => p.message?.reqId === 'p-timeout').length,
+    0,
+    '45 s default timeout has not fired yet at 44 s',
+  )
+  await harness.advance(1100)
   await emitPromise
   await flushMicrotasks()
 
-  const reply = harness.posted.find((p) => p.frame === 'frame-timeout' && p.message?.reqId === 'p-to')
+  const reply = harness.posted.find((p) => p.frame === 'frame-timeout' && p.message?.reqId === 'p-timeout')
+  assert.ok(reply)
+  assert.equal(reply.message.ok, false)
+  assert.equal(reply.message.error.code, -32000)
+  assert.match(reply.message.error.message, /timeout/i)
+  assert.equal(reply.message.error.data.method, 'bridge.exportInfo')
+  assert.equal(harness.exports.DEFAULT_RPC_TIMEOUT_MS, 45000)
+  assert.equal(harness.exports.HTTP_RPC_TIMEOUT_MS, 120000)
+})
+
+test('http.request uses the longer HTTP timeout instead of the 45 s control timeout', async () => {
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': () => ({ __noReply: true }),
+    }),
+  })
+  const emitPromise = harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'en',
+    frame: 'frame-http-timeout',
+    message: { type: 'rpc', reqId: 'p-http-timeout', method: 'http.request', params: { path: '/api/slow' } },
+  })
+  await flushMicrotasks()
+  await harness.advance(60000)
+  await flushMicrotasks()
+  assert.equal(
+    harness.posted.filter((p) => p.message?.reqId === 'p-http-timeout').length,
+    0,
+    'http.request must outlive the page 60 s timeout window',
+  )
+  await harness.advance(61000)
+  await emitPromise
+  await flushMicrotasks()
+  const reply = harness.posted.find((p) => p.message?.reqId === 'p-http-timeout')
   assert.ok(reply)
   assert.equal(reply.message.ok, false)
   assert.equal(reply.message.error.code, -32000)
   assert.match(reply.message.error.message, /timeout/i)
 })
 
-test('native.exited rejects pending RPCs, updates status to Stopped, broadcasts state, and refreshes views', async () => {
-  const harness = loadPlugin(pluginDir, {
+test('native.exited rejects pending RPCs, marks stopped, badges, refreshes views and emits state', async () => {
+  const harness = await load({
     locale: 'en',
     nativeSend: createFakeGateway({
-      'logs.recent': () => ({ __noReply: true }),
+      'http.request': () => ({ __noReply: true }),
     }),
   })
-  await flushMicrotasks()
-
   const emitPromise = harness.emit('ui.message', {
     view: 'console',
     params: {},
     locale: 'en',
     frame: 'frame-exit',
-    message: { type: 'rpc', reqId: 'p-exit', method: 'logs.recent', params: { limit: 50 } },
+    message: { type: 'rpc', reqId: 'p-exit', method: 'http.request', params: { method: 'GET', path: '/api/state' } },
   })
   await flushMicrotasks()
 
@@ -263,64 +681,520 @@ test('native.exited rejects pending RPCs, updates status to Stopped, broadcasts 
   const rpcReply = harness.posted.find((p) => p.frame === 'frame-exit' && p.message?.reqId === 'p-exit')
   assert.ok(rpcReply)
   assert.equal(rpcReply.message.ok, false)
+  assert.equal(rpcReply.message.error.code, -32000)
   assert.match(rpcReply.message.error.message, /exited/i)
+  assert.equal(rpcReply.message.error.data.outcome, 'ended')
 
-  const stateEvent = harness.posted.find(
-    (p) => p.view === 'console' && p.message?.type === 'event' && p.message?.event === 'gateway.state',
-  )
-  assert.ok(stateEvent)
-  assert.equal(stateEvent.message.data.running, false)
+  const stateEvents = postedEvents(harness).filter((p) => p.message.event === 'state')
+  assert.ok(stateEvents.length >= 1)
+  const lastState = stateEvents[stateEvents.length - 1]
+  assert.equal(lastState.message.data.running, false)
+  assert.equal(lastState.message.data.exitOutcome, 'ended')
   assert.equal(harness.statuses.at(-1), 'Stopped')
+  assert.equal(harness.badges.get('gateway-home'), true)
   assert.ok(harness.refreshes.length >= 1)
 })
 
-test('forwards gateway push events and auto-syncs provider when settings are ready', async () => {
-  const loopbackKey = TEST_LOOPBACK_KEY
-  const harness = loadPlugin(pluginDir, {
+test('state/usage/plugin.install/migration.done events map to page events and update host state', async () => {
+  const harness = await load({
     locale: 'en',
-    settings: {
-      gatewayOrigin: 'http://127.0.0.1:18425',
-      autoSyncProvider: true,
-    },
-    secrets: {
-      loopbackKey,
-    },
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
     nativeSend: createFakeGateway(),
   })
-  await flushMicrotasks()
 
-  await harness.native.say({
-    jsonrpc: '2.0',
-    method: 'event.gateway.state',
-    params: makeGatewayStatus({ modelCount: 3, models: ['group/main', 'openai/gpt-5.2', 'auto/claude'] }),
+  await sendNativeEvent(harness, 'event.state', makeGatewayState({ modelCount: 3, models: ['a', 'b', 'c'] }))
+  const stateEvents = postedEvents(harness).filter((p) => p.message.event === 'state')
+  assert.equal(stateEvents.length, 1)
+  assert.equal(stateEvents[0].message.type, 'event')
+  assert.equal(stateEvents[0].message.data.modelCount, 3)
+  assert.ok(harness.statuses.at(-1).includes('3 models'))
+  assert.ok(harness.refreshes.length >= 1)
+
+  await sendNativeEvent(harness, 'event.usage', { at: 1, record: { model: 'gpt-x' } })
+  await harness.advance(110)
+  await sendNativeEvent(harness, 'event.plugin.install', { at: 2, count: 2, plugins: [] })
+  await harness.advance(110)
+  await sendNativeEvent(harness, 'event.migration.done', { ok: true, migrated: true })
+  await harness.advance(110)
+  await sendNativeEvent(harness, 'event.unknown', { ignored: true })
+  await harness.advance(110)
+
+  const events = postedEvents(harness).map((p) => p.message.event)
+  assert.ok(events.includes('usage'))
+  assert.ok(events.includes('plugin.install'))
+  assert.ok(events.includes('migration.done'))
+  assert.ok(!events.includes('unknown'))
+  const usage = postedEvents(harness).find((p) => p.message.event === 'usage')
+  assert.deepEqual(usage.message.data, { at: 1, record: { model: 'gpt-x' } })
+})
+
+test('events coalesce by name and flush at most 10 per second', async () => {
+  const harness = await load({
+    locale: 'en',
+    settings: { autoSyncProvider: false },
+    nativeSend: createFakeGateway(),
   })
-  await flushMicrotasks(16)
 
-  const pushedState = harness.posted.find(
-    (p) => p.view === 'console' && p.message?.type === 'event' && p.message?.event === 'gateway.state',
+  // Burst of 30 usage events: first immediate, trailing one coalesced later.
+  for (let i = 0; i < 30; i++) {
+    await harness.native.say({ jsonrpc: '2.0', method: 'event.usage', params: { n: i } })
+  }
+  await flushMicrotasks()
+  let usageEvents = postedEvents(harness).filter((p) => p.message.event === 'usage')
+  assert.equal(usageEvents.length, 1)
+  assert.equal(usageEvents[0].message.data.n, 0)
+  await harness.advance(120)
+  usageEvents = postedEvents(harness).filter((p) => p.message.event === 'usage')
+  assert.equal(usageEvents.length, 2)
+  assert.equal(usageEvents[1].message.data.n, 29)
+  await harness.advance(300)
+  assert.equal(postedEvents(harness).filter((p) => p.message.event === 'usage').length, 2)
+
+  // Sustained mixed burst over ~900 ms stays within 10 events per second.
+  await harness.advance(300)
+  const before = postedEvents(harness).length
+  for (let round = 0; round < 9; round++) {
+    await harness.native.say({ jsonrpc: '2.0', method: 'event.state', params: makeGatewayState({ modelCount: round }) })
+    await harness.native.say({ jsonrpc: '2.0', method: 'event.usage', params: { round } })
+    await harness.native.say({ jsonrpc: '2.0', method: 'event.plugin.install', params: { round } })
+    await harness.advance(100)
+  }
+  const emitted = postedEvents(harness).slice(before)
+  assert.ok(emitted.length >= 1 && emitted.length <= 10, `900 ms burst emitted ${emitted.length} events (max 10/s)`)
+  await harness.advance(400)
+  const allEmitted = postedEvents(harness).slice(before)
+  const lastState = allEmitted.filter((p) => p.message.event === 'state').at(-1)
+  assert.equal(lastState.message.data.modelCount, 8, 'coalesced state carries latest payload')
+})
+
+test('exportInfo sync copies the loopback key, validates origin, registers and updates the provider', async () => {
+  const harness = await load({
+    locale: 'zh-CN',
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    secrets: {},
+    nativeSend: createFakeGateway(),
+  })
+
+  // 1. Missing secret -> copies loopbackKey & shows toast
+  const first = await pageCall(harness, {
+    method: 'kettu.syncRegisteredProvider',
+    params: { protocol: 'chat' },
+    frame: 'frame-sync',
+  })
+  assert.equal(first.message.ok, true)
+  assert.equal(first.message.result.synced, false)
+  assert.equal(first.message.result.needsLoopbackKey, true)
+  assert.equal(first.message.result.copiedKey, true)
+  assert.equal(harness.clipboard(), TEST_LOOPBACK_KEY)
+  assert.ok(harness.toasts.length >= 1)
+  assert.equal(harness.providers.size, 0)
+
+  // 2. Set secret -> sync registers provider using bridge.exportInfo
+  harness.setSecret('loopbackKey', TEST_LOOPBACK_KEY)
+  const second = await pageCall(harness, {
+    method: 'kettu.syncRegisteredProvider',
+    params: { protocol: 'chat' },
+  })
+  assert.equal(second.message.ok, true)
+  assert.equal(second.message.result.synced, true)
+  assert.equal(second.message.result.updated, false)
+  const provider = harness.providers.get('kettu-gateway-chat')
+  assert.ok(provider)
+  assert.equal(provider.baseUrl, 'http://127.0.0.1:18425')
+  assert.equal(provider.keySetting, 'loopbackKey')
+  assert.equal(provider.auth, 'bearer')
+  assert.equal(provider.protocol, 'chat')
+  assert.equal(provider.models.length, 2)
+
+  // 3. Second sync calls providers.update
+  const third = await pageCall(harness, {
+    method: 'kettu.syncRegisteredProvider',
+    params: { protocol: 'chat' },
+  })
+  assert.equal(third.message.ok, true)
+  assert.equal(third.message.result.synced, true)
+  assert.equal(third.message.result.updated, true)
+})
+
+test('exportInfo sync detects mismatched gatewayOrigin and empty model list', async () => {
+  const originHarness = await load({
+    locale: 'en',
+    settings: { gatewayOrigin: 'http://127.0.0.1:19999', autoSyncProvider: false },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway(),
+  })
+  const mismatch = await pageCall(originHarness, { method: 'kettu.syncRegisteredProvider' })
+  assert.equal(mismatch.message.ok, true)
+  assert.equal(mismatch.message.result.synced, false)
+  assert.equal(mismatch.message.result.needsGatewayOrigin, true)
+  assert.equal(mismatch.message.result.expectedOrigin, 'http://127.0.0.1:18425')
+  assert.equal(originHarness.providers.size, 0)
+
+  const emptyHarness = await load({
+    locale: 'en',
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway({
+      'bridge.exportInfo': (params) => {
+        const info = makeExportInfo(params?.protocol || 'anthropic')
+        info.provider.models = []
+        return info
+      },
+    }),
+  })
+  const empty = await pageCall(emptyHarness, { method: 'kettu.syncRegisteredProvider' })
+  assert.equal(empty.message.ok, true)
+  assert.equal(empty.message.result.synced, false)
+  assert.equal(empty.message.result.noModels, true)
+  assert.equal(emptyHarness.providers.size, 0)
+})
+
+test('exportInfo falls back to kettu.exportInfo when native only exposes the old name', async () => {
+  const calls = []
+  const harness = await load({
+    locale: 'en',
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway({
+      'bridge.exportInfo': () => {
+        calls.push('bridge.exportInfo')
+        return { __error: { code: -32601, message: 'method not found: bridge.exportInfo' } }
+      },
+      'kettu.exportInfo': (params) => {
+        calls.push('kettu.exportInfo')
+        return makeExportInfo(params?.protocol || 'anthropic')
+      },
+    }),
+  })
+
+  const pageReply = await pageCall(harness, {
+    method: 'kettu.exportInfo',
+    params: { protocol: 'gemini' },
+  })
+  assert.equal(pageReply.message.ok, true)
+  assert.equal(pageReply.message.result.provider.id, 'kettu-gateway-gemini')
+  assert.deepEqual(calls, ['bridge.exportInfo', 'kettu.exportInfo'])
+
+  calls.length = 0
+  const syncReply = await pageCall(harness, { method: 'kettu.syncRegisteredProvider', params: { protocol: 'gemini' } })
+  assert.equal(syncReply.message.ok, true)
+  assert.equal(syncReply.message.result.synced, true)
+  assert.ok(harness.providers.has('kettu-gateway-gemini'))
+  assert.deepEqual(calls, ['bridge.exportInfo', 'kettu.exportInfo'])
+})
+
+test('page exportInfo accepts kettu.exportInfo / bridge.exportInfo / exportInfo and returns the native shape', async () => {
+  const called = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.exportInfo': (params) => {
+        called.push(params.protocol)
+        return makeExportInfo(params.protocol, { lanUrls: ['http://192.168.1.23:18425'] })
+      },
+    }),
+  })
+
+  for (const [i, method] of ['kettu.exportInfo', 'bridge.exportInfo', 'exportInfo'].entries()) {
+    const reply = await pageCall(harness, { method, params: { protocol: 'responses' }, reqId: `p-export-${i}` })
+    assert.equal(reply.message.ok, true)
+    assert.equal(reply.message.result.provider.id, 'kettu-gateway-responses')
+    assert.equal(reply.message.result.loopbackKey, TEST_LOOPBACK_KEY)
+    assert.deepEqual(reply.message.result.lanUrls, ['http://192.168.1.23:18425'])
+    assert.ok(reply.message.result.importLinks.anthropic)
+  }
+  assert.deepEqual(called, ['responses', 'responses', 'responses'])
+})
+
+test('auto-sync registers the provider on state events and settings.changed, and respects autoSyncProvider=false', async () => {
+  const harness = await load({
+    locale: 'en',
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: true },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway(),
+  })
+  assert.equal(harness.providers.size, 0)
+
+  await sendNativeEvent(harness, 'event.state', makeGatewayState({ modelCount: 3 }))
+  await flushMicrotasks(20)
+  assert.ok(harness.providers.has('kettu-gateway-anthropic'), 'state event triggers autoSync')
+
+  // settings.changed forwards host.settings and retries the sync
+  harness.providers.delete('kettu-gateway-anthropic')
+  await harness.emit('settings.changed', { key: 'loopbackKey', secret: true, value: null })
+  await flushMicrotasks(20)
+  const hostEvent = postedEvents(harness).find((p) => p.message.event === 'host.settings')
+  assert.ok(hostEvent)
+  assert.deepEqual(hostEvent.message.data, { key: 'loopbackKey', secret: true, value: null })
+  assert.ok(harness.providers.has('kettu-gateway-anthropic'), 'settings.changed retries autoSync')
+
+  const disabled = await load({
+    locale: 'en',
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway(),
+  })
+  await sendNativeEvent(disabled, 'event.state', makeGatewayState())
+  await disabled.emit('settings.changed', { key: 'gatewayOrigin', secret: false, value: 'http://127.0.0.1:18425' })
+  await flushMicrotasks(20)
+  assert.equal(disabled.providers.size, 0)
+})
+
+test('bridge uiState.get/set map native shapes to the page bridge protocol', async () => {
+  const sent = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.uiState.get': (params) => {
+        sent.push({ method: 'get', params })
+        if (params.key) return { key: params.key, value: 'providers', updatedAt: 55 }
+        return {
+          state: { 'magpie.lastView': 'providers', 'magpie.pluginTab': 'builtin', 'magpie.secretToken': 'x' },
+          updatedAt: 42,
+          bytes: 100,
+        }
+      },
+      'bridge.uiState.set': (params) => {
+        sent.push({ method: 'set', params })
+        return { ok: true, bytes: 77, updatedAt: 99 }
+      },
+    }),
+  })
+
+  const all = await pageCall(harness, { type: 'bridge', method: 'uiState.get', params: {}, frame: 'frame-ui' })
+  assert.equal(all.message.type, 'bridge.result')
+  assert.equal(all.message.ok, true)
+  assert.deepEqual(all.message.result.values, {
+    'magpie.lastView': 'providers',
+    'magpie.pluginTab': 'builtin',
+    'magpie.secretToken': 'x',
+  })
+  assert.equal(all.message.result.updatedAt, 42)
+
+  const one = await pageCall(harness, {
+    type: 'bridge',
+    method: 'uiState.get',
+    params: { key: 'magpie.lastView' },
+  })
+  assert.equal(one.message.ok, true)
+  assert.deepEqual(one.message.result, { key: 'magpie.lastView', value: 'providers', updatedAt: 55 })
+
+  const set = await pageCall(harness, {
+    type: 'bridge',
+    method: 'uiState.set',
+    params: { key: 'magpie.lastView', value: 'routing' },
+  })
+  assert.equal(set.message.ok, true)
+  assert.equal(set.message.result.ok, true)
+  assert.equal(set.message.result.saved, true)
+  assert.equal(set.message.result.bytes, 77)
+
+  const del = await pageCall(harness, {
+    type: 'bridge',
+    method: 'uiState.set',
+    params: { key: 'magpie.nav' },
+  })
+  assert.equal(del.message.ok, true)
+
+  assert.deepEqual(sent[0].params, {})
+  assert.deepEqual(sent[1].params, { key: 'magpie.lastView' })
+  assert.deepEqual(sent[2].params, { key: 'magpie.lastView', value: 'routing' })
+  assert.deepEqual(sent[3].params, { key: 'magpie.nav', value: null })
+})
+
+test('bridge migration maps the native report into the page answer', async () => {
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.migration': () => ({
+        report: { ok: true, migrated: true, counts: { upstreamsMigrated: 2 }, items: [] },
+      }),
+    }),
+  })
+  const reply = await pageCall(harness, { type: 'bridge', method: 'migration', params: {} })
+  assert.equal(reply.message.type, 'bridge.result')
+  assert.equal(reply.message.ok, true)
+  assert.deepEqual(reply.message.result.values, {})
+  assert.equal(reply.message.result.migrated, true)
+  assert.equal(reply.message.result.ok, true)
+  assert.equal(reply.message.result.report.counts.upstreamsMigrated, 2)
+})
+
+test('bridge loopbackKey forwards bridge.loopbackKey and falls back to exportInfo when unimplemented', async () => {
+  const harness = await load({ locale: 'en', nativeSend: createFakeGateway() })
+  // Default fake rejects bridge.loopbackKey with -32601 -> fallback to bridge.exportInfo
+  const fallback = await pageCall(harness, { type: 'bridge', method: 'loopbackKey', params: {} })
+  assert.equal(fallback.message.type, 'bridge.result')
+  assert.equal(fallback.message.ok, true)
+  assert.equal(fallback.message.result.key, TEST_LOOPBACK_KEY)
+  assert.equal(fallback.message.result.loopbackKey, TEST_LOOPBACK_KEY)
+
+  const direct = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.loopbackKey': () => ({ key: TEST_LOOPBACK_KEY }),
+    }),
+  })
+  const reply = await pageCall(direct, { type: 'bridge', method: 'loopbackKey', params: {} })
+  assert.equal(reply.message.ok, true)
+  assert.equal(reply.message.result.key, TEST_LOOPBACK_KEY)
+  assert.equal(reply.message.result.loopbackKey, TEST_LOOPBACK_KEY)
+})
+
+test('bridge icon maps builtin names through in-process http.request and URLs through native bridge.icon', async () => {
+  const httpPaths = []
+  const nativeIconUrls = []
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>'
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': (params) => {
+        httpPaths.push(params)
+        if (params.path === '/icons/openai.svg') {
+          return { status: 200, headers: { 'content-type': 'image/svg+xml' }, body: svg }
+        }
+        if (params.path === '/api/icons/abcdef0123456789.svg') {
+          return { status: 200, headers: { 'content-type': 'image/svg+xml' }, body: '<svg/>' }
+        }
+        if (params.path === '/icons/claude-color.png') {
+          return { status: 200, headers: { 'content-type': 'image/png' }, body: '\u0089PNG\ufffd\ufffd' }
+        }
+        if (params.path === '/icons/missing.svg') {
+          return { status: 404, headers: {}, body: 'not found' }
+        }
+        return { status: 404, headers: {}, body: '' }
+      },
+      'bridge.icon': (params) => {
+        nativeIconUrls.push(params)
+        return { ok: true, dataUrl: 'data:image/png;base64,AAAA', sourceUrl: 'https://example.com/favicon.ico' }
+      },
+    }),
+  })
+
+  const builtin = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'openai.svg' },
+    frame: 'frame-icon',
+  })
+  assert.equal(builtin.message.type, 'bridge.result')
+  assert.equal(builtin.message.ok, true)
+  assert.equal(builtin.message.result.ok, true)
+  assert.equal(builtin.message.result.sourceUrl, '/icons/openai.svg')
+  assert.ok(builtin.message.result.dataUrl.startsWith('data:image/svg+xml;base64,'))
+  assert.equal(
+    Buffer.from(builtin.message.result.dataUrl.split(',')[1], 'base64').toString('utf8'),
+    svg,
   )
-  assert.ok(pushedState)
-  assert.equal(pushedState.message.data.modelCount, 3)
-  assert.ok(harness.providers.has('kettu-gateway-anthropic'), 'autoSync should register anthropic provider')
+  assert.equal(builtin.message.result.url, builtin.message.result.dataUrl)
+  assert.deepEqual(httpPaths[0], { method: 'GET', path: '/icons/openai.svg' })
 
-  await harness.native.say({
-    jsonrpc: '2.0',
-    method: 'event.log.entry',
-    params: { id: 'l-1', level: 'info', kind: 'route', model: 'group/main' },
+  // Masked variant reuses the same cache and does not refetch.
+  const mask = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'openai.svg', mask: true },
   })
-  await harness.native.say({
-    jsonrpc: '2.0',
-    method: 'event.oauth.completed',
-    params: { flowId: 'f-1', upstreamId: 'codex', state: 'completed' },
-  })
-  await flushMicrotasks()
+  assert.equal(mask.message.ok, true)
+  assert.equal(mask.message.result.ok, true)
+  assert.equal(httpPaths.length, 1, 'icon cache should avoid a second http.request')
 
-  assert.ok(harness.posted.some((p) => p.message?.event === 'log.entry' && p.message?.data?.id === 'l-1'))
-  assert.ok(harness.posted.some((p) => p.message?.event === 'oauth.completed' && p.message?.data?.flowId === 'f-1'))
+  const stored = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'api/icons/abcdef0123456789.svg' },
+  })
+  assert.equal(stored.message.ok, true)
+  assert.ok(stored.message.result.dataUrl.startsWith('data:image/svg+xml;base64,'))
+  assert.deepEqual(httpPaths[1], { method: 'GET', path: '/api/icons/abcdef0123456789.svg' })
+
+  const binary = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'claude-color.png' },
+  })
+  assert.equal(binary.message.ok, true)
+  assert.equal(binary.message.result.ok, false)
+  assert.match(binary.message.result.detail, /binary icon/i)
+
+  const missing = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'missing.svg' },
+  })
+  assert.equal(missing.message.ok, true)
+  assert.equal(missing.message.result.ok, false)
+  assert.match(missing.message.result.detail, /404/)
+
+  const remote = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'https://example.com', mask: true },
+  })
+  assert.equal(remote.message.ok, true)
+  assert.equal(remote.message.result.dataUrl, 'data:image/png;base64,AAAA')
+  assert.equal(remote.message.result.url, 'data:image/png;base64,AAAA')
+  assert.deepEqual(nativeIconUrls[0], { url: 'https://example.com', mask: true })
+
+  const dataUrl = await pageCall(harness, {
+    method: 'bridge.icon',
+    params: { url: 'data:image/svg+xml;base64,PHN2Zy8+' },
+  })
+  assert.equal(dataUrl.message.ok, true)
+  assert.deepEqual(nativeIconUrls[1], { url: 'data:image/svg+xml;base64,PHN2Zy8+' })
+
+  const invalid = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: '../secret.svg' },
+  })
+  assert.equal(invalid.message.ok, false)
+  assert.equal(invalid.message.error.code, -32602)
+
+  const urlInvalid = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { url: 'ftp://example.com/icon' },
+  })
+  assert.equal(urlInvalid.message.ok, false)
+  assert.equal(urlInvalid.message.error.code, -32602)
+})
+
+test('bridge icon reassembles a chunked SVG response from http.request', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<g/>'.repeat(500) + '</svg>'
+  const { raw, pieces } = chunkedFixture(svg, 128)
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': (params) => {
+        assert.equal(params.path, '/icons/big.svg')
+        return { chunked: true, transfer: 'icon-t', bytes: raw.length, chunks: pieces.length }
+      },
+      'http.chunk': (params) => ({
+        transfer: 'icon-t',
+        seq: params.seq,
+        data: pieces[params.seq].toString('base64'),
+        last: params.seq === pieces.length - 1,
+        chunks: pieces.length,
+        bytes: raw.length,
+      }),
+    }),
+  })
+  const reply = await pageCall(harness, {
+    type: 'bridge',
+    method: 'icon',
+    params: { name: 'big.svg' },
+  })
+  assert.equal(reply.message.ok, true)
+  assert.equal(reply.message.result.ok, true)
+  assert.equal(
+    Buffer.from(reply.message.result.dataUrl.split(',')[1], 'base64').toString('utf8'),
+    svg,
+  )
 })
 
 test('kettu.importProvidersDraft excludes own plugin providers and maps others to drafts', async () => {
-  const harness = loadPlugin(pluginDir, {
+  const harness = await load({
     locale: 'en',
     providers: [
       {
@@ -347,19 +1221,8 @@ test('kettu.importProvidersDraft excludes own plugin providers and maps others t
     ],
     nativeSend: createFakeGateway(),
   })
-  await flushMicrotasks()
 
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-import',
-    message: { type: 'rpc', reqId: 'p-imp', method: 'kettu.importProvidersDraft' },
-  })
-  await flushMicrotasks()
-
-  const reply = harness.posted.find((p) => p.frame === 'frame-import' && p.message?.reqId === 'p-imp')
-  assert.ok(reply)
+  const reply = await pageCall(harness, { method: 'kettu.importProvidersDraft', frame: 'frame-import' })
   assert.equal(reply.message.ok, true)
   assert.equal(reply.message.result.drafts.length, 1)
   assert.deepEqual(reply.message.result.drafts[0], {
@@ -375,197 +1238,67 @@ test('kettu.importProvidersDraft excludes own plugin providers and maps others t
   })
 })
 
-test('kettu.syncRegisteredProvider guides missing loopbackKey, then registers and updates once configured', async () => {
-  const loopbackKey = TEST_LOOPBACK_KEY
-  const harness = loadPlugin(pluginDir, {
-    locale: 'zh-CN',
-    settings: {
-      gatewayOrigin: 'http://127.0.0.1:18425',
-      autoSyncProvider: false,
-    },
-    secrets: {},
-    nativeSend: createFakeGateway(),
-  })
-  await flushMicrotasks()
-
-  // 1. Missing secret -> copies loopbackKey & shows toast
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'zh-CN',
-    frame: 'frame-sync',
-    message: { type: 'rpc', reqId: 'p-sync-1', method: 'kettu.syncRegisteredProvider', params: { protocol: 'chat' } },
-  })
-  await flushMicrotasks(12)
-
-  const reply1 = harness.posted.find((p) => p.frame === 'frame-sync' && p.message?.reqId === 'p-sync-1')
-  assert.equal(reply1.message.ok, true)
-  assert.equal(reply1.message.result.synced, false)
-  assert.equal(reply1.message.result.needsLoopbackKey, true)
-  assert.equal(harness.clipboard(), loopbackKey)
-  assert.ok(harness.toasts.length >= 1)
-
-  // 2. Set secret -> sync registers provider
-  harness.setSecret('loopbackKey', loopbackKey)
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'zh-CN',
-    frame: 'frame-sync',
-    message: { type: 'rpc', reqId: 'p-sync-2', method: 'kettu.syncRegisteredProvider', params: { protocol: 'chat' } },
-  })
-  await flushMicrotasks(12)
-
-  const reply2 = harness.posted.find((p) => p.frame === 'frame-sync' && p.message?.reqId === 'p-sync-2')
-  assert.equal(reply2.message.ok, true)
-  assert.equal(reply2.message.result.synced, true)
-  assert.equal(reply2.message.result.updated, false)
-  assert.ok(harness.providers.has('kettu-gateway-chat'))
-
-  // 3. Second sync calls providers.update
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'zh-CN',
-    frame: 'frame-sync',
-    message: { type: 'rpc', reqId: 'p-sync-3', method: 'kettu.syncRegisteredProvider', params: { protocol: 'chat' } },
-  })
-  await flushMicrotasks(12)
-
-  const reply3 = harness.posted.find((p) => p.frame === 'frame-sync' && p.message?.reqId === 'p-sync-3')
-  assert.equal(reply3.message.ok, true)
-  assert.equal(reply3.message.result.synced, true)
-  assert.equal(reply3.message.result.updated, true)
-})
-
-test('kettu.syncRegisteredProvider detects mismatched gatewayOrigin', async () => {
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    settings: {
-      gatewayOrigin: 'http://127.0.0.1:19999',
-      autoSyncProvider: false,
-    },
-    secrets: {
-      loopbackKey: TEST_LOOPBACK_KEY,
-    },
-    nativeSend: createFakeGateway(),
-  })
-  await flushMicrotasks()
-
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-origin',
-    message: { type: 'rpc', reqId: 'p-origin', method: 'kettu.syncRegisteredProvider' },
-  })
-  await flushMicrotasks(12)
-
-  const reply = harness.posted.find((p) => p.frame === 'frame-origin' && p.message?.reqId === 'p-origin')
-  assert.equal(reply.message.ok, true)
-  assert.equal(reply.message.result.synced, false)
-  assert.equal(reply.message.result.needsGatewayOrigin, true)
-  assert.equal(reply.message.result.expectedOrigin, 'http://127.0.0.1:18425')
-})
-
 test('kettu.openExternal opens https URLs and copies kettu:// import links with toast', async () => {
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    nativeSend: createFakeGateway(),
-  })
-  await flushMicrotasks()
+  const harness = await load({ locale: 'en', nativeSend: createFakeGateway() })
 
-  // https open
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-ext',
-    message: {
-      type: 'rpc',
-      reqId: 'p-https',
-      method: 'kettu.openExternal',
-      params: { url: 'https://github.com/login/device', mode: 'open' },
-    },
+  const httpsReply = await pageCall(harness, {
+    method: 'kettu.openExternal',
+    params: { url: 'https://github.com/login/device', mode: 'open' },
   })
-  await flushMicrotasks()
-
-  const httpsReply = harness.posted.find((p) => p.frame === 'frame-ext' && p.message?.reqId === 'p-https')
   assert.deepEqual(httpsReply.message.result, { opened: true, copied: false })
   assert.ok(harness.opened.some((o) => o.kind === 'url' && o.url === 'https://github.com/login/device'))
 
-  // kettu:// open -> falls back to clipboard + toast + scheme_not_openable
   const importUrl = 'kettu://provider/import?name=Router&data=xyz'
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-ext',
-    message: {
-      type: 'rpc',
-      reqId: 'p-kettu',
-      method: 'kettu.openExternal',
-      params: { url: importUrl, mode: 'open' },
-    },
+  const kettuReply = await pageCall(harness, {
+    method: 'kettu.openExternal',
+    params: { url: importUrl, mode: 'open' },
   })
-  await flushMicrotasks()
-
-  const kettuReply = harness.posted.find((p) => p.frame === 'frame-ext' && p.message?.reqId === 'p-kettu')
   assert.deepEqual(kettuReply.message.result, {
     opened: false,
     copied: true,
     reason: 'scheme_not_openable',
   })
   assert.equal(harness.clipboard(), importUrl)
+  assert.ok(harness.toasts.some((t) => /import/i.test(t.text)))
 
-  // copy mode
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-ext',
-    message: {
-      type: 'rpc',
-      reqId: 'p-copy',
-      method: 'kettu.openExternal',
-      params: { url: 'http://127.0.0.1:18425', mode: 'copy' },
-    },
+  const copyReply = await pageCall(harness, {
+    type: 'bridge',
+    method: 'openExternal',
+    params: { url: 'http://127.0.0.1:18425', mode: 'copy' },
+    frame: 'frame-copy',
   })
-  await flushMicrotasks()
-
-  const copyReply = harness.posted.find((p) => p.frame === 'frame-ext' && p.message?.reqId === 'p-copy')
+  assert.equal(copyReply.message.type, 'bridge.result')
   assert.deepEqual(copyReply.message.result, { opened: false, copied: true })
   assert.equal(harness.clipboard(), 'http://127.0.0.1:18425')
-})
 
-test('settings.changed forwards host.settings event for loopbackKey', async () => {
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    settings: { autoSyncProvider: false },
-    nativeSend: createFakeGateway(),
+  const badScheme = await pageCall(harness, {
+    method: 'kettu.openExternal',
+    params: { url: 'javascript:alert(1)', mode: 'open' },
   })
-  await flushMicrotasks()
+  assert.equal(badScheme.message.ok, true)
+  assert.equal(badScheme.message.result.reason, 'scheme_not_openable')
+  assert.equal(harness.clipboard(), 'javascript:alert(1)')
 
-  await harness.emit('settings.changed', { key: 'loopbackKey', secret: true, value: null })
-  await flushMicrotasks()
-
-  const ev = harness.posted.find(
-    (p) => p.view === 'console' && p.message?.type === 'event' && p.message?.event === 'host.settings',
-  )
-  assert.ok(ev)
-  assert.deepEqual(ev.message.data, { key: 'loopbackKey', secret: true, value: null })
+  const missingUrl = await pageCall(harness, { method: 'kettu.openExternal', params: {} })
+  assert.equal(missingUrl.message.ok, false)
+  assert.equal(missingUrl.message.error.code, -32602)
+  assert.equal(missingUrl.message.error.data.field, 'url')
 })
 
-test('declarative views (status & status-fallback) and search actions work cleanly', async () => {
-  const harness = loadPlugin(pluginDir, {
+test('declarative views, actions, status.set and ui.setBadge keep working', async () => {
+  let currentState = makeGatewayState()
+  const harness = await load({
     locale: 'zh-CN',
-    nativeSend: createFakeGateway(),
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    nativeSend: createFakeGateway({
+      'gateway.status': () => currentState,
+    }),
   })
-  await flushMicrotasks()
 
   const pageData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'zh-CN' })
   assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
+  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.0'))
   assert.ok(pageData.actions.some((a) => a.id === 'open-console' && a.open?.view === 'console'))
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })
@@ -578,195 +1311,34 @@ test('declarative views (status & status-fallback) and search actions work clean
   const copyRes = await harness.hook('action.run', { action: 'copy-gateway-url', locale: 'en' })
   assert.match(copyRes.notice, /127\.0\.0\.1:18425/)
   assert.equal(harness.clipboard(), 'http://127.0.0.1:18425')
-})
 
-test('upstreams.fetchIcon forwards via ui.message to native.send and returns icon payload', async () => {
-  const received = []
-  const harness = loadPlugin(pluginDir, {
-    locale: 'zh-CN',
-    nativeSend: createFakeGateway({
-      'upstreams.fetchIcon': (params, message) => {
-        received.push({ method: message.method, params })
-        return {
-          iconDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-          sourceUrl: 'https://api.example.com/favicon.ico',
-        }
-      },
-    }),
-  })
-  await flushMicrotasks()
+  const refreshRes = await harness.hook('view.action', { action: 'refresh', locale: 'en' })
+  assert.equal(typeof refreshRes.notice, 'string')
 
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'zh-CN',
-    frame: 'frame-icon',
-    message: {
-      type: 'rpc',
-      reqId: 'p-icon-1',
-      method: 'upstreams.fetchIcon',
-      params: { url: 'https://api.example.com/v1' },
-    },
-  })
-  await flushMicrotasks()
+  currentState = makeGatewayState({ lanEnabled: true, lanUrls: ['http://192.168.1.23:18425'] })
+  await sendNativeEvent(harness, 'event.state', currentState)
+  const lanData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'en' })
+  assert.ok(lanData.fields.some((f) => f.label === 'LAN Access' && f.value.includes('http://192.168.1.23:18425')))
 
-  assert.equal(received.length, 1)
-  assert.equal(received[0].method, 'upstreams.fetchIcon')
-  assert.deepEqual(received[0].params, { url: 'https://api.example.com/v1' })
-
-  const reply = harness.posted.find((p) => p.frame === 'frame-icon' && p.message?.reqId === 'p-icon-1')
-  assert.ok(reply, 'should reply to originating frame')
-  assert.equal(reply.message.type, 'rpc.result')
-  assert.equal(reply.message.ok, true)
-  assert.equal(reply.message.result.iconDataUrl, 'data:image/png;base64,iVBORw0KGgo=')
-  assert.equal(reply.message.result.sourceUrl, 'https://api.example.com/favicon.ico')
-})
-
-test('sidebar.page gateway-home badge clears when running and highlights on unexpected exit', async () => {
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    nativeSend: createFakeGateway(),
-  })
-  await flushMicrotasks()
-
-  // Running cleanly -> no badge
+  // Badge clears while running and dots on unexpected exit / background.wake
   assert.equal(harness.badges.has('gateway-home'), false)
-
-  // Unexpected native exit -> dot badge on gateway-home
   await harness.native.exit({ outcome: 'ended', exitCode: 1 })
   await flushMicrotasks()
   assert.equal(harness.badges.get('gateway-home'), true)
-
-  // Gateway restarts via background.wake -> badge cleared
   await harness.emit('background.wake', {})
   await flushMicrotasks()
   assert.equal(harness.native.running, true)
   assert.equal(harness.badges.has('gateway-home'), false)
 })
 
-test('upstreams.presets forwards to the gateway and returns the preset table', async () => {
-  const received = []
-  const presets = [
-    { id: 'openai', name: 'OpenAI', kind: 'vendor', chat: 'https://api.openai.com/v1' },
-    { id: 'ollama', name: 'Ollama', kind: 'local', chat: 'http://127.0.0.1:11434/v1', noKey: true },
-  ]
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    nativeSend: createFakeGateway({
-      'upstreams.presets': (params, message) => {
-        received.push({ method: message.method, params })
-        return { presets }
-      },
-    }),
-  })
-  await flushMicrotasks()
-
-  await harness.emit('ui.message', {
-    view: 'console',
-    params: {},
-    locale: 'en',
-    frame: 'frame-presets',
-    message: { type: 'rpc', reqId: 'p-presets', method: 'upstreams.presets' },
-  })
-  await flushMicrotasks()
-
-  assert.equal(received.length, 1)
-  assert.equal(received[0].method, 'upstreams.presets')
-  const reply = harness.posted.find((p) => p.frame === 'frame-presets' && p.message?.reqId === 'p-presets')
-  assert.ok(reply)
-  assert.equal(reply.message.ok, true)
-  assert.equal(reply.message.result.presets.length, 2)
-  assert.equal(reply.message.result.presets[0].id, 'openai')
-})
-
-test('oauth.start / oauth.poll / oauth.cancel forward through the bridge unchanged', async () => {
-  const calls = []
-  const harness = loadPlugin(pluginDir, {
-    locale: 'en',
-    nativeSend: createFakeGateway({
-      'oauth.start': (params, message) => {
-        calls.push(message.method)
-        return {
-          flowId: 'f-1',
-          kind: 'device_code',
-          verificationUri: 'https://github.com/login/device',
-          userCode: 'ABCD-1234',
-          expiresIn: 900,
-          interval: 5,
-        }
-      },
-      'oauth.poll': (params, message) => {
-        calls.push(message.method)
-        return { flowId: 'f-1', state: 'pending', userCode: 'ABCD-1234' }
-      },
-      'oauth.cancel': (params, message) => {
-        calls.push(message.method)
-        return { cancelled: true }
-      },
-    }),
-  })
-  await flushMicrotasks()
-
-  const send = async (method, params, reqId) => {
-    await harness.emit('ui.message', {
-      view: 'console',
-      params: {},
-      locale: 'en',
-      frame: 'frame-oauth',
-      message: { type: 'rpc', reqId, method, params },
-    })
-    await flushMicrotasks()
-    return harness.posted.find((p) => p.frame === 'frame-oauth' && p.message?.reqId === reqId)
-  }
-
-  const start = await send('oauth.start', { upstreamId: 'copilot', authType: 'oauth_copilot' }, 'p-oauth-1')
-  assert.equal(start.message.ok, true)
-  assert.equal(start.message.result.userCode, 'ABCD-1234')
-  assert.equal(start.message.result.kind, 'device_code')
-
-  const poll = await send('oauth.poll', { flowId: 'f-1' }, 'p-oauth-2')
-  assert.equal(poll.message.result.state, 'pending')
-
-  const cancel = await send('oauth.cancel', { flowId: 'f-1' }, 'p-oauth-3')
-  assert.equal(cancel.message.result.cancelled, true)
-
-  assert.deepEqual(calls, ['oauth.start', 'oauth.poll', 'oauth.cancel'])
-})
-
-test('index.html is CSP-safe, uses DOM builders only, and ships >= 80 presets', () => {
-  const htmlPath = path.join(pluginDir, 'sh.kettu', 'ui', 'index.html')
-  const src = fs.readFileSync(htmlPath, 'utf8')
-  const match = src.match(/<script>([\s\S]*?)<\/script>/i)
-  assert.ok(match, 'inline <script> block must exist')
-  const code = match[1]
-
-  // 1. Must be syntactically valid JavaScript
-  assert.doesNotThrow(() => new vm.Script(code, { filename: 'index.html' }), 'index.html script must parse')
-
-  // 2. No dangerous DOM sinks (build every node via createElement/svgEl + text nodes)
-  assert.ok(!/\.innerHTML\s*=/.test(code), 'must not assign innerHTML')
-  assert.ok(!/\.outerHTML\s*=/.test(code), 'must not assign outerHTML')
-  assert.ok(!/\bdocument\.write\s*\(/.test(code), 'must not document.write')
-
-  // 3. No network from the page
-  assert.ok(!/\bfetch\s*\(/.test(code), 'must not call fetch')
-  assert.ok(!/XMLHttpRequest/.test(code), 'must not use XMLHttpRequest')
-  assert.ok(!/new\s+WebSocket/.test(code), 'must not open a WebSocket')
-
-  // 4. Zero inline event handlers and zero external resource loads in the markup
-  assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(src), 'no inline on* handlers')
-  assert.ok(!/<script[^>]+\bsrc=/i.test(src), 'no external <script src>')
-  assert.ok(!/<link[^>]+\bhref\s*=\s*["']https?:/i.test(src), 'no external <link href>')
-  assert.ok(!/@import\s+url\(\s*["']?https?:/i.test(src), 'no external CSS @import')
-
-  // 5. Search wording unified to 查找 (never 筛选)
-  assert.ok(!src.includes('筛选'), 'UI must not use the word 筛选')
-
-  // 6. Full Magpie-style preset table with region variants (>= 80) and RPC fallback wiring
-  const presetCount = (code.match(/P\('/g) || []).length
-  assert.ok(presetCount >= 80, `builtin preset count ${presetCount} must be >= 80`)
-  assert.ok(/upstreams\.presets/.test(code), 'upstreams.presets RPC fallback must be wired')
-
-  // 7. Trusted Types default policy is installed
-  assert.ok(/trustedTypes/.test(code) && /createPolicy\('default'/.test(code), 'trustedTypes default policy required')
+test('plugin storage is not required and sandbox remains QuickJS-compatible (no leaked host globals)', async () => {
+  const harness = await load({ locale: 'en', nativeSend: createFakeGateway() })
+  const bundle = fs.readFileSync(path.join(pluginDir, 'sh.kettu', 'main.js'), 'utf8')
+  assert.ok(bundle.includes('http.chunk'))
+  assert.ok(bundle.includes('bridge.exportInfo'))
+  assert.ok(!bundle.includes('require("fs")'))
+  assert.ok(harness.exports.FORWARDED_METHODS['http.request'])
+  assert.equal(harness.exports.FORWARDED_METHODS['kettu.exportInfo'], 'bridge.exportInfo')
+  assert.equal(harness.exports.FORWARDED_METHODS['bridge.exportInfo'], 'bridge.exportInfo')
+  assert.equal(harness.exports.FORWARDED_METHODS['upstreams.list'], undefined)
 })

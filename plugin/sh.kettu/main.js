@@ -101,6 +101,45 @@ function normalizeError(err, fallbackCode) {
   return makeRpcError(typeof fallbackCode === 'number' ? fallbackCode : -32000, msg)
 }
 
+// UTF-8 byte length of a JS string (Unicode scalar values; lone surrogates
+// count as the 3-byte U+FFFD that JSON / UTF-8 encoders emit).
+function utf8ByteLength(str) {
+  if (typeof str !== 'string') str = String(str)
+  var total = 0
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i)
+    if (c < 0x80) {
+      total += 1
+    } else if (c < 0x800) {
+      total += 2
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      var next = str.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        total += 4
+        i++
+      } else {
+        total += 3
+      }
+    } else {
+      total += 3
+    }
+  }
+  return total
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function copyOwn(dst, src) {
+  if (!src || typeof src !== 'object') return dst
+  var keys = Object.keys(src)
+  for (var i = 0; i < keys.length; i++) {
+    dst[keys[i]] = src[keys[i]]
+  }
+  return dst
+}
+
 module.exports = {
   isZh: isZh,
   t: t,
@@ -110,6 +149,518 @@ module.exports = {
   formatStatusLine: formatStatusLine,
   makeRpcError: makeRpcError,
   normalizeError: normalizeError,
+  utf8ByteLength: utf8ByteLength,
+  isPlainObject: isPlainObject,
+  copyOwn: copyOwn,
+}
+  }
+
+  __modules["./chunk"] = function (require, module, exports) {
+'use strict'
+
+var utils = require('./utils')
+var rpcMod = require('./rpc-client')
+
+// Native bridge http.chunk answers base64 of up to 384 KiB raw bytes
+// (512 KiB base64). The page expects UTF-8 text chunks, up to 512 KiB each.
+var NATIVE_CHUNK_RAW = 384 * 1024
+var MAX_TRANSFERS = 64
+var EMPTY_BYTES = new Uint8Array(0)
+
+var B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+var B64_LOOKUP = new Int16Array(128)
+;(function () {
+  var i
+  for (i = 0; i < 128; i++) B64_LOOKUP[i] = -1
+  for (i = 0; i < B64_ALPHABET.length; i++) B64_LOOKUP[B64_ALPHABET.charCodeAt(i)] = i
+})()
+
+function isBase64String(str) {
+  if (typeof str !== 'string') return false
+  if (str.length === 0) return true
+  if (str.length % 4 !== 0) return false
+  var pad = 0
+  var last = str.charCodeAt(str.length - 1)
+  if (last === 61) {
+    pad++
+    if (str.length > 1 && str.charCodeAt(str.length - 2) === 61) pad++
+  }
+  var end = str.length - pad
+  if (end < 0) return false
+  for (var i = 0; i < end; i++) {
+    var c = str.charCodeAt(i)
+    if (c >= 128 || B64_LOOKUP[c] < 0) return false
+  }
+  // Only the two final characters may be '='.
+  for (var j = end; j < str.length; j++) {
+    if (str.charCodeAt(j) !== 61) return false
+  }
+  return true
+}
+
+function base64ToBytes(str) {
+  if (!isBase64String(str)) return null
+  var len = str.length
+  if (len === 0) return new Uint8Array(0)
+  var pad = 0
+  if (str.charCodeAt(len - 1) === 61) {
+    pad++
+    if (str.charCodeAt(len - 2) === 61) pad++
+  }
+  var outLen = (len / 4) * 3 - pad
+  var out = new Uint8Array(outLen)
+  var o = 0
+  for (var i = 0; i < len; i += 4) {
+    var a = B64_LOOKUP[str.charCodeAt(i)]
+    var b = B64_LOOKUP[str.charCodeAt(i + 1)]
+    var c2 = str.charCodeAt(i + 2)
+    var c3 = str.charCodeAt(i + 3)
+    var c = c2 === 61 ? 0 : B64_LOOKUP[c2]
+    var d = c3 === 61 ? 0 : B64_LOOKUP[c3]
+    var n = (a << 18) | (b << 12) | (c << 6) | d
+    if (o < outLen) out[o++] = (n >> 16) & 255
+    if (o < outLen) out[o++] = (n >> 8) & 255
+    if (o < outLen) out[o++] = n & 255
+  }
+  return out
+}
+
+function bytesToBase64(bytes) {
+  var len = bytes.length
+  var parts = []
+  for (var i = 0; i < len; i += 3) {
+    var b0 = bytes[i]
+    var b1 = i + 1 < len ? bytes[i + 1] : 0
+    var b2 = i + 2 < len ? bytes[i + 2] : 0
+    parts.push(B64_ALPHABET.charAt(b0 >> 2))
+    parts.push(B64_ALPHABET.charAt(((b0 & 3) << 4) | (b1 >> 4)))
+    parts.push(i + 1 < len ? B64_ALPHABET.charAt(((b1 & 15) << 2) | (b2 >> 6)) : '=')
+    parts.push(i + 2 < len ? B64_ALPHABET.charAt(b2 & 63) : '=')
+  }
+  return parts.join('')
+}
+
+function utf8Encode(str) {
+  var out = []
+  var n = str.length
+  for (var i = 0; i < n; i++) {
+    var code = str.charCodeAt(i)
+    if (code < 0x80) {
+      out.push(code)
+    } else if (code < 0x800) {
+      out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < n) {
+      var next = str.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        var cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00)
+        out.push(
+          0xf0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 0x3f),
+          0x80 | ((cp >> 6) & 0x3f),
+          0x80 | (cp & 0x3f),
+        )
+        i++
+      } else {
+        out.push(0xef, 0xbf, 0xbd)
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out.push(0xef, 0xbf, 0xbd)
+    } else {
+      out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
+    }
+  }
+  return new Uint8Array(out)
+}
+
+function decodeUtf8Bytes(bytes) {
+  var n = bytes.length
+  var parts = []
+  var codes = []
+  function flush() {
+    if (codes.length > 0) {
+      parts.push(String.fromCharCode.apply(null, codes))
+      codes = []
+    }
+  }
+  var i = 0
+  while (i < n) {
+    var b = bytes[i]
+    var cp = 0
+    var need = 0
+    if (b < 0x80) {
+      cp = b
+      need = 1
+    } else if ((b & 0xe0) === 0xc0) {
+      cp = b & 0x1f
+      need = 2
+    } else if ((b & 0xf0) === 0xe0) {
+      cp = b & 0x0f
+      need = 3
+    } else if ((b & 0xf8) === 0xf0) {
+      cp = b & 0x07
+      need = 4
+    } else {
+      codes.push(0xfffd)
+      i++
+      if (codes.length >= 4096) flush()
+      continue
+    }
+    if (i + need > n) {
+      codes.push(0xfffd)
+      i++
+      if (codes.length >= 4096) flush()
+      continue
+    }
+    var ok = true
+    for (var k = 1; k < need; k++) {
+      var cb = bytes[i + k]
+      if ((cb & 0xc0) !== 0x80) {
+        ok = false
+        break
+      }
+      cp = (cp << 6) | (cb & 0x3f)
+    }
+    if (!ok) {
+      codes.push(0xfffd)
+      i++
+      if (codes.length >= 4096) flush()
+      continue
+    }
+    if (
+      (need === 2 && cp < 0x80) ||
+      (need === 3 && cp < 0x800) ||
+      (need === 4 && cp < 0x10000) ||
+      (cp >= 0xd800 && cp <= 0xdfff) ||
+      cp > 0x10ffff
+    ) {
+      codes.push(0xfffd)
+      i++
+      if (codes.length >= 4096) flush()
+      continue
+    }
+    i += need
+    if (cp > 0xffff) {
+      cp -= 0x10000
+      codes.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff))
+    } else {
+      codes.push(cp)
+    }
+    if (codes.length >= 4096) flush()
+  }
+  flush()
+  return parts.join('')
+}
+
+// Returns the offset where an incomplete trailing UTF-8 sequence starts, or
+// bytes.length when the chunk ends on a character boundary. A chunk produced
+// by an incremental UTF-8 encoder may end in a lead byte plus 0..2
+// continuation bytes; that suffix belongs to the next chunk.
+function incompleteTailStart(bytes) {
+  var n = bytes.length
+  if (n === 0) return 0
+  var last = bytes[n - 1]
+  if ((last & 0x80) === 0) return n
+  var i = n - 1
+  var cont = 0
+  while (i >= 0 && (bytes[i] & 0xc0) === 0x80 && cont <= 3) {
+    i--
+    cont++
+  }
+  if (i < 0) return n
+  var b = bytes[i]
+  var need = 0
+  if ((b & 0xe0) === 0xc0) need = 2
+  else if ((b & 0xf0) === 0xe0) need = 3
+  else if ((b & 0xf8) === 0xf0) need = 4
+  else return n
+  var have = n - i
+  return have < need ? i : n
+}
+
+function looksLikeUtf8Chunk(bytes) {
+  var n = bytes.length
+  var start = 0
+  // Leading continuation bytes may complete a character carried from the
+  // previous chunk.
+  while (start < n && start < 3 && (bytes[start] & 0xc0) === 0x80) start++
+  var end = incompleteTailStart(bytes)
+  var i = start
+  while (i < end) {
+    var b = bytes[i]
+    if (b < 0x80) {
+      i++
+      continue
+    }
+    var need = 0
+    var cp = 0
+    if ((b & 0xe0) === 0xc0) {
+      need = 2
+      cp = b & 0x1f
+    } else if ((b & 0xf0) === 0xe0) {
+      need = 3
+      cp = b & 0x0f
+    } else if ((b & 0xf8) === 0xf0) {
+      need = 4
+      cp = b & 0x07
+    } else {
+      return false
+    }
+    if (i + need > end) return false
+    for (var k = 1; k < need; k++) {
+      var cb = bytes[i + k]
+      if ((cb & 0xc0) !== 0x80) return false
+      cp = (cp << 6) | (cb & 0x3f)
+    }
+    if (
+      (need === 2 && cp < 0x80) ||
+      (need === 3 && cp < 0x800) ||
+      (need === 4 && cp < 0x10000) ||
+      (cp >= 0xd800 && cp <= 0xdfff) ||
+      cp > 0x10ffff
+    ) {
+      return false
+    }
+    i += need
+  }
+  return true
+}
+
+function parseNativeChunk(res) {
+  if (typeof res === 'string') return { kind: 'text', text: res }
+  if (!res || typeof res !== 'object') {
+    throw utils.makeRpcError(-32000, 'Gateway returned an invalid http.chunk result')
+  }
+  var raw = res.data
+  if (typeof raw !== 'string') {
+    if (typeof res.body === 'string') raw = res.body
+    else if (typeof res.chunk === 'string') raw = res.chunk
+  }
+  if (typeof raw !== 'string') {
+    throw utils.makeRpcError(-32000, 'http.chunk returned no data')
+  }
+  var marker = typeof res.transfer === 'string' && res.chunks !== undefined && res.bytes !== undefined
+  if (isBase64String(raw)) {
+    var bytes = base64ToBytes(raw)
+    if (bytes) {
+      if (marker) return { kind: 'bytes', bytes: bytes }
+      if (bytes.length <= NATIVE_CHUNK_RAW + 8 && looksLikeUtf8Chunk(bytes)) {
+        return { kind: 'bytes', bytes: bytes }
+      }
+    }
+  }
+  return { kind: 'text', text: raw }
+}
+
+function createChunkBridge(rpcClient) {
+  var transfers = Object.create(null)
+  var order = []
+  var timeoutMs = rpcMod.HTTP_RPC_TIMEOUT_MS
+
+  function getState(transfer) {
+    var st = transfers[transfer]
+    if (!st) {
+      st = {
+        oneBased: true,
+        seenSeq: false,
+        tails: Object.create(null),
+        tailPending: Object.create(null),
+        inflight: Object.create(null),
+      }
+      transfers[transfer] = st
+      order.push(transfer)
+      if (order.length > MAX_TRANSFERS) {
+        var old = order.shift()
+        delete transfers[old]
+      }
+    }
+    return st
+  }
+
+  function fetchRaw(transfer, st, nativeSeq, reqId) {
+    var key = String(nativeSeq)
+    if (st.inflight[key]) return st.inflight[key]
+    var p = rpcClient.call('http.chunk', { transfer: transfer, seq: nativeSeq }, reqId, timeoutMs)
+    st.inflight[key] = p
+    var clear = function () {
+      if (st.inflight[key] === p) delete st.inflight[key]
+    }
+    p.then(clear, clear)
+    return p
+  }
+
+  function getPrevTail(transfer, st, nativeSeq) {
+    if (nativeSeq <= 0) return Promise.resolve(EMPTY_BYTES)
+    var index = nativeSeq - 1
+    if (st.tails[index] !== undefined) return Promise.resolve(st.tails[index])
+    if (st.tailPending[index]) return st.tailPending[index]
+    var p = fetchRaw(transfer, st, index, undefined).then(function (res) {
+      var parsed = parseNativeChunk(res)
+      var tail = EMPTY_BYTES
+      if (parsed.kind === 'bytes') {
+        var start = incompleteTailStart(parsed.bytes)
+        if (start < parsed.bytes.length) tail = parsed.bytes.slice(start)
+      }
+      st.tails[index] = tail
+      delete st.tailPending[index]
+      return tail
+    })
+    st.tailPending[index] = p
+    var clear = function () {
+      if (st.tailPending[index] === p) delete st.tailPending[index]
+    }
+    p.then(clear, clear)
+    return p
+  }
+
+  function fetchPageChunk(params, reqId, locale) {
+    if (!utils.isPlainObject(params)) {
+      return Promise.reject(
+        utils.makeRpcError(-32602, utils.t(locale, 'Invalid params: must be an object', '参数无效：必须是对象'), {
+          field: 'params',
+        }),
+      )
+    }
+    var transfer = typeof params.transfer === 'string' ? params.transfer.trim() : ''
+    if (!transfer) {
+      return Promise.reject(
+        utils.makeRpcError(-32602, utils.t(locale, 'transfer is required', '缺少 transfer 参数'), {
+          field: 'transfer',
+        }),
+      )
+    }
+    var seq = params.seq
+    if (typeof seq !== 'number' || !isFinite(seq) || Math.floor(seq) !== seq || seq < 0) {
+      return Promise.reject(
+        utils.makeRpcError(-32602, utils.t(locale, 'seq must be a non-negative integer', 'seq 必须是非负整数'), {
+          field: 'seq',
+        }),
+      )
+    }
+
+    var st = getState(transfer)
+    if (!st.seenSeq) {
+      st.seenSeq = true
+      // The page's first round numbers chunks from 1; a host that starts at
+      // 0 (the page's fallback retry) is detected when seq 0 arrives.
+      st.oneBased = seq !== 0
+    } else if (seq === 0) {
+      st.oneBased = false
+    }
+    var nativeSeq = st.oneBased ? seq - 1 : seq
+    if (nativeSeq < 0) {
+      return Promise.reject(
+        utils.makeRpcError(-32602, utils.t(locale, 'Invalid chunk seq', '分片序号无效'), { field: 'seq' }),
+      )
+    }
+
+    return Promise.all([
+      fetchRaw(transfer, st, nativeSeq, reqId),
+      getPrevTail(transfer, st, nativeSeq),
+    ]).then(function (pair) {
+      var raw = pair[0]
+      var prevTail = pair[1]
+      var parsed = parseNativeChunk(raw)
+      var out = {
+        transfer: raw && typeof raw === 'object' && typeof raw.transfer === 'string' ? raw.transfer : transfer,
+        seq: seq,
+      }
+      if (raw && typeof raw === 'object') {
+        if (raw.last !== undefined) out.last = !!raw.last
+        if (raw.chunks !== undefined) out.chunks = raw.chunks
+        if (raw.bytes !== undefined) out.bytes = raw.bytes
+      }
+      if (parsed.kind === 'text') {
+        out.data = parsed.text
+        return out
+      }
+      var bytes = parsed.bytes
+      var ownTailStart = incompleteTailStart(bytes)
+      if (ownTailStart < bytes.length) {
+        st.tails[nativeSeq] = bytes.slice(ownTailStart)
+      } else {
+        st.tails[nativeSeq] = EMPTY_BYTES
+      }
+      delete st.tailPending[nativeSeq]
+      var complete = ownTailStart > 0 ? bytes.subarray(0, ownTailStart) : EMPTY_BYTES
+      var combined
+      if (prevTail && prevTail.length > 0) {
+        combined = new Uint8Array(prevTail.length + complete.length)
+        combined.set(prevTail, 0)
+        if (complete.length > 0) combined.set(complete, prevTail.length)
+      } else {
+        combined = complete
+      }
+      out.data = decodeUtf8Bytes(combined)
+      return out
+    })
+  }
+
+  // Reads a whole transfer (native 0-based seqs) as text; used for icons and
+  // other internal chunked http.request calls.
+  function readWholeText(meta, customTimeoutMs) {
+    var transfer = meta && typeof meta.transfer === 'string' ? meta.transfer : ''
+    var total = meta && typeof meta.chunks === 'number' ? meta.chunks : 0
+    var ms = typeof customTimeoutMs === 'number' ? customTimeoutMs : timeoutMs
+    if (!transfer || total <= 0) {
+      return Promise.resolve({ text: '', bytes: EMPTY_BYTES })
+    }
+    var results = new Array(total)
+    var cursor = 0
+    function worker() {
+      if (cursor >= total) return Promise.resolve()
+      var idx = cursor++
+      return rpcClient.call('http.chunk', { transfer: transfer, seq: idx }, undefined, ms).then(function (res) {
+        results[idx] = parseNativeChunk(res)
+        return worker()
+      })
+    }
+    var workers = []
+    var n = total < 4 ? total : 4
+    for (var w = 0; w < n; w++) workers.push(worker())
+    return Promise.all(workers).then(function () {
+      var allBytes = true
+      var i
+      for (i = 0; i < total; i++) {
+        if (!results[i] || results[i].kind !== 'bytes') {
+          allBytes = false
+          break
+        }
+      }
+      if (allBytes) {
+        var length = 0
+        for (i = 0; i < total; i++) length += results[i].bytes.length
+        var all = new Uint8Array(length)
+        var offset = 0
+        for (i = 0; i < total; i++) {
+          all.set(results[i].bytes, offset)
+          offset += results[i].bytes.length
+        }
+        return { text: decodeUtf8Bytes(all), bytes: all }
+      }
+      var text = ''
+      for (i = 0; i < total; i++) {
+        var item = results[i]
+        if (!item) continue
+        text += item.kind === 'bytes' ? decodeUtf8Bytes(item.bytes) : item.text
+      }
+      return { text: text, bytes: utf8Encode(text) }
+    })
+  }
+
+  return {
+    fetchPageChunk: fetchPageChunk,
+    readWholeText: readWholeText,
+  }
+}
+
+module.exports = {
+  createChunkBridge: createChunkBridge,
+  base64ToBytes: base64ToBytes,
+  bytesToBase64: bytesToBase64,
+  utf8Encode: utf8Encode,
+  decodeUtf8Bytes: decodeUtf8Bytes,
+  incompleteTailStart: incompleteTailStart,
+  isBase64String: isBase64String,
 }
   }
 
@@ -118,7 +669,14 @@ module.exports = {
 
 var utils = require('./utils')
 
-var DEFAULT_RPC_TIMEOUT_MS = 30000
+// Control-plane methods: exportInfo / uiState / icon / migration / status.
+var DEFAULT_RPC_TIMEOUT_MS = 45000
+// http.request and http.chunk may wait on an upstream call; the page itself
+// gives up at 60 s, so Tier 2 allows the native bridge more headroom.
+var HTTP_RPC_TIMEOUT_MS = 120000
+// Kettu refuses native.send frames over 1 MB of JSON; keep a small margin
+// for the wrapper around the parameters.
+var MAX_NATIVE_FRAME_BYTES = 1024 * 1024 - 4096
 
 function createRpcClient(kettuApi, options) {
   var opts = options || {}
@@ -130,6 +688,21 @@ function createRpcClient(kettuApi, options) {
   var running = false
   var startingPromise = null
   var pending = Object.create(null)
+
+  function nextId(preferred) {
+    if (typeof preferred === 'string' && preferred.length > 0 && !pending[preferred]) {
+      return preferred
+    }
+    var id = ''
+    do {
+      id = 'r-' + seq++
+    } while (pending[id])
+    if (typeof preferred === 'string' && preferred.length > 0) {
+      var candidate = preferred + '-' + seq++
+      if (!pending[candidate]) return candidate
+    }
+    return id
+  }
 
   function rejectAllPending(code, message, data) {
     var keys = Object.keys(pending)
@@ -158,37 +731,59 @@ function createRpcClient(kettuApi, options) {
       .catch(function (err) {
         running = false
         startingPromise = null
-        throw err
+        throw utils.normalizeError(err, -32000)
       })
     return startingPromise
   }
 
-  function call(method, params, reqId) {
-    var id = typeof reqId === 'string' && reqId.length > 0 ? reqId : 'r-' + seq++
+  function call(method, params, reqId, callTimeoutMs) {
+    var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
       return new Promise(function (resolve, reject) {
-        if (pending[id]) {
-          id = id + '-' + seq++
+        var id = nextId(reqId)
+        var frame = {
+          jsonrpc: '2.0',
+          id: id,
+          method: method,
+          params: params !== undefined && params !== null ? params : {},
+        }
+        var encoded
+        try {
+          encoded = JSON.stringify(frame)
+        } catch (err) {
+          reject(
+            utils.makeRpcError(-32602, 'Invalid RPC params: ' + (err && err.message ? err.message : String(err)), {
+              method: method,
+            }),
+          )
+          return
+        }
+        if (utils.utf8ByteLength(encoded) > MAX_NATIVE_FRAME_BYTES) {
+          reject(
+            utils.makeRpcError(-32602, 'Request exceeds the 1 MB message limit', {
+              method: method,
+              limit: MAX_NATIVE_FRAME_BYTES,
+            }),
+          )
+          return
         }
         var timer = setTimeout(function () {
           if (pending[id]) {
             delete pending[id]
-            reject(utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, { method: method, timeoutMs: timeoutMs }))
+            reject(
+              utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
+                method: method,
+                timeoutMs: limit,
+              }),
+            )
           }
-        }, timeoutMs)
+        }, limit)
 
         pending[id] = {
           resolve: resolve,
           reject: reject,
           timer: timer,
           method: method,
-        }
-
-        var frame = {
-          jsonrpc: '2.0',
-          id: id,
-          method: method,
-          params: params !== undefined && params !== null ? params : {},
         }
 
         Promise.resolve()
@@ -276,6 +871,501 @@ function createRpcClient(kettuApi, options) {
 module.exports = {
   createRpcClient: createRpcClient,
   DEFAULT_RPC_TIMEOUT_MS: DEFAULT_RPC_TIMEOUT_MS,
+  HTTP_RPC_TIMEOUT_MS: HTTP_RPC_TIMEOUT_MS,
+  MAX_NATIVE_FRAME_BYTES: MAX_NATIVE_FRAME_BYTES,
+}
+  }
+
+  __modules["./event-queue"] = function (require, module, exports) {
+'use strict'
+
+// Forward native event notifications to the page: coalesce by event name
+// (newer replaces older), flush at most one event per 100 ms slot (<= 10/s)
+// with the same priority order as the Go bridge emitter.
+var EVENT_GAP_MS = 100
+var EVENT_PRIORITY = ['migration.done', 'plugin.install', 'state', 'usage']
+
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function createEventQueue(broadcast, options) {
+  var opts = options || {}
+  var gap = typeof opts.gapMs === 'number' ? opts.gapMs : EVENT_GAP_MS
+  var pending = Object.create(null)
+  var timer = null
+  var lastFlushAt = -1e12
+
+  function hasPending() {
+    for (var k in pending) {
+      if (hasOwn(pending, k)) return true
+    }
+    return false
+  }
+
+  function pick() {
+    for (var i = 0; i < EVENT_PRIORITY.length; i++) {
+      var name = EVENT_PRIORITY[i]
+      if (hasOwn(pending, name)) return name
+    }
+    var keys = Object.keys(pending)
+    return keys.length > 0 ? keys[0] : ''
+  }
+
+  function schedule() {
+    if (timer) return
+    var wait = gap - (Date.now() - lastFlushAt)
+    if (wait <= 0) {
+      flush()
+      return
+    }
+    timer = setTimeout(function () {
+      timer = null
+      flush()
+    }, wait < 1 ? 1 : wait)
+  }
+
+  function flush() {
+    timer = null
+    var name = pick()
+    if (!name) return
+    var data = pending[name]
+    delete pending[name]
+    lastFlushAt = Date.now()
+    try {
+      broadcast(name, data)
+    } catch (e) {
+      /* page delivery is best effort */
+    }
+    if (hasPending()) schedule()
+  }
+
+  function enqueue(name, data) {
+    if (!name) return
+    pending[name] = data
+    schedule()
+  }
+
+  function clear() {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    pending = Object.create(null)
+  }
+
+  return {
+    enqueue: enqueue,
+    clear: clear,
+    pendingCount: function () {
+      return Object.keys(pending).length
+    },
+  }
+}
+
+module.exports = {
+  createEventQueue: createEventQueue,
+  EVENT_GAP_MS: EVENT_GAP_MS,
+  EVENT_PRIORITY: EVENT_PRIORITY,
+}
+  }
+
+  __modules["./bridge"] = function (require, module, exports) {
+'use strict'
+
+var utils = require('./utils')
+var chunkMod = require('./chunk')
+var rpcMod = require('./rpc-client')
+
+var ICON_TIMEOUT_MS = 15000
+var MAX_ICON_DATA_URL = 512 * 1024
+var MAX_ICON_CACHE = 64
+var MAX_ICON_CACHE_BYTES = 4 * 1024 * 1024
+
+var MIME_BY_EXT = {
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  ico: 'image/x-icon',
+}
+
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function ensureParams(params, locale) {
+  if (params === undefined || params === null) return {}
+  if (!utils.isPlainObject(params)) {
+    throw utils.makeRpcError(-32602, utils.t(locale, 'Invalid params: must be an object', '参数无效：必须是对象'), {
+      field: 'params',
+    })
+  }
+  return params
+}
+
+function callWithFallback(rpcClient, methods, params, reqId) {
+  var index = 0
+  function attempt() {
+    var method = methods[index++]
+    var callReqId = index === 1 ? reqId : undefined
+    return rpcClient.call(method, params, callReqId).catch(function (err) {
+      if (err && err.code === -32601 && index < methods.length) {
+        return attempt()
+      }
+      throw err
+    })
+  }
+  return attempt()
+}
+
+function adaptUiStateGet(res, params) {
+  if (typeof params.key === 'string' && params.key) {
+    var single = { key: params.key, value: null }
+    if (res && typeof res === 'object') {
+      if (hasOwn(res, 'value')) single.value = res.value
+      else if (res.state && typeof res.state === 'object' && hasOwn(res.state, params.key)) {
+        single.value = res.state[params.key]
+      }
+      if (res.updatedAt !== undefined) single.updatedAt = res.updatedAt
+    }
+    return single
+  }
+  var values = {}
+  var updatedAt
+  if (res && typeof res === 'object') {
+    var src = null
+    if (res.values && typeof res.values === 'object' && !Array.isArray(res.values)) {
+      src = res.values
+    } else if (res.state && typeof res.state === 'object' && !Array.isArray(res.state)) {
+      src = res.state
+    }
+    if (src) {
+      var keys = Object.keys(src)
+      for (var i = 0; i < keys.length; i++) values[keys[i]] = src[keys[i]]
+    }
+    updatedAt = res.updatedAt
+  }
+  var out = { values: values }
+  if (updatedAt !== undefined) out.updatedAt = updatedAt
+  return out
+}
+
+function normalizeLoopbackKey(res) {
+  if (typeof res === 'string') return { key: res, loopbackKey: res }
+  if (res && typeof res === 'object') {
+    var out = utils.copyOwn({}, res)
+    var key = ''
+    if (typeof out.key === 'string' && out.key) key = out.key
+    else if (typeof out.loopbackKey === 'string' && out.loopbackKey) key = out.loopbackKey
+    if (key) {
+      out.key = key
+      out.loopbackKey = key
+    }
+    return out
+  }
+  return { key: '', loopbackKey: '' }
+}
+
+function contentTypeOf(headers) {
+  if (!headers || typeof headers !== 'object') return ''
+  var keys = Object.keys(headers)
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === 'content-type') {
+      var raw = headers[keys[i]]
+      if (typeof raw !== 'string') return ''
+      var semi = raw.indexOf(';')
+      return (semi >= 0 ? raw.slice(0, semi) : raw).trim().toLowerCase()
+    }
+  }
+  return ''
+}
+
+function mimeFromPath(path) {
+  var clean = String(path || '').split('?')[0].split('#')[0]
+  var dot = clean.lastIndexOf('.')
+  if (dot < 0) return ''
+  var ext = clean.slice(dot + 1).toLowerCase()
+  return MIME_BY_EXT[ext] || ''
+}
+
+function isSafeIconFile(name) {
+  if (typeof name !== 'string' || !name || name.length > 120) return false
+  if (name.indexOf('..') >= 0) return false
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+}
+
+function iconPathForName(name, locale) {
+  var raw = typeof name === 'string' ? name.trim() : ''
+  if (
+    !raw ||
+    raw.indexOf('\\') >= 0 ||
+    raw.indexOf('..') >= 0 ||
+    raw.indexOf('?') >= 0 ||
+    raw.indexOf('#') >= 0 ||
+    /[\u0000-\u001f\u007f]/.test(raw)
+  ) {
+    throw utils.makeRpcError(-32602, utils.t(locale, 'Invalid icon name', '无效的图标名称'), { field: 'name' })
+  }
+  if (raw.indexOf('api/icons/') === 0) {
+    var stored = raw.slice('api/icons/'.length)
+    if (!stored || stored.length > 200 || stored.indexOf('/') >= 0) {
+      throw utils.makeRpcError(-32602, utils.t(locale, 'Invalid icon name', '无效的图标名称'), { field: 'name' })
+    }
+    return '/api/icons/' + stored
+  }
+  if (raw.indexOf('icons/') === 0) raw = raw.slice('icons/'.length)
+  if (!isSafeIconFile(raw)) {
+    throw utils.makeRpcError(-32602, utils.t(locale, 'Invalid icon name', '无效的图标名称'), { field: 'name' })
+  }
+  return '/icons/' + encodeURIComponent(raw)
+}
+
+function isRemoteIconUrl(value) {
+  return (
+    value.indexOf('http://') === 0 || value.indexOf('https://') === 0 || value.indexOf('data:image/') === 0
+  )
+}
+
+function createBridgeAdapter(rpcClient, chunkBridge) {
+  var iconCache = Object.create(null)
+  var iconOrder = []
+  var iconCacheBytes = 0
+
+  function putIconCache(path, result) {
+    if (iconCache[path]) {
+      iconCacheBytes -= iconCache[path].dataUrl.length
+    } else {
+      iconOrder.push(path)
+    }
+    iconCache[path] = result
+    iconCacheBytes += result.dataUrl.length
+    while (iconOrder.length > MAX_ICON_CACHE || iconCacheBytes > MAX_ICON_CACHE_BYTES) {
+      var oldest = iconOrder.shift()
+      var dropped = iconCache[oldest]
+      if (dropped) {
+        iconCacheBytes -= dropped.dataUrl.length
+        delete iconCache[oldest]
+      }
+    }
+  }
+
+  function requestHttp(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call('http.request', p, reqId, rpcMod.HTTP_RPC_TIMEOUT_MS)
+  }
+
+  function requestChunk(params, reqId, locale) {
+    return chunkBridge.fetchPageChunk(params, reqId, locale)
+  }
+
+  function exportInfo(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return callWithFallback(rpcClient, ['bridge.exportInfo', 'kettu.exportInfo'], p, reqId)
+  }
+
+  function loopbackKey(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient
+      .call('bridge.loopbackKey', p, reqId)
+      .catch(function (err) {
+        if (err && err.code === -32601) {
+          return callWithFallback(rpcClient, ['bridge.exportInfo', 'kettu.exportInfo'], {
+            protocol: 'anthropic',
+          }).then(function (info) {
+            var key = info && typeof info.loopbackKey === 'string' ? info.loopbackKey : ''
+            return normalizeLoopbackKey({ key: key, loopbackKey: key })
+          })
+        }
+        throw err
+      })
+      .then(normalizeLoopbackKey)
+  }
+
+  function uiStateGet(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call('bridge.uiState.get', p, reqId).then(function (res) {
+      return adaptUiStateGet(res, p)
+    })
+  }
+
+  function uiStateSet(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    var q = {}
+    if (typeof p.key === 'string' && p.key) {
+      q.key = p.key
+      q.value = p.value === undefined ? null : p.value
+    } else if (hasOwn(p, 'state')) {
+      q.state = p.state
+    } else {
+      q = p
+    }
+    return rpcClient.call('bridge.uiState.set', q, reqId).then(function (res) {
+      var out = utils.copyOwn({}, res)
+      var ok = !(res && res.ok === false)
+      out.ok = ok
+      out.saved = ok
+      return out
+    })
+  }
+
+  function migration(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call('bridge.migration', p, reqId).then(function (res) {
+      var out = utils.copyOwn({}, res)
+      var report = res && res.report ? res.report : null
+      if (!out.values || typeof out.values !== 'object') out.values = {}
+      if (report) {
+        if (out.migrated === undefined) out.migrated = !!report.migrated
+        if (out.ok === undefined) out.ok = report.ok !== false
+      } else if (out.migrated === undefined) {
+        out.migrated = false
+      }
+      return out
+    })
+  }
+
+  function callNativeIcon(url, params) {
+    var q = { url: url }
+    if (params && params.mask) q.mask = true
+    return rpcClient.call('bridge.icon', q, undefined, ICON_TIMEOUT_MS).then(function (res) {
+      if (typeof res === 'string') return { ok: true, url: res, dataUrl: res }
+      if (res && typeof res === 'object') {
+        var dataUrl =
+          typeof res.dataUrl === 'string' && res.dataUrl
+            ? res.dataUrl
+            : typeof res.url === 'string'
+              ? res.url
+              : ''
+        if (dataUrl && res.ok !== false) {
+          var okOut = utils.copyOwn({}, res)
+          okOut.ok = true
+          okOut.url = dataUrl
+          okOut.dataUrl = dataUrl
+          if (okOut.sourceUrl === undefined) okOut.sourceUrl = url
+          return okOut
+        }
+        var failOut = utils.copyOwn({}, res)
+        failOut.ok = false
+        if (!failOut.detail) failOut.detail = 'icon not found'
+        return failOut
+      }
+      return { ok: false, detail: 'icon not found' }
+    })
+  }
+
+  function fetchIconByPath(path, locale) {
+    if (iconCache[path]) return Promise.resolve(utils.copyOwn({}, iconCache[path]))
+    return rpcClient
+      .call('http.request', { method: 'GET', path: path }, undefined, ICON_TIMEOUT_MS)
+      .then(function (res) {
+        if (!res || typeof res !== 'object') {
+          throw utils.makeRpcError(-32000, 'Gateway returned an invalid icon response')
+        }
+        if (res.chunked) {
+          return chunkBridge.readWholeText(res, ICON_TIMEOUT_MS).then(function (full) {
+            return { status: 200, headers: {}, body: full.text }
+          })
+        }
+        return res
+      })
+      .then(function (res) {
+        var status = typeof res.status === 'number' ? res.status : 200
+        if (status < 200 || status >= 300) {
+          return {
+            ok: false,
+            detail: utils.t(locale, 'Icon not found (HTTP ' + status + ')', '图标不存在（HTTP ' + status + '）'),
+          }
+        }
+        var body =
+          typeof res.body === 'string' ? res.body : res.body === undefined || res.body === null ? '' : String(res.body)
+        var mime = contentTypeOf(res.headers) || mimeFromPath(path)
+        if (!mime || mime.indexOf('image/') !== 0) {
+          return {
+            ok: false,
+            detail: utils.t(locale, 'Icon response is not an image', '图标响应不是图片'),
+          }
+        }
+        if (mime !== 'image/svg+xml' && body.indexOf('\ufffd') >= 0) {
+          return {
+            ok: false,
+            detail: utils.t(
+              locale,
+              'Binary icon is not readable through http.request',
+              'http.request 无法读取二进制图标',
+            ),
+          }
+        }
+        var bytes = chunkMod.utf8Encode(body)
+        var dataUrl = 'data:' + mime + ';base64,' + chunkMod.bytesToBase64(bytes)
+        if (dataUrl.length > MAX_ICON_DATA_URL) {
+          return {
+            ok: false,
+            detail: utils.t(locale, 'Icon exceeds 512 KiB', '图标超过 512 KiB'),
+          }
+        }
+        var result = { ok: true, url: dataUrl, dataUrl: dataUrl, sourceUrl: path }
+        putIconCache(path, result)
+        return utils.copyOwn({}, result)
+      })
+  }
+
+  function icon(params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    var url = typeof p.url === 'string' ? p.url.trim() : ''
+    if (url) {
+      if (!isRemoteIconUrl(url)) {
+        return Promise.reject(
+          utils.makeRpcError(
+            -32602,
+            utils.t(locale, 'Icon url must be http(s) or data:image/', '图标 url 必须是 http(s) 或 data:image/'),
+            { field: 'url' },
+          ),
+        )
+      }
+      return callNativeIcon(url, p)
+    }
+    var name = typeof p.name === 'string' ? p.name.trim() : ''
+    if (!name) {
+      return Promise.reject(
+        utils.makeRpcError(-32602, utils.t(locale, 'Icon name or url is required', '缺少图标 name 或 url 参数'), {
+          field: 'name',
+        }),
+      )
+    }
+    if (isRemoteIconUrl(name)) {
+      return callNativeIcon(name, p)
+    }
+    var path
+    try {
+      path = iconPathForName(name, locale)
+    } catch (err) {
+      return Promise.reject(err)
+    }
+    return fetchIconByPath(path, locale)
+  }
+
+  return {
+    requestHttp: requestHttp,
+    requestChunk: requestChunk,
+    exportInfo: exportInfo,
+    loopbackKey: loopbackKey,
+    uiStateGet: uiStateGet,
+    uiStateSet: uiStateSet,
+    migration: migration,
+    icon: icon,
+  }
+}
+
+module.exports = {
+  createBridgeAdapter: createBridgeAdapter,
+  adaptUiStateGet: adaptUiStateGet,
+  normalizeLoopbackKey: normalizeLoopbackKey,
+  iconPathForName: iconPathForName,
+  ICON_TIMEOUT_MS: ICON_TIMEOUT_MS,
+  MAX_ICON_DATA_URL: MAX_ICON_DATA_URL,
 }
   }
 
@@ -330,6 +1420,16 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
+  function exportInfo(protocol) {
+    var params = { protocol: protocol }
+    return rpcClient.call('bridge.exportInfo', params).catch(function (err) {
+      if (err && err.code === -32601) {
+        return rpcClient.call('kettu.exportInfo', params)
+      }
+      throw err
+    })
+  }
+
   function syncRegisteredProvider(params, options) {
     var opts = options || {}
     var silent = !!opts.silent
@@ -339,7 +1439,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
-    return rpcClient.call('kettu.exportInfo', { protocol: protocol }).then(function (info) {
+    return exportInfo(protocol).then(function (info) {
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
       }
@@ -625,13 +1725,15 @@ function buildStatusView(state, locale, isPage) {
         : 0
   var lanText =
     state && state.lanEnabled
-      ? Array.isArray(state.lanAddresses) && state.lanAddresses.length > 0
-        ? state.lanAddresses
-            .map(function (addr) {
-              return 'http://' + addr + ':' + (state.port || 18425)
-            })
-            .join(', ')
-        : utils.t(locale, 'Enabled', '已开启')
+      ? Array.isArray(state.lanUrls) && state.lanUrls.length > 0
+        ? state.lanUrls.join(', ')
+        : Array.isArray(state.lanAddresses) && state.lanAddresses.length > 0
+          ? state.lanAddresses
+              .map(function (addr) {
+                return 'http://' + addr + ':' + (state.port || 18425)
+              })
+              .join(', ')
+          : utils.t(locale, 'Enabled', '已开启')
       : utils.t(locale, 'Localhost only (127.0.0.1)', '仅本机（127.0.0.1）')
 
   var fields = [
@@ -734,38 +1836,51 @@ var utils = require('./utils')
 var rpcMod = require('./rpc-client')
 var hostMod = require('./host-bridge')
 var viewsMod = require('./views')
+var chunkMod = require('./chunk')
+var bridgeMod = require('./bridge')
+var eventQueueMod = require('./event-queue')
 
-var GATEWAY_EVENT_MAP = {
-  'event.gateway.state': 'gateway.state',
-  'event.log.entry': 'log.entry',
-  'event.oauth.completed': 'oauth.completed',
+var MAX_PAGE_MESSAGE_BYTES = 1024 * 1024 - 4096
+
+// Native event notifications (Go bridge contract v1) mapped to page events.
+var EVENT_MAP = {
+  'event.state': 'state',
+  'event.gateway.state': 'state',
+  'event.usage': 'usage',
+  'event.plugin.install': 'plugin.install',
+  'event.migration.done': 'migration.done',
 }
 
+// Page method -> native JSON-RPC method. Aliases are accepted so both the
+// new page names (kettu.exportInfo / bridge.exportInfo) and the bare names
+// used by bridge envelopes keep working.
 var FORWARDED_METHODS = {
-  'gateway.status': true,
-  'gateway.updateServer': true,
-  'upstreams.list': true,
-  'upstreams.presets': true,
-  'upstreams.save': true,
-  'upstreams.delete': true,
-  'upstreams.test': true,
-  'upstreams.fetchModels': true,
-  'upstreams.fetchIcon': true,
-  'oauth.start': true,
-  'oauth.poll': true,
-  'oauth.status': true,
-  'oauth.cancel': true,
-  'oauth.discoverLocal': true,
-  'groups.list': true,
-  'groups.save': true,
-  'groups.delete': true,
-  'keys.list': true,
-  'keys.create': true,
-  'keys.update': true,
-  'keys.revoke': true,
-  'logs.recent': true,
-  'stats.summary': true,
-  'kettu.exportInfo': true,
+  'http.request': 'http.request',
+  'http.chunk': 'http.chunk',
+  'bridge.exportInfo': 'bridge.exportInfo',
+  'kettu.exportInfo': 'bridge.exportInfo',
+  exportInfo: 'bridge.exportInfo',
+  'bridge.loopbackKey': 'bridge.loopbackKey',
+  'kettu.loopbackKey': 'bridge.loopbackKey',
+  loopbackKey: 'bridge.loopbackKey',
+  'bridge.uiState.get': 'bridge.uiState.get',
+  'uiState.get': 'bridge.uiState.get',
+  'bridge.uiState.set': 'bridge.uiState.set',
+  'uiState.set': 'bridge.uiState.set',
+  'bridge.icon': 'bridge.icon',
+  icon: 'bridge.icon',
+  'bridge.migration': 'bridge.migration',
+  migration: 'bridge.migration',
+  'gateway.status': 'gateway.status',
+}
+
+var LOCAL_METHODS = {
+  'kettu.importProvidersDraft': 'importProvidersDraft',
+  importProvidersDraft: 'importProvidersDraft',
+  'kettu.syncRegisteredProvider': 'syncRegisteredProvider',
+  syncRegisteredProvider: 'syncRegisteredProvider',
+  'kettu.openExternal': 'openExternal',
+  openExternal: 'openExternal',
 }
 
 function init(kettuApi) {
@@ -776,6 +1891,7 @@ function init(kettuApi) {
     baseUrl: 'http://127.0.0.1:18425',
     lanEnabled: false,
     lanAddresses: [],
+    lanUrls: [],
     modelCount: 0,
     models: [],
   }
@@ -797,9 +1913,31 @@ function init(kettuApi) {
     })
   }
 
-  function broadcastToConsole(message) {
-    return kettuApi.call('ui.postMessage', message, { view: 'console' }).catch(function () {
+  function messageBytes(message) {
+    try {
+      return utils.utf8ByteLength(JSON.stringify(message))
+    } catch (e) {
+      return -1
+    }
+  }
+
+  function sendPageMessage(target, message) {
+    var bytes = messageBytes(message)
+    if (bytes < 0 || bytes > MAX_PAGE_MESSAGE_BYTES) return Promise.resolve(0)
+    return kettuApi.call('ui.postMessage', message, target).catch(function () {
       return 0
+    })
+  }
+
+  function broadcastToConsole(message) {
+    return sendPageMessage({ view: 'console' }, message)
+  }
+
+  function broadcastEvent(name, data) {
+    return broadcastToConsole({
+      type: 'event',
+      event: name,
+      data: data !== undefined ? data : null,
     })
   }
 
@@ -809,29 +1947,29 @@ function init(kettuApi) {
     })
   }
 
+  var eventQueue = eventQueueMod.createEventQueue(function (name, data) {
+    broadcastEvent(name, data)
+  })
+
   var hostBridge = null
 
   var rpcClient = rpcMod.createRpcClient(kettuApi, {
     onEvent: function (method, params) {
-      var uiEvent = GATEWAY_EVENT_MAP[method]
-      if (!uiEvent) return
-
-      if (method === 'event.gateway.state' && params && typeof params === 'object') {
-        latestState = params
-        rpcClient.setRunning(!!params.running)
-        updateStatusBar()
-        updateSidebarBadge(null)
-        refreshDeclarativeViews()
-        if (hostBridge && params.running) {
-          hostBridge.autoSyncIfEnabled(currentLocale)
+      if (method === 'event.state' || method === 'event.gateway.state') {
+        if (params && typeof params === 'object') {
+          latestState = params
+          rpcClient.setRunning(!!params.running)
+          updateStatusBar()
+          updateSidebarBadge(params.running ? null : true)
+          refreshDeclarativeViews()
+          if (hostBridge && params.running) {
+            hostBridge.autoSyncIfEnabled(currentLocale)
+          }
         }
       }
-
-      broadcastToConsole({
-        type: 'event',
-        event: uiEvent,
-        data: params !== undefined ? params : null,
-      })
+      var uiEvent = EVENT_MAP[method]
+      if (!uiEvent) return
+      eventQueue.enqueue(uiEvent, params !== undefined ? params : null)
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
@@ -841,6 +1979,7 @@ function init(kettuApi) {
         baseUrl: latestState && latestState.baseUrl ? latestState.baseUrl : 'http://127.0.0.1:18425',
         lanEnabled: !!(latestState && latestState.lanEnabled),
         lanAddresses: latestState && Array.isArray(latestState.lanAddresses) ? latestState.lanAddresses : [],
+        lanUrls: latestState && Array.isArray(latestState.lanUrls) ? latestState.lanUrls : [],
         modelCount: latestState && typeof latestState.modelCount === 'number' ? latestState.modelCount : 0,
         models: latestState && Array.isArray(latestState.models) ? latestState.models : [],
         exitOutcome: outcome,
@@ -848,14 +1987,12 @@ function init(kettuApi) {
       updateStatusBar()
       updateSidebarBadge(outcome === 'restarting' ? null : true)
       refreshDeclarativeViews()
-      broadcastToConsole({
-        type: 'event',
-        event: 'gateway.state',
-        data: latestState,
-      })
+      eventQueue.enqueue('state', latestState)
     },
   })
 
+  var chunkBridge = chunkMod.createChunkBridge(rpcClient)
+  var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
   function refreshGatewayStatus() {
@@ -875,22 +2012,41 @@ function init(kettuApi) {
   }
 
   function dispatchRpc(method, params, reqId, locale) {
-    if (method === 'kettu.importProvidersDraft') {
+    var local = LOCAL_METHODS[method]
+    if (local === 'importProvidersDraft') {
       return hostBridge.importProvidersDraft()
     }
-    if (method === 'kettu.syncRegisteredProvider') {
+    if (local === 'syncRegisteredProvider') {
       return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale })
     }
-    if (method === 'kettu.openExternal') {
+    if (local === 'openExternal') {
       return hostBridge.openExternal(params || {}, locale)
     }
-    if (FORWARDED_METHODS[method]) {
-      return rpcClient.call(method, params !== undefined ? params : {}, reqId).then(function (res) {
-        if ((method === 'gateway.status' || method === 'gateway.updateServer') && res && typeof res === 'object') {
-          latestState = res
+
+    var nativeMethod = FORWARDED_METHODS[method]
+    if (!nativeMethod) {
+      return Promise.reject(
+        utils.makeRpcError(-32601, utils.t(locale, 'Unknown RPC method: ' + method, '未知的 RPC 方法：' + method), {
+          method: method,
+        }),
+      )
+    }
+    if (nativeMethod === 'http.request') return bridgeApi.requestHttp(params, reqId, locale)
+    if (nativeMethod === 'http.chunk') return bridgeApi.requestChunk(params, reqId, locale)
+    if (nativeMethod === 'bridge.exportInfo') return bridgeApi.exportInfo(params, reqId, locale)
+    if (nativeMethod === 'bridge.loopbackKey') return bridgeApi.loopbackKey(params, reqId, locale)
+    if (nativeMethod === 'bridge.uiState.get') return bridgeApi.uiStateGet(params, reqId, locale)
+    if (nativeMethod === 'bridge.uiState.set') return bridgeApi.uiStateSet(params, reqId, locale)
+    if (nativeMethod === 'bridge.icon') return bridgeApi.icon(params, reqId, locale)
+    if (nativeMethod === 'bridge.migration') return bridgeApi.migration(params, reqId, locale)
+    if (nativeMethod === 'gateway.status') {
+      return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
+        if (st && typeof st === 'object') {
+          latestState = st
           updateStatusBar()
+          updateSidebarBadge(st.running ? null : true)
         }
-        return res
+        return st
       })
     }
     return Promise.reject(
@@ -898,6 +2054,23 @@ function init(kettuApi) {
         method: method,
       }),
     )
+  }
+
+  function deliverReply(target, replyType, message) {
+    var bytes = messageBytes(message)
+    if (bytes < 0 || bytes > MAX_PAGE_MESSAGE_BYTES) {
+      var errorData = { limit: MAX_PAGE_MESSAGE_BYTES }
+      if (bytes >= 0) errorData.bytes = bytes
+      message = {
+        type: replyType,
+        reqId: message && message.reqId !== undefined ? message.reqId : '',
+        ok: false,
+        error: utils.makeRpcError(-32000, 'Response exceeds the 1 MB message limit', errorData),
+      }
+    }
+    return kettuApi.call('ui.postMessage', message, target).catch(function () {
+      return 0
+    })
   }
 
   // Register listeners synchronously on load
@@ -933,6 +2106,10 @@ function init(kettuApi) {
       if (rpcClient.isRunning()) {
         hostBridge.autoSyncIfEnabled(currentLocale)
       }
+      return
+    }
+    if (payload.key === 'autoSyncProvider' && payload.value !== false && rpcClient.isRunning()) {
+      hostBridge.autoSyncIfEnabled(currentLocale)
     }
   })
 
@@ -943,13 +2120,16 @@ function init(kettuApi) {
   kettuApi.on('ui.message', function (payload) {
     if (!payload || typeof payload !== 'object') return
     var msg = payload.message
-    if (!msg || typeof msg !== 'object' || msg.type !== 'rpc') return
+    if (!msg || typeof msg !== 'object') return
+    var envelope = msg.type === 'bridge' ? 'bridge' : msg.type === 'rpc' ? 'rpc' : ''
+    if (!envelope) return
 
     var reqId = typeof msg.reqId === 'string' ? msg.reqId : ''
     var method = typeof msg.method === 'string' ? msg.method : ''
     var frame = payload.frame
     var locale = typeof payload.locale === 'string' && payload.locale ? payload.locale : currentLocale
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
+    var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
     return Promise.resolve()
       .then(function () {
@@ -959,28 +2139,20 @@ function init(kettuApi) {
         return dispatchRpc(method, msg.params, reqId, locale)
       })
       .then(function (result) {
-        return kettuApi.call(
-          'ui.postMessage',
-          {
-            type: 'rpc.result',
-            reqId: reqId,
-            ok: true,
-            result: result !== undefined ? result : null,
-          },
-          target,
-        )
+        return deliverReply(target, replyType, {
+          type: replyType,
+          reqId: reqId,
+          ok: true,
+          result: result !== undefined ? result : null,
+        })
       })
       .catch(function (err) {
-        return kettuApi.call(
-          'ui.postMessage',
-          {
-            type: 'rpc.result',
-            reqId: reqId,
-            ok: false,
-            error: utils.normalizeError(err, -32000),
-          },
-          target,
-        )
+        return deliverReply(target, replyType, {
+          type: replyType,
+          reqId: reqId,
+          ok: false,
+          error: utils.normalizeError(err, -32000),
+        })
       })
   })
 
@@ -1108,6 +2280,11 @@ if (typeof kettu !== 'undefined') {
 module.exports = {
   init: init,
   FORWARDED_METHODS: FORWARDED_METHODS,
+  EVENT_MAP: EVENT_MAP,
+  LOCAL_METHODS: LOCAL_METHODS,
+  DEFAULT_RPC_TIMEOUT_MS: rpcMod.DEFAULT_RPC_TIMEOUT_MS,
+  HTTP_RPC_TIMEOUT_MS: rpcMod.HTTP_RPC_TIMEOUT_MS,
+  MAX_PAGE_MESSAGE_BYTES: MAX_PAGE_MESSAGE_BYTES,
 }
   }
 
