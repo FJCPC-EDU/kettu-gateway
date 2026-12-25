@@ -33,6 +33,7 @@ function makeEnv(opts = {}) {
       docListeners.get(type).push(fn)
     },
   }
+  const historyCalls = { replaceState: 0, pushState: 0 }
   const sandbox = {
     console: opts.console || console,
     setTimeout,
@@ -44,8 +45,12 @@ function makeEnv(opts = {}) {
     location: { origin: 'http://localhost', href: 'http://localhost/', search: '' },
     navigator: opts.navigator || {},
     history: {
-      replaceState() {},
-      pushState() {},
+      replaceState() {
+        historyCalls.replaceState++
+      },
+      pushState() {
+        historyCalls.pushState++
+      },
     },
     trustedTypes: opts.trustedTypes,
     __KG_GOLDEN: opts.golden,
@@ -61,6 +66,7 @@ function makeEnv(opts = {}) {
     document,
     rootProps,
     bridge: sandbox.__kgBridge,
+    historyCalls,
     dispatchDoc(type) {
       for (const fn of docListeners.get(type) || []) fn({ type })
     },
@@ -97,6 +103,26 @@ function fakeHost(handler, extra = {}) {
   }
   return host
 }
+
+test('history.replaceState/pushState are pure no-ops: real methods never run', () => {
+  const env = makeEnv()
+  const h = env.w.history
+  assert.equal(typeof h.replaceState, 'function')
+  assert.equal(typeof h.pushState, 'function')
+  // Native signature (data, unused, optional url): arity and return preserved.
+  assert.equal(h.replaceState.length, 2)
+  assert.equal(h.pushState.length, 2)
+  assert.equal(h.replaceState({ view: 'groups' }, '', '?view=groups'), undefined)
+  assert.equal(h.pushState({ view: 'usage' }, '', '?view=usage'), undefined)
+  assert.equal(h.replaceState(null, '', 'https://evil.example/'), undefined)
+  assert.equal(env.historyCalls.replaceState, 0, 'real history.replaceState must never be called')
+  assert.equal(env.historyCalls.pushState, 0, 'real history.pushState must never be called')
+  // Calling them without arguments still succeeds (upstream syncURL paths).
+  assert.equal(h.replaceState(), undefined)
+  assert.equal(h.pushState(), undefined)
+  assert.equal(env.historyCalls.replaceState, 0)
+  assert.equal(env.historyCalls.pushState, 0)
+})
 
 test('http.request envelope, same-origin URLs and external URL refusal', async () => {
   const requests = []

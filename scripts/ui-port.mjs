@@ -209,6 +209,11 @@ function rewriteImports(src, file, collectedDeps) {
   // A page has no navigation: a mailto/links jump goes through openExternal
   // (window.open is bridged). Upstream assigned location.href in web mode.
   out = out.replace(/location\.href = SPONSOR_MAIL/g, 'window.open(SPONSOR_MAIL, "_blank")')
+  // Kettu stops a plugin page the moment it reloads or navigates itself.
+  // Neutralise every location.reload()/replace()/assign() call here (core
+  // scripts and lazy modules); window.__kgNoop is installed first thing by
+  // ui/runtime/guard.js.
+  out = out.replace(/\b(?:window\s*\.\s*)?location\s*\.\s*(?:reload|replace|assign)\s*\(/g, 'window.__kgNoop(')
   return out
 }
 
@@ -539,12 +544,13 @@ ${readRepo(ADAPT_FILES.start)}
 };
 `
 
+const guardCode = readRepo(RUNTIME_FILES.guard)
 const bridgeCode = readRepo(RUNTIME_FILES.bridge)
 const relocateCode = readRepo(RUNTIME_FILES.relocate)
 const bootCode = readRepo(RUNTIME_FILES.boot)
 const goldenRaw = fs.existsSync(path.join(repoRoot, GOLDEN_FILE)) ? readRepo(GOLDEN_FILE) : '{}'
 
-const rawJs = `window.__KG_GOLDEN = ${goldenRaw};\n${bridgeCode};\n${relocateCode};\nwindow.__kgApp = function () {\n${appBody}\n};\n${bootCode};\nwindow.__kgBoot();\n`
+const rawJs = `${guardCode};\nwindow.__KG_GOLDEN = ${goldenRaw};\n${bridgeCode};\n${relocateCode};\nwindow.__kgApp = function () {\n${appBody}\n};\n${bootCode};\nwindow.__kgBoot();\n`
 
 // CSS
 let cssRaw = STYLE_FILES.map((f) => patchCss(readText(f))).join('\n')

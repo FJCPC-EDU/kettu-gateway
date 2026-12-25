@@ -1173,24 +1173,16 @@
     return null
   }
   W.fetch = fetchShim
-  // history.replaceState throws in opaque-origin documents (file:, srcdoc);
-  // navigation state is kept in uiState instead.
-  if (W.history && typeof W.history.replaceState === 'function') {
-    var realReplace = W.history.replaceState.bind(W.history)
-    var realPush = W.history.pushState.bind(W.history)
-    W.history.replaceState = function () {
-      try {
-        realReplace.apply(null, arguments)
-      } catch (e) {
-        /* opaque origin: ignore */
-      }
+  // Kettu stops a plugin page the moment its URL changes (no error is
+  // thrown: the host sees the navigation and terminates the page). history
+  // methods are therefore pure no-ops with the native signature and return
+  // value; navigation state lives in uiState (magpie.lastView / magpie.nav).
+  if (W.history) {
+    W.history.replaceState = function (state, title) {
+      return undefined
     }
-    W.history.pushState = function () {
-      try {
-        realPush.apply(null, arguments)
-      } catch (e) {
-        /* opaque origin: ignore */
-      }
+    W.history.pushState = function (state, title) {
+      return undefined
     }
   }
   // Visibility-aware intervals: callbacks do not run while the document is

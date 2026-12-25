@@ -172,6 +172,14 @@ test('shell: three nav groups, seven pages, no removed pages, zero errors', () =
   assert.ok(w.__kgBridge.stats().dropped === 0)
   // Mock traffic stayed within the bridge's cap: no drops, nothing queued.
   assert.equal(w.__kgBridge.stats().queued, 0)
+  // Navigation guard ran first and history methods never change the URL.
+  assert.equal(w.__kgNavGuard, true)
+  assert.equal(typeof w.__kgNoop, 'function')
+  assert.equal(w.__kgNoop(), undefined)
+  const hrefBefore = w.location.href
+  assert.equal(w.history.replaceState({ view: 'groups' }, '', '?view=groups'), undefined)
+  assert.equal(w.history.pushState({ view: 'usage' }, '', '?view=usage'), undefined)
+  assert.equal(w.location.href, hrefBefore, 'history no-ops must not change the page URL')
 })
 
 test('embedded settings: Gateway network and Masking privacy blocks', () => {
