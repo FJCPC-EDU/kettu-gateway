@@ -13,13 +13,15 @@ function buildStatusView(state, locale, isPage) {
         : 0
   var lanText =
     state && state.lanEnabled
-      ? Array.isArray(state.lanAddresses) && state.lanAddresses.length > 0
-        ? state.lanAddresses
-            .map(function (addr) {
-              return 'http://' + addr + ':' + (state.port || 18425)
-            })
-            .join(', ')
-        : utils.t(locale, 'Enabled', '已开启')
+      ? Array.isArray(state.lanUrls) && state.lanUrls.length > 0
+        ? state.lanUrls.join(', ')
+        : Array.isArray(state.lanAddresses) && state.lanAddresses.length > 0
+          ? state.lanAddresses
+              .map(function (addr) {
+                return 'http://' + addr + ':' + (state.port || 18425)
+              })
+              .join(', ')
+          : utils.t(locale, 'Enabled', '已开启')
       : utils.t(locale, 'Localhost only (127.0.0.1)', '仅本机（127.0.0.1）')
 
   var fields = [

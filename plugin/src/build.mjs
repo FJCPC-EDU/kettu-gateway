@@ -9,7 +9,10 @@ const outPath = path.join(pluginRoot, 'sh.kettu', 'main.js')
 
 const MODULES = [
   ['./utils', path.join(__dirname, 'utils.js')],
+  ['./chunk', path.join(__dirname, 'chunk.js')],
   ['./rpc-client', path.join(__dirname, 'rpc-client.js')],
+  ['./event-queue', path.join(__dirname, 'event-queue.js')],
+  ['./bridge', path.join(__dirname, 'bridge.js')],
   ['./host-bridge', path.join(__dirname, 'host-bridge.js')],
   ['./views', path.join(__dirname, 'views.js')],
   ['./index', path.join(__dirname, 'index.js')],

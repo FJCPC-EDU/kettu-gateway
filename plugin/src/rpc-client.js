@@ -2,7 +2,14 @@
 
 var utils = require('./utils')
 
-var DEFAULT_RPC_TIMEOUT_MS = 30000
+// Control-plane methods: exportInfo / uiState / icon / migration / status.
+var DEFAULT_RPC_TIMEOUT_MS = 45000
+// http.request and http.chunk may wait on an upstream call; the page itself
+// gives up at 60 s, so Tier 2 allows the native bridge more headroom.
+var HTTP_RPC_TIMEOUT_MS = 120000
+// Kettu refuses native.send frames over 1 MB of JSON; keep a small margin
+// for the wrapper around the parameters.
+var MAX_NATIVE_FRAME_BYTES = 1024 * 1024 - 4096
 
 function createRpcClient(kettuApi, options) {
   var opts = options || {}
@@ -14,6 +21,21 @@ function createRpcClient(kettuApi, options) {
   var running = false
   var startingPromise = null
   var pending = Object.create(null)
+
+  function nextId(preferred) {
+    if (typeof preferred === 'string' && preferred.length > 0 && !pending[preferred]) {
+      return preferred
+    }
+    var id = ''
+    do {
+      id = 'r-' + seq++
+    } while (pending[id])
+    if (typeof preferred === 'string' && preferred.length > 0) {
+      var candidate = preferred + '-' + seq++
+      if (!pending[candidate]) return candidate
+    }
+    return id
+  }
 
   function rejectAllPending(code, message, data) {
     var keys = Object.keys(pending)
@@ -42,37 +64,59 @@ function createRpcClient(kettuApi, options) {
       .catch(function (err) {
         running = false
         startingPromise = null
-        throw err
+        throw utils.normalizeError(err, -32000)
       })
     return startingPromise
   }
 
-  function call(method, params, reqId) {
-    var id = typeof reqId === 'string' && reqId.length > 0 ? reqId : 'r-' + seq++
+  function call(method, params, reqId, callTimeoutMs) {
+    var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
       return new Promise(function (resolve, reject) {
-        if (pending[id]) {
-          id = id + '-' + seq++
+        var id = nextId(reqId)
+        var frame = {
+          jsonrpc: '2.0',
+          id: id,
+          method: method,
+          params: params !== undefined && params !== null ? params : {},
+        }
+        var encoded
+        try {
+          encoded = JSON.stringify(frame)
+        } catch (err) {
+          reject(
+            utils.makeRpcError(-32602, 'Invalid RPC params: ' + (err && err.message ? err.message : String(err)), {
+              method: method,
+            }),
+          )
+          return
+        }
+        if (utils.utf8ByteLength(encoded) > MAX_NATIVE_FRAME_BYTES) {
+          reject(
+            utils.makeRpcError(-32602, 'Request exceeds the 1 MB message limit', {
+              method: method,
+              limit: MAX_NATIVE_FRAME_BYTES,
+            }),
+          )
+          return
         }
         var timer = setTimeout(function () {
           if (pending[id]) {
             delete pending[id]
-            reject(utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, { method: method, timeoutMs: timeoutMs }))
+            reject(
+              utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
+                method: method,
+                timeoutMs: limit,
+              }),
+            )
           }
-        }, timeoutMs)
+        }, limit)
 
         pending[id] = {
           resolve: resolve,
           reject: reject,
           timer: timer,
           method: method,
-        }
-
-        var frame = {
-          jsonrpc: '2.0',
-          id: id,
-          method: method,
-          params: params !== undefined && params !== null ? params : {},
         }
 
         Promise.resolve()
@@ -160,4 +204,6 @@ function createRpcClient(kettuApi, options) {
 module.exports = {
   createRpcClient: createRpcClient,
   DEFAULT_RPC_TIMEOUT_MS: DEFAULT_RPC_TIMEOUT_MS,
+  HTTP_RPC_TIMEOUT_MS: HTTP_RPC_TIMEOUT_MS,
+  MAX_NATIVE_FRAME_BYTES: MAX_NATIVE_FRAME_BYTES,
 }
