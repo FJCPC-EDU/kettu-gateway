@@ -69,14 +69,10 @@ func (a *CodexAdapter) ensureAccount(ctx context.Context, upstreamID string, acc
 	return fresh, nil
 }
 
-func applyCodexHeaders(h http.Header, acc types.Account) {
-	if acc.TokenData.AccessToken != "" {
-		h.Set("Authorization", "Bearer "+acc.TokenData.AccessToken)
+func (a *CodexAdapter) applyHeaders(call types.UpstreamCall, acc *types.Account) func(http.Header) {
+	return func(h http.Header) {
+		mergeBuiltHeaders(h, call.Upstream, acc, call.Request, call.Protocol, call.ClientHeaders)
 	}
-	if acc.TokenData.AccountID != "" {
-		h.Set("ChatGPT-Account-Id", acc.TokenData.AccountID)
-	}
-	h.Set("OpenAI-Beta", "responses=experimental")
 }
 
 func (a *CodexAdapter) Send(ctx context.Context, call types.UpstreamCall) (*types.Response, error) {
@@ -88,9 +84,7 @@ func (a *CodexAdapter) Send(ctx context.Context, call types.UpstreamCall) (*type
 	if err != nil {
 		return nil, err
 	}
-	return a.doer.send(ctx, call, baseURL, func(h http.Header) {
-		applyCodexHeaders(h, acc)
-	})
+	return a.doer.send(ctx, call, baseURL, a.applyHeaders(call, &acc))
 }
 
 func (a *CodexAdapter) Stream(ctx context.Context, call types.UpstreamCall, events chan<- types.StreamEvent) error {
@@ -103,18 +97,19 @@ func (a *CodexAdapter) Stream(ctx context.Context, call types.UpstreamCall, even
 	if err != nil {
 		return err
 	}
-	return a.doer.stream(ctx, call, baseURL, func(h http.Header) {
-		applyCodexHeaders(h, acc)
-	}, events)
+	return a.doer.stream(ctx, call, baseURL, a.applyHeaders(call, &acc), events)
 }
 
 func (a *CodexAdapter) FetchModels(ctx context.Context, u types.Upstream, account *types.Account) ([]types.Model, error) {
 	if account != nil && u.Protocols.Chat != "" {
 		if acc, err := a.ensureAccount(ctx, u.ID, account); err == nil {
-			if models, mErr := fetchModelsFromURL(ctx, a.doer.client, u.ID, acc.ID, joinBasePath(u.Protocols.Chat, "/models"), func(h http.Header) {
-				applyCodexHeaders(h, acc)
-			}, u.ExtraHeaders); mErr == nil && len(models) > 0 {
-				return models, nil
+			req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, joinBasePath(u.Protocols.Chat, "/models"), nil)
+			if rErr == nil {
+				req.Header.Set("Accept", "application/json")
+				mergeBuiltHeaders(req.Header, u, &acc, nil, types.ProtocolChat, nil)
+				if models, mErr := doModelsGET(a.doer.client, u, acc.ID, req); mErr == nil && len(models) > 0 {
+					return models, nil
+				}
 			}
 		}
 	}

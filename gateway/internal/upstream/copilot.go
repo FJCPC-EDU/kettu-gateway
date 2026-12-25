@@ -47,9 +47,9 @@ func (a *CopilotAdapter) Protocols(u types.Upstream) []types.ProtocolEndpoint {
 	return eps
 }
 
-func (a *CopilotAdapter) ensureToken(ctx context.Context, upstreamID string, acc *types.Account) (string, error) {
+func (a *CopilotAdapter) ensureToken(ctx context.Context, upstreamID string, acc *types.Account) (types.Account, error) {
 	if acc == nil {
-		return "", &types.UpstreamError{
+		return types.Account{}, &types.UpstreamError{
 			UpstreamID: upstreamID,
 			Status:     http.StatusUnauthorized,
 			Body:       "copilot account is required",
@@ -60,7 +60,7 @@ func (a *CopilotAdapter) ensureToken(ctx context.Context, upstreamID string, acc
 		var err error
 		fresh, err = a.refresher.EnsureFresh(ctx, upstreamID, types.AuthOAuthCopilot, fresh)
 		if err != nil {
-			return "", &types.UpstreamError{
+			return types.Account{}, &types.UpstreamError{
 				UpstreamID: upstreamID,
 				AccountID:  acc.ID,
 				Status:     http.StatusUnauthorized,
@@ -69,21 +69,10 @@ func (a *CopilotAdapter) ensureToken(ctx context.Context, upstreamID string, acc
 			}
 		}
 	}
-	tok := fresh.TokenData.CopilotToken
-	if tok == "" {
-		tok = fresh.TokenData.AccessToken
+	if fresh.TokenData.CopilotToken == "" {
+		fresh.TokenData.CopilotToken = fresh.TokenData.AccessToken
 	}
-	return tok, nil
-}
-
-func applyCopilotHeaders(h http.Header, token string) {
-	if token != "" {
-		h.Set("Authorization", "Bearer "+token)
-	}
-	h.Set("Editor-Version", "vscode/1.96.0")
-	h.Set("Editor-Plugin-Version", "copilot-chat/0.24.0")
-	h.Set("Copilot-Integration-Id", "vscode-chat")
-	h.Set("Openai-Intent", "conversation-panel")
+	return fresh, nil
 }
 
 func (a *CopilotAdapter) Send(ctx context.Context, call types.UpstreamCall) (*types.Response, error) {
@@ -91,12 +80,12 @@ func (a *CopilotAdapter) Send(ctx context.Context, call types.UpstreamCall) (*ty
 	if err != nil {
 		return nil, err
 	}
-	tok, err := a.ensureToken(ctx, call.Upstream.ID, call.Account)
+	acc, err := a.ensureToken(ctx, call.Upstream.ID, call.Account)
 	if err != nil {
 		return nil, err
 	}
 	return a.doer.send(ctx, call, baseURL, func(h http.Header) {
-		applyCopilotHeaders(h, tok)
+		mergeBuiltHeaders(h, call.Upstream, &acc, call.Request, call.Protocol, call.ClientHeaders)
 	})
 }
 
@@ -106,12 +95,12 @@ func (a *CopilotAdapter) Stream(ctx context.Context, call types.UpstreamCall, ev
 	if err != nil {
 		return err
 	}
-	tok, err := a.ensureToken(ctx, call.Upstream.ID, call.Account)
+	acc, err := a.ensureToken(ctx, call.Upstream.ID, call.Account)
 	if err != nil {
 		return err
 	}
 	return a.doer.stream(ctx, call, baseURL, func(h http.Header) {
-		applyCopilotHeaders(h, tok)
+		mergeBuiltHeaders(h, call.Upstream, &acc, call.Request, call.Protocol, call.ClientHeaders)
 	}, events)
 }
 
@@ -119,15 +108,21 @@ func (a *CopilotAdapter) FetchModels(ctx context.Context, u types.Upstream, acco
 	if account == nil {
 		return oauth.BuiltinModelsFor(types.AuthOAuthCopilot), nil
 	}
-	tok, err := a.ensureToken(ctx, u.ID, account)
+	acc, err := a.ensureToken(ctx, u.ID, account)
 	if err != nil {
 		return oauth.BuiltinModelsFor(types.AuthOAuthCopilot), nil
 	}
 	eps := a.Protocols(u)
-	models, err := fetchModelsFromURL(ctx, a.doer.client, u.ID, account.ID, joinBasePath(eps[0].BaseURL, "/models"), func(h http.Header) {
-		applyCopilotHeaders(h, tok)
-	}, u.ExtraHeaders)
-	if err != nil || len(models) == 0 {
+	modelsURL := joinBasePath(eps[0].BaseURL, "/models")
+	req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
+	if rErr != nil {
+		return oauth.BuiltinModelsFor(types.AuthOAuthCopilot), nil
+	}
+	req.Header.Set("Accept", "application/json")
+	mergeBuiltHeaders(req.Header, u, &acc, nil, types.ProtocolChat, nil)
+	req.Header.Set("X-GitHub-Api-Version", copilotModelsVersion)
+	models, mErr := doModelsGET(a.doer.client, u, acc.ID, req)
+	if mErr != nil || len(models) == 0 {
 		return oauth.BuiltinModelsFor(types.AuthOAuthCopilot), nil
 	}
 	return models, nil

@@ -74,13 +74,13 @@ func applyClaudeTokenHeaders(h http.Header, token string) {
 }
 
 func (a *CLIClaudeAdapter) Send(ctx context.Context, call types.UpstreamCall) (*types.Response, error) {
-	if tok, ok := a.hasHTTPAuth(call); ok {
+	if _, ok := a.hasHTTPAuth(call); ok {
 		baseURL, err := findEndpoint(a.Protocols(call.Upstream), call.Protocol)
 		if err != nil {
 			return nil, err
 		}
 		return a.doer.send(ctx, call, baseURL, func(h http.Header) {
-			applyClaudeTokenHeaders(h, tok)
+			mergeBuiltHeaders(h, call.Upstream, call.Account, call.Request, call.Protocol, call.ClientHeaders)
 		})
 	}
 	return a.sendViaCLI(ctx, call)
@@ -88,13 +88,13 @@ func (a *CLIClaudeAdapter) Send(ctx context.Context, call types.UpstreamCall) (*
 
 func (a *CLIClaudeAdapter) Stream(ctx context.Context, call types.UpstreamCall, events chan<- types.StreamEvent) error {
 	defer close(events)
-	if tok, ok := a.hasHTTPAuth(call); ok {
+	if _, ok := a.hasHTTPAuth(call); ok {
 		baseURL, err := findEndpoint(a.Protocols(call.Upstream), call.Protocol)
 		if err != nil {
 			return err
 		}
 		return a.doer.stream(ctx, call, baseURL, func(h http.Header) {
-			applyClaudeTokenHeaders(h, tok)
+			mergeBuiltHeaders(h, call.Upstream, call.Account, call.Request, call.Protocol, call.ClientHeaders)
 		}, events)
 	}
 	return a.streamViaCLI(ctx, call, events)
