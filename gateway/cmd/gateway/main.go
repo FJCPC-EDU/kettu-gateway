@@ -196,6 +196,29 @@ func newGatewayApp(ctx context.Context, dataDir string, rpcOut, stderr io.Writer
 			return authenticator.RecordTokens(ctx, keyID, tokens)
 		},
 		Passthrough: passthrough,
+		// First-token failover: a streaming candidate that has not produced content within the
+		// resolved upstream's firstTokenSec is abandoned for the next candidate (Magpie
+		// Provider.FirstToken). The timeout is resolved per decision from the leading candidate's
+		// upstream; 0 (or an upstream without firstTokenSec) leaves the current behavior.
+		FirstToken: func(_ *types.Request, decision *types.RouteDecision) time.Duration {
+			if decision == nil || len(decision.Candidates) == 0 {
+				return 0
+			}
+			snap := store.Snapshot()
+			if snap == nil {
+				return 0
+			}
+			want := decision.Candidates[0].UpstreamID
+			for i := range snap.Upstreams {
+				if snap.Upstreams[i].ID == want {
+					if sec := snap.Upstreams[i].FirstTokenSec; sec > 0 {
+						return time.Duration(sec) * time.Second
+					}
+					return 0
+				}
+			}
+			return 0
+		},
 	})
 
 	httpSrv := proxy.NewServer(proxy.ServerDeps{

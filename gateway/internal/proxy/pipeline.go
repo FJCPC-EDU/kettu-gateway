@@ -720,12 +720,13 @@ func buildUpstreamCall(snap *types.Config, cand types.Candidate, req *types.Requ
 	}
 
 	return types.UpstreamCall{
-		Target:   target,
-		Upstream: *found,
-		Account:  acc,
-		Protocol: cand.Protocol,
-		Model:    cand.Model,
-		Request:  req,
+		Target:        target,
+		Upstream:      *found,
+		Account:       acc,
+		Protocol:      cand.Protocol,
+		Model:         cand.Model,
+		Request:       req,
+		ClientHeaders: req.ClientHeaders,
 	}, nil
 }
 

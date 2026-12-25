@@ -622,3 +622,74 @@ func pickFreePort(t *testing.T) int {
 	_ = ln.Close()
 	return port
 }
+
+// TestServerThreadsClientHeadersAndRelaysReplyHeaders verifies the v0.3 parity wiring: the inbound
+// client headers reach the adapter (for PassUserAgent/PassHeaders) and the upstream's ReplyHeaders
+// are relayed back onto the client response.
+func TestServerThreadsClientHeadersAndRelaysReplyHeaders(t *testing.T) {
+	plainKey := "sk-hdr-0123456789abcdefghijklmnopqrstuv"
+	prefix, hint := types.SplitGatewayKey(plainKey)
+
+	cfgStore := newMemConfigStore(&types.Config{
+		Upstreams: []types.Upstream{
+			{
+				ID:        "openai",
+				Name:      "OpenAI",
+				Enabled:   true,
+				AuthType:  types.AuthAPIKey,
+				Protocols: types.Protocols{Chat: "https://api.openai.com/v1"},
+				APIKey:    "sk-real",
+				Models:    []types.Model{{ID: "gpt-5", Name: "GPT-5"}},
+			},
+		},
+		Groups: []types.RouteGroup{
+			{ID: "main", Name: "Main", Enabled: true, Members: []types.Member{{Target: "openai/gpt-5", Weight: 1, Enabled: true}}},
+		},
+		GatewayKeys: []types.GatewayKey{
+			{ID: "k1", Name: "K1", Prefix: prefix, KeyHash: types.HashGatewayKey(plainKey), PlainHint: hint, Enabled: true, AllowedModels: []string{"*"}},
+		},
+	})
+
+	var seen http.Header
+	adapter := &fakeAdapter{
+		authType: types.AuthAPIKey,
+		sendFn: func(_ context.Context, call types.UpstreamCall) (*types.Response, error) {
+			seen = call.ClientHeaders
+			return &types.Response{
+				ID:           "r-hdr",
+				Model:        call.Model,
+				Parts:        []types.Part{{Kind: types.PartText, Text: "pong"}},
+				StopReason:   types.StopEndTurn,
+				Usage:        types.Usage{Input: 3, Output: 1},
+				ReplyHeaders: map[string]string{"X-Trace-Id": "trace-123"},
+			}, nil
+		},
+	}
+	pipe := NewPipeline(PipelineDeps{
+		Config: cfgStore,
+		Router: &fakeRouter{decision: &types.RouteDecision{
+			Model:      "group/main",
+			Candidates: []types.Candidate{{Target: "openai/gpt-5", UpstreamID: "openai", Model: "gpt-5", Protocol: types.ProtocolChat}},
+		}},
+		Adapters: types.AdapterRegistry{types.AuthAPIKey: adapter},
+	})
+	srv := NewServer(ServerDeps{Config: cfgStore, Pipeline: pipe})
+	h := srv.Handler()
+
+	body := `{"model":"group/main","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+plainKey)
+	req.Header.Set("X-Client-Marker", "hello-from-client")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if seen == nil || seen.Get("X-Client-Marker") != "hello-from-client" {
+		t.Fatalf("client headers not threaded to adapter, got %v", seen)
+	}
+	if got := rec.Header().Get("X-Trace-Id"); got != "trace-123" {
+		t.Fatalf("reply header not relayed, got %q", got)
+	}
+}

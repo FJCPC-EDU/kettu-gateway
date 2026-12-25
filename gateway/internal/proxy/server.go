@@ -427,6 +427,9 @@ func (s *Server) handleModelRequest(w http.ResponseWriter, r *http.Request, prot
 		return
 	}
 	req.InProtocol = proto
+	// Carry the inbound headers so adapters can honor PassUserAgent/PassHeaders
+	// (docs/parity/upstreams.md §6.1).
+	req.ClientHeaders = r.Header.Clone()
 	if len(req.Raw) == 0 {
 		req.Raw = body
 	}
@@ -511,6 +514,13 @@ func (s *Server) handleModelRequest(w http.ResponseWriter, r *http.Request, prot
 	if err != nil {
 		s.writePipelineError(w, proto, err)
 		return
+	}
+	// Relay the upstream response headers the upstream named in ReplyHeaders
+	// (docs/parity/upstreams.md §6.1). WriteResponse only sets Content-Type, so these survive.
+	if resp != nil {
+		for name, value := range resp.ReplyHeaders {
+			w.Header().Set(name, value)
+		}
 	}
 	_ = s.codec.WriteResponse(w, proto, req, resp)
 }

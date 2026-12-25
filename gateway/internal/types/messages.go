@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 )
@@ -113,6 +114,10 @@ type Request struct {
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	// Raw is the client's original request body, kept for logging and troubleshooting.
 	Raw json.RawMessage `json:"raw,omitempty"`
+	// ClientHeaders are the inbound HTTP request headers, when the server has them. Adapters read
+	// them for PassUserAgent and PassHeaders (docs/parity/upstreams.md §6.1); a nil value simply
+	// means nothing to relay. It is transport metadata, never serialized with the request.
+	ClientHeaders http.Header `json:"-"`
 }
 
 // Keys of Request.Metadata the server sets.

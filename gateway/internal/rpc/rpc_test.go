@@ -543,3 +543,91 @@ func TestRPCUpstreamsFetchIcon(t *testing.T) {
 		t.Fatalf("expected OK=false with detail, got %+v", failRes)
 	}
 }
+
+// TestRPCUpstreamsSaveNewFieldsRoundTrip checks that the v0.3 Magpie-parity upstream fields persist
+// through upstreams.save and come back redacted from upstreams.list (docs/parity/upstreams.md §6.1).
+func TestRPCUpstreamsSaveNewFieldsRoundTrip(t *testing.T) {
+	cfg := newMemConfig(&types.Config{})
+	var out bytes.Buffer
+	srv := NewServer(Deps{Config: cfg}, &out)
+
+	payload := map[string]any{
+		"id":             "magpie",
+		"name":           "Magpie Relay",
+		"enabled":        true,
+		"authType":       string(types.AuthAPIKey),
+		"protocols":      map[string]any{"chat": "https://relay.test/v1"},
+		"apiKey":         "sk-secret-value",
+		"userAgent":      "kettu-test/1.0",
+		"passUserAgent":  true,
+		"passHeaders":    []string{"X-Client-Marker", "X-Request-Id"},
+		"replyHeaders":   []string{"X-Trace-Id"},
+		"extraBody":      map[string]any{"temperature": 0.2},
+		"authHeader":     "bearer",
+		"firstTokenSec":  12,
+		"maxConcurrency": 8,
+		"maxRPM":         120,
+		"note":           "test note",
+		"category":       "relay",
+		"keyHint":        "sk-...",
+		"headerHints":    []string{"X-Api-Version"},
+		"website":        "https://relay.test",
+		"keysUrl":        "https://relay.test/keys",
+		"retryPolicy":    map[string]any{"maxRetries": 2, "retryCodes": []int{429, 500}, "passCodes": []int{400}},
+	}
+
+	resp := callRPC(t, srv, "upstreams.save", payload)
+	if resp.Error != nil {
+		t.Fatalf("upstreams.save error: %+v", resp.Error)
+	}
+	var saved types.SaveUpstreamResult
+	if err := json.Unmarshal(resp.Result, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Upstream.APIKey != types.Redacted {
+		t.Fatalf("save did not redact apiKey, got %q", saved.Upstream.APIKey)
+	}
+
+	resp = callRPC(t, srv, "upstreams.list", nil)
+	if resp.Error != nil {
+		t.Fatalf("upstreams.list error: %+v", resp.Error)
+	}
+	var list types.UpstreamListResult
+	if err := json.Unmarshal(resp.Result, &list); err != nil {
+		t.Fatal(err)
+	}
+	var got *types.Upstream
+	for i := range list.Upstreams {
+		if list.Upstreams[i].ID == "magpie" {
+			got = &list.Upstreams[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("saved upstream missing from list: %+v", list.Upstreams)
+	}
+	if got.APIKey != types.Redacted {
+		t.Fatalf("list leaked apiKey: %q", got.APIKey)
+	}
+	if got.UserAgent != "kettu-test/1.0" || !got.PassUserAgent {
+		t.Fatalf("user-agent fields lost: %+v", got)
+	}
+	if len(got.PassHeaders) != 2 || got.PassHeaders[0] != "X-Client-Marker" {
+		t.Fatalf("passHeaders lost: %+v", got.PassHeaders)
+	}
+	if len(got.ReplyHeaders) != 1 || got.ReplyHeaders[0] != "X-Trace-Id" {
+		t.Fatalf("replyHeaders lost: %+v", got.ReplyHeaders)
+	}
+	if string(got.ExtraBody["temperature"]) != "0.2" {
+		t.Fatalf("extraBody lost: %+v", got.ExtraBody)
+	}
+	if got.AuthHeader != "bearer" || got.FirstTokenSec != 12 || got.MaxConcurrency != 8 || got.MaxRPM != 120 {
+		t.Fatalf("numeric/enum fields lost: %+v", got)
+	}
+	if got.RetryPolicy == nil || got.RetryPolicy.MaxRetries != 2 || len(got.RetryPolicy.RetryCodes) != 2 || len(got.RetryPolicy.PassCodes) != 1 {
+		t.Fatalf("retryPolicy lost: %+v", got.RetryPolicy)
+	}
+	if got.Category != "relay" || got.KeyHint != "sk-..." || got.Website != "https://relay.test" || got.KeysURL != "https://relay.test/keys" {
+		t.Fatalf("metadata fields lost: %+v", got)
+	}
+}
