@@ -135,12 +135,15 @@
 ### 3.2 `upstreams.save`
 
 - 参数：单个 `Upstream` 对象（结构见 config-schema.json）。**全量保存**：给出的对象替换同 `id` 的上游；`id` 不存在则新增。
-- 凭证合并（避免脱敏值覆盖真实凭证）：
-  - `apiKey` 为 `"***"` 时保留原值；为空字符串 `""` 时清除。
-  - 账号的 `tokenData.accessToken` / `refreshToken` / `idToken` / `copilotToken` 为 `"***"` 时保留原值；为 `""` 时清除；字段缺失时保留原值。
-  - 只有 `tokenData` 整体缺失且该账号已存在时，整个 `tokenData` 保留原值。
-  - `tokenData` 里契约未命名的字段（各鉴权类型特有）保存时原样保留，不因脱敏而丢失。
-- 校验：按 config-schema.json；`id` 与已有上游或路由组冲突时返回 `-32001`。
+- 凭证合并（避免脱敏值覆盖真实凭证；以「字段在原始 JSON 中是否存在」为准，`null` 视为缺失）：
+  - `apiKey`：字段缺失或值为 `"***"` 时保留原值；为空字符串 `""` 时清除；其它值覆盖。
+  - 按 `accounts[].id` 匹配既有账号。新账号的 `"***"` 占位符一律置空。既有账号：
+    - `tokenData` 整体缺失（或 `null`）时，整个 `tokenData`（含未命名的 `extra` 字段）保留原值；
+    - `tokenData` 存在时，`accessToken` / `refreshToken` / `idToken` / `copilotToken` 字段缺失或为 `"***"` 时保留原值；为 `""` 时清除；其它值覆盖；其余字段（`tokenType`、`scope`、`accountId`、`projectId`、`copilotExpiresAt`、`source` 等）按传入值覆盖；
+    - `tokenData` 里契约未命名的字段（各鉴权类型特有）保存时原样保留：既有账号的未命名字段以旧值为底，新传入的同名键覆盖、不同名的旧键保留；新传入的未命名键写入。
+  - 说明：`upstreams.list` / `upstreams.save` 的返回中 `tokenData` **不含**未命名字段（见 §3.1），这只影响读回，不影响落盘；调用方回传时可以原样省略它们。
+  - 账号数组中未出现在新传入里的既有账号会被删除（全量保存）；`tokenData` 以外的账号字段（`label`、`enabled`、`weight`、`expiresAt`、`cooldownUntil`、`quotaInfo`、`copilotHost`、`cooldownReason`、`cooldownFailures`）按传入值覆盖。
+- 校验：按 config-schema.json；`id` 与已有上游或路由组冲突时返回 `-32001`。`upstreams.save` 只做结构校验，不做连通性检查（连通性用 `upstreams.test`）。
 - 返回：`{ upstream: Upstream（脱敏后）, created: boolean }`。
 - 成功后推送 `event.gateway.state`（含新的模型目录摘要，见 §6.1）。
 
@@ -153,8 +156,8 @@
 
 对上游做一次连通性检查。
 
-- 参数：`{ id: string, accountId?: string, model?: string }`。`accountId` 省略时用账号池选一个可用账号；`model` 省略时取第一个模型。
-- 返回：
+- 参数：`{ id: string, accountId?: string, model?: string }`。`accountId` 省略时从 `accounts` 中按 `accountStrategy` 选一个可用账号（当前实现取第一个 `enabled` 且不在冷却中的账号，无则回退第一个 `enabled` 账号）；`accounts` 为空时用上游自身的 `apiKey`。`model` 省略时取 `models[0].id`。
+- 返回（字段固定如下；`accountId` 在 `apiKey` 上游或未选出账号时省略；`model` 始终给出）：
 
 ```json
 {
@@ -168,17 +171,32 @@
 }
 ```
 
-- `ok: false` 时 `status` 是上游 HTTP 状态（连不上为 `0`），`detail` 是脱敏后的原因（最多 500 字符）。
-- 上游本身失败**不是** JSON-RPC 错误（仍返回 `result.ok: false`）；只有 `id` 不存在才是 `-32002`。
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `ok` | boolean | 上游是否在协议层返回成功（2xx 且响应可解析） |
+| `latencyMs` | integer | 从发出到收到上游响应的毫秒数（失败时为到失败为止的毫秒数） |
+| `protocol` | `chat \| responses \| anthropic \| gemini` | 实际使用的出口协议（上游 `protocols` 中按适配器优先级取第一个；订阅类用适配器首选协议） |
+| `accountId` | string? | 实际使用的账号 ID；用 `apiKey` 时省略 |
+| `model` | string | 测试用的模型 ID |
+| `status` | integer | 上游 HTTP 状态；连接失败/超时/无路由为 `0` |
+| `detail` | string | 成功固定为 `"ok"`；失败为脱敏后的原因摘要（最多 500 字符） |
+
+- 上游本身失败**不是** JSON-RPC 错误（仍返回 `result.ok: false`，`protocol`/`model` 仍给出）；只有 `id` 不存在才是 `-32002`；`accountId` 指定了不存在的账号时返回 `result.ok: false, status: 0, detail` 说明账号不存在（不是 `-32002`）。
+- 本方法不做冷却记录，也不改变账号状态。
 
 ### 3.5 `upstreams.fetchModels`
 
 向上游查询可用模型列表。
 
-- 参数：`{ id: string, accountId?: string }`。
-- 返回：`{ models: Model[], source: "upstream" | "builtin" }`。`source: "builtin"` 表示订阅登录类上游没有模型列表接口，用适配器内置清单。
-- `Model` 结构同 config-schema.json；`alias` 在这里总是省略。
-- 失败时返回 `-32003`（`data.status`、`data.body` 摘要）。
+- 参数：`{ id: string, accountId?: string }`。`accountId` 省略时的选择规则同 §3.4。
+- 返回：`{ models: Model[], source: "upstream" | "builtin" }`。`source: "upstream"` 表示列表来自上游接口；`source: "builtin"` 表示订阅登录类上游没有列表接口（或请求失败）回退到适配器内置清单。`Model` 结构同 config-schema.json；`alias` 在这里总是省略；`id` 去掉 `models/` 前缀（Gemini）；结果按 `id` 去重并保持上游返回顺序。
+- 按 `authType` 的对齐拉取规则（Magpie 对齐，详见 `docs/parity/upstreams.md §5.1`）：
+  - `api_key`：依次尝试 `<端点>/models`、`<端点>/v1/models`（Anthropic 端点 `.../v1` 时试 `<端点>/models`；OpenAI 兼容 base 已带 `/v1` 时不重复拼 `/v1`），命中即用；OpenAI 分页 `has_more` + `last_id`（或 `?after=`）最多 20 页；Anthropic 分页 `has_more` + `last_id`。
+  - `oauth_gemini`：`GET <gemini 端点>/models?pageSize=1000`，翻页 `pageToken`（最多 20 页）；失败回退内置清单。
+  - `oauth_openai_codex`：`GET https://chatgpt.com/backend-api/codex/models?client_version=<ver>`；失败回退内置清单。
+  - `oauth_copilot`：`GET https://api.githubcopilot.com/models`（GHE：`https://copilot-api.<host>/models`）；失败回退内置清单。
+  - `cli_claude`：不请求上游，直接返回内置清单（`source: "builtin"`）。
+- 失败时返回 `-32003`（`data.status`、`data.body` 摘要）；内置回退不视为失败。
 
 ### 3.6 `upstreams.fetchIcon`
 
@@ -218,7 +236,8 @@
 
 ### 4.1 `oauth.start`
 
-- 参数：`{ upstreamId: string, authType?: UpstreamAuthType, accountId?: string, label?: string, path?: string, projectId?: string }`
+- 参数：`{ upstreamId: string, authType?: UpstreamAuthType, accountId?: string, label?: string, path?: string, projectId?: string, site?: string }`
+  - `site`：只用于 `oauth_copilot`，GitHub Enterprise 的站点（如 `acme.ghe.com`）；省略为 `github.com`。落在账号的 `copilotHost`，不落盘到 tokenData。
   - `path`：只用于 `local_import`，即 `oauth.discoverLocal` 给出的凭证文件路径；给了它就不走浏览器流程。
   - `projectId`：只用于 `oauth_gemini`，Cloud Project ID；省略时由适配器选用账号下可用的项目。
   - `upstreamId` 不存在且给了 `authType` → 新建上游（`name` 取 `label` 或 `authType`）；已存在 → 追加账号（`accountId` 已存在则替换该账号）。
@@ -241,7 +260,16 @@
   - `verificationUri` / `userCode` 仅 `device_code` 返回；`authUrl` 仅 `browser_pkce` 返回；`local_import` 三者都不返回。
   - `expiresIn`（秒）与 `interval`（建议轮询间隔秒数）总是返回。
 - 网关在流程结束后推送 `event.oauth.completed`（见 §6.3）。
-- `browser_pkce` 回调端口被占用 → `-32004`（`reason: "port_busy"`）。
+- `browser_pkce` 回调端口被占用 → `-32004`（`reason: "port_busy"`）；Codex 固定回调 `http://localhost:1455/auth/callback`，端口被占用时网关不中断流程：`oauth.poll` 的 `pending` 附 `callbackBlocked: "reserved" | "busy"`，页面提示用户改为粘贴浏览器最终跳转到的回调地址（`http://localhost:1455/auth/callback?code=…&state=…`）或 `code#state`（后续实现用一个 RPC 方法提交，方法名待定，本阶段只冻结流程语义）；Gemini 回调 `http://127.0.0.1:<port>/oauth2callback`（随机端口）。
+
+三种流程与 Magpie 的对齐参数（详见 `docs/parity/upstreams.md §3.4`）：
+
+| 流程 | 端点 / Client | 关键参数 | 回调 |
+|---|---|---|---|
+| Copilot（`device_code`） | `https://github.com/login/device/code`、`https://github.com/login/oauth/access_token`；client `Iv1.b507a08c87ecfe98` | `scope=read:user`，`grant_type=urn:ietf:params:oauth:grant-type:device_code`；轮询状态 `authorization_pending` 继续、`slow_down` 间隔 +5s、`expired_token`/`access_denied` 失败；连续 5 次轮询失败终止；拿到 GitHub token 后查 `GET https://api.github.com/user` 与 `GET https://api.github.com/copilot_internal/user` 得账号/plan，再 `GET https://api.github.com/copilot_internal/v2/token`（`Authorization: token <gh>` + Copilot 头）换短期 `copilotToken` | GHE：`https://<name>.ghe.com/login/device/code` 等（`site`） |
+| Codex（`browser_pkce`） | `https://auth.openai.com/oauth/authorize`、`https://auth.openai.com/oauth/token`；client `app_EMoamEEZ73f0CkXaXp7hrann` | `response_type=code`、`scope=openid profile email offline_access api.connectors.read api.connectors.invoke`、`code_challenge`(S256)、`code_challenge_method=S256`、`id_token_add_organizations=true`、`codex_cli_simplified_flow=true`、`originator=codex_cli_rs`、`state`；token 交换带 `code_verifier` 且请求头带 `originator: codex_cli_rs`、`User-Agent: codex_cli_rs/<ver> (...)`；刷新用 JSON `{client_id, grant_type:"refresh_token", refresh_token, refresh_reason}`；`accountId` 取 ID token 的 `chatgpt_account_id`，`plan` 取 `chatgpt_plan_type` | `http://localhost:1455/auth/callback`；被占用时提示粘贴回调地址或 `code#state`（见上） |
+| Gemini（`browser_pkce`） | `https://accounts.google.com/o/oauth2/v2/auth`、`https://oauth2.googleapis.com/token`；client `681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com` + CLI 内置 secret | `response_type=code`、`scope=https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile`、`access_type=offline`、`prompt=consent`、`code_challenge`(S256)、`state` | `http://127.0.0.1:<port>/oauth2callback`；换取 token 时带 `client_secret` + `code_verifier`；用户信息 `GET https://www.googleapis.com/oauth2/v2/userinfo?alt=json` |
+| Claude（`local_import` / `cli_claude`） | 不发起 Anthropic OAuth：运行本机 `claude auth login --claudeai`（或读取 `~/.claude/.credentials.json` / `claude setup-token` 输出的 `sk-ant-oat…`） | 账号凭证为 `claudeAiOauth.accessToken/refreshToken/expiresAt/subscriptionType` | — |
 
 ### 4.2 `oauth.poll`
 
@@ -254,9 +282,9 @@
 
 | state | 含义 | 附带字段 |
 |---|---|---|
-| `pending` | 等待用户操作 | `userCode`、`verificationUri`、`authUrl`、`expiresIn`（剩余秒数）、`interval` |
+| `pending` | 等待用户操作 | `userCode`、`verificationUri`、`authUrl`、`expiresIn`（剩余秒数）、`interval`；Codex 回调端口不可用时附 `callbackBlocked: "reserved" \| "busy"`（此时页面提示粘贴回调地址或 `code#state`） |
 | `completed` | 成功，账号已写入配置 | `upstreamId`、`accountId`、`account`（脱敏后的 `Account`） |
-| `failed` | 失败 | `reason`（见 `-32004` 的 `data.reason`）、`message` |
+| `failed` | 失败 | `reason`（见 `-32004` 的 `data.reason`）、`message`、可选 `afterPage: true`（用户已在厂商页面完成，但换取账号失败） |
 | `expired` | 超时未完成 | — |
 
 - `flowId` 不存在返回 `-32002`。流程结束后再轮询，状态保持不变。
@@ -288,8 +316,9 @@
 
 - 网关检查以下位置（宿主 `files.*` 读不到保存密钥与登录信息的位置，见 §7.6，所以由网关自己读）；读不到或无法解析的条目 `importable: false` 并给出 `reason`：
   - `oauth_openai_codex`：`$CODEX_HOME/auth.json`，否则 `~/.codex/auth.json`。
-  - `cli_claude`：`~/.claude/.credentials.json`；以及 PATH 上的 `claude` 可执行文件。
+  - `cli_claude`：`~/.claude/.credentials.json`、`~/.claude/credentials.json`；以及 PATH 上的 `claude` 可执行文件（无凭证文件时 `importable: false, reason: "no_credential_file"`；当前实现 `discover.go:86-95` 把它列为 `importable: true`，对齐 Magpie 时应改为仅在可读取凭证时导入）。
   - `oauth_gemini`：`~/.gemini/oauth_creds.json`、`~/.gemini/google_accounts.json`。
+  - `oauth_copilot`：`%LOCALAPPDATA%\github-copilot\{hosts,apps}.json`（Windows）/ `~/.config/github-copilot/{hosts,apps}.json`；以及 Copilot CLI `~/.copilot/config.json`（Magpie 对齐新增，见 `docs/parity/upstreams.md §6.2 D7`）。
 - `importable: false` 的条目带 `reason`，页面据此决定是否仍提供导入按钮。
 - 导入动作：页面拿 `authType` + `path` 调 `oauth.start`（`kind` 为 `local_import`），网关读取并写入账号。
 
@@ -308,6 +337,8 @@
   "groups": [ { "id": "main", "…": "…RouteGroup 字段…" } ],
   "states": {
     "main": {
+      "strategy": "smart",
+      "sticky": "auto",
       "memberStates": {
         "codex/gpt-5.2-codex": { "cooldownUntil": 0, "lastLatencyMs": 412, "lastError": "", "healthy": true }
       }
@@ -316,13 +347,15 @@
 }
 ```
 
-`states` 以路由组 ID 为键；`memberStates` 以成员 `target` 为键；没有运行态记录的成员不出现在 `memberStates` 里。
+`states` 以路由组 ID 为键；`memberStates` 以成员 `target` 为键；没有运行态记录的成员不出现在 `memberStates` 里。`memberStates[].healthy`：最近一次尝试成功为 `true`；`cooldownUntil > now` 期间恒为 `false`。`MemberState` 可选新增运行态字段（向后兼容，均为可选）：`cooldownReason`（string，冷却分类，见 `docs/parity/routing.md §4.2`）、`cooldownFailures`（integer，连续失败次数）、`resting`（boolean，当前是否在冷却）、`model`（string，**模型级**冷却时被冷却的模型 ID；账号/上游级冷却省略）。`states[<id>].strategy` / `states[<id>].sticky` 可选回显实际生效的策略（未实现新策略时等于 `"order"` / `"off"`）。
 
 ### 5.2 `groups.save`
 
-- 参数：单个 `RouteGroup`（全量保存）。`strategy`、`sticky`、`cooldownSec` 省略或为空时取默认值（`order`、`off`、`60`）。校验（全部问题一次性放在 `data.issues[]` 里返回，每项 `{ path, message }`）：
-  - `members[].target` / `rules[].target`：`<upstreamId>/<model>` 的上游与模型（`id` 或 `alias`）必须存在；`group/<id>` 必须指向已存在的路由组；`auto/<model>` 至少要有一个上游提供该模型。
-  - 嵌套路由组不得成环，展开深度最多 8 层；成环或超深返回 `-32602`（`data.reason: "cycle" | "too_deep"`）。
+- 参数：单个 `RouteGroup`（全量保存）。`strategy`、`sticky`、`cooldownSec` 省略或为空时取默认值（`order`、`off`、`60`；对齐说明见 `docs/parity/routing.md §8.6`：Magpie 默认 smart/auto，契约暂保持 order/off，UI 新建组建议 smart/auto）。新增可选字段（`firstTokenSec`、`patienceSec`、`note`、`listedAs`、`pick`、`sink`、`noSink`、`waitFull`、`first`、`off`、`weights`、`accounts`、`keys`、`unlists`、`context`、`output`、`levels`、`match`、`noReroute`、`classifier`）结构见 config-schema.json；本阶段 Go 实现尚未读取时，`groups.save` 必须原样保存并回读这些字段，validation 对未知可选字段不报错。`strategy` 允许 Magpie 对齐枚举（`order/weight/rotate/fast/smart/usage/pace/free/cheap/drain/pace-drain/expiring/free-cheap/fit/manual`），未实现前按 `order` 兜底执行并在 `states` 的 `strategy` 注记。`sticky` 允许 `off/turn/session/auto/strict`。校验（全部问题一次性放在 `data.issues[]` 里返回，每项 `{ path, message }`；`data.reason` 在成环/超深时给出）：
+  - `members[].target`、`rules[].target`、`rules[].targets[]`、`pick`、`first`、`classifier`：`<upstreamId>/<model>` 的上游与模型（`id` 或 `alias`）必须存在；`group/<id>` 必须指向已存在的路由组；`auto/<model>` 至少要有一个上游提供该模型。
+  - `rules[]`：`target` 与 `targets` 至少给出一个；`action: "prefer"` 的规则最多 `target` + `targets` 共 16 个成员；`action: "pause"` 的规则只允许单个目标（`targets` 不得多于 1 个）。
+  - `members` 与 `match` 至少一个非空；`strategy: "manual"` 时 `pick` 必须是非空成员。
+  - 嵌套路由组不得成环，展开深度最多 8 层（`group` 成员链上组层数 ≤ 8，第 9 层拒绝）；成环或超深返回 `-32602`（`data.reason: "cycle" | "too_deep"`，`data.issues[0].path` 指向出问题的 `members[i].target` / `rules[i].target`）。
 - 返回：`{ group: RouteGroup, created: boolean }`。
 - 成功后推送 `event.gateway.state`。
 
@@ -382,7 +415,8 @@
 
 - `level`：`debug | info | warn | error`。
 - `kind`：`route`（一次路由决策与结果）| `convert`（协议转换）| `failover`（故障转移）| `auth`（网关 key / 上游鉴权）| `oauth` | `system`。
-- `decision`：仅 `kind` 为 `route` / `failover` 时出现。
+- `decision`：仅 `kind` 为 `route` / `failover` 时出现。`attempts[].outcome` 取 `ok | cooldown | failover | skipped`；Magpie 对齐后可选附 `restMs`（本次冷却毫秒数）、`restBy`（`credit | quota | rate | cooldown | backoff | retry-after | resets | window | overloaded | restricted | disabled | verify | off | rate-off`）、`restWhy`（`failCredit | failQuota | failRate | failOther | failSlow | ...`），供 UI 展示冷却原因（见 `docs/parity/routing.md §4.2`）。
+- `decision` 新增可选 `affinity` 字段（Magpie 对齐，见 `docs/parity/routing.md §6.2`）：`{ mode, why, kept, last?, turn? }`，`why` 如 `off | first | gone | strict | resting | spent | session | turn | cache | cold | no-cache | order | back | hours | probe | measured | share | main | credits | busy`；不改变现有字段。
 - 日志里**不得**出现任何凭证、上游响应正文全文（只留最多 500 字符的脱敏摘要）。
 
 ### 6.2 `stats.summary`
@@ -450,9 +484,28 @@
 - `provider.id`：`kettu-gateway-<protocol>`（示例为 `kettu-gateway-anthropic`）。每个协议一个供应商，ID 注册后不再改变。
 - `loopbackKey`：内部专用网关 key（配置中 `id: "internal"`）的**明文**。网关启动时若不存在则生成。`allowedModels: ["*"]`，不受 `rpmLimit` / `dailyTokenLimit` 限制。
 - `provider.keySetting` 恒为 `"loopbackKey"`：插件清单必须声明一个 `key: "loopbackKey"`、`type: "secret"` 的设置（见 §7.3）。
-- `provider.models`：网关对外暴露的全部模型 ID（`group/<id>`、`auto/<model>`、`<upstreamId>/<model>`），最多 500 个。
+- `provider.models`：网关对外暴露的全部模型，**元素是 `ProviderModel` 对象**（不是裸 ID 字符串）：`{ id, name?, contextWindow?, maxOutputTokens?, reasoning? }`（`types.ProviderModel`，见 `gateway/internal/types/rpc.go` 与 `packages/plugin-api/index.d.ts` 的 `ProviderModelInput`），最多 500 个。顺序固定为：① 启用的路由组 `group/<id>`（`name` = 组 `name`，`contextWindow` = 组 `context` 或成员最大窗口，`maxOutputTokens` = 组 `output` 或成员最大输出，`reasoning` = 任一成员 `reasoning`）；② 启用上游的自动聚合 `auto/<model>`（按 `alias` 优先去重，取首个上游的模型元数据）；③ 启用上游直连 `<upstreamId>/<model>`（`id` 取 `alias` 优先、`name` 取 `m.Name` 或该 key）。同一 `id` 只出现一次；达到 500 个后截断。**当前 Go 实现**（`gateway/internal/proxy/network.go:63-149`）已按上述顺序输出对象，但 `group/<id>` 与 `auto/<model>` 仅填 `id`/`name`（`reasoning`/`contextWindow`/`maxOutputTokens` 待补，见 `docs/parity/routing.md §7.2`）；Tier 2 与宿主对缺省字段按「未知」处理。
 - `importLinks.<protocol>`：`kettu://provider/import` 链接，供不带插件的环境（如另一台设备上的 Kettu）手动导入；含 loopback key，**按机密对待**（不要写日志、不要进剪贴板历史以外的任何地方）。
 - `lanUrls`：仅当 `lanEnabled` 为 `true` 时非空。
+
+`importLinks.<protocol>` 的精确格式（与 `buildImportLink` 一致）：
+
+1. `data`：`base64url(无填充, UTF-8 JSON)`，JSON 为
+   ```json
+   { "name": "Kettu Gateway", "auth": "bearer", "baseUrl": "http://127.0.0.1:18425",
+     "endpoints": { "<protocol>": "http://127.0.0.1:18425" },
+     "models": ["group/main", "auto/gpt-5.2", "openai/gpt-5.2"],
+     "key": "sk-kgw-…" }
+   ```
+   其中 `endpoints` 只含该链接对应的一个协议键；`models` 是 `provider.models[].id` 的字符串数组（最多 500 个）。
+2. 查询串（与 `data` 同时给出，供不解析 `data` 的宿主直接读取）：`name`、`auth`（恒 `"bearer"`）、`<protocol>`（= `baseUrl`）、`models`（逗号分隔的模型 ID；为空时省略）、`data`（上述编码）。`key` 不放查询串和 fragment（宿主按 §7.2 读 `data.key` 即可），以免明文出现在 URL 副本中。
+3. 四个协议（`anthropic`、`chat`、`responses`、`gemini`）各生成一条，`baseUrl` 相同（均为网关 origin，无路径）。Tier 2 注册时每个协议调用一次 `providers.register`，`id = kettu-gateway-<protocol>`。
+
+`provider.models` 与 `providers.register` 的模型映射规则（Kettu 宿主 `ProviderRegistration.models: (string | ProviderModelInput)[]`）：
+
+- `ProviderModelInput = { id: string; name?: string; contextWindow?: number; maxOutputTokens?: number; reasoning?: boolean }`，与 `types.ProviderModel` 同形；Tier 2 原样透传 `exportInfo.provider.models`（≤500），不做改名。
+- Kettu 模型选择器显示 `name ?? id`，按 `id` 调用网关；`contextWindow`/`maxOutputTokens`/`reasoning` 用于显示与推理级别提示。
+- 网关 `GET /v1/models` 返回的每个元素应至少含 `id`、`object: "model"`、`created`、`owned_by`、`display_name`（可选 `type`、`created_at`、`reasoning`、`context_window`/`context_length`/`max_input_tokens`、`max_output_tokens`）；外壳 `{ "object": "list", "data": [...] }`，可选 `has_more: false`、`first_id`、`last_id`。
 
 ### 7.2 导入链接格式（宿主）
 
