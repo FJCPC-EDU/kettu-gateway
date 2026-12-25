@@ -41,7 +41,7 @@
   </g>
   <text x="72" y="49" font-size="24" font-weight="700" fill="#f3f4f6">Kettu 网关架构总览</text>
   <text x="72" y="70" font-size="12.5" fill="#8c92a1">Kettu 侧边栏 · 模型供应商 · 局域网客户端 → 单进程 Go 网关 → 路由组与故障转移 → 上游供应商</text>
-  <text x="1248" y="49" text-anchor="end" font-size="12" fill="#ffb37a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">kettu-gateway · v0.2.1</text>
+  <text x="1248" y="49" text-anchor="end" font-size="12" fill="#ffb37a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">kettu-gateway · v0.2.2</text>
 
   <!-- Column A: Entry -->
   <rect x="32" y="104" width="260" height="620" rx="16" fill="#14161e" stroke="#252834"/>

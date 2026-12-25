@@ -7,7 +7,7 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.1"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.2-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.2"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
@@ -314,7 +314,7 @@ kettu-gateway/
 # 安装插件测试依赖（链接 packages/plugin-api）
 npm.cmd --prefix plugin ci
 
-# 运行 Tier 2 沙箱测试（14 项）
+# 运行插件测试（Tier 2 沙箱 + Tier 1 增量渲染回归，共 20 项）
 npm.cmd --prefix plugin test
 
 # 运行 Go 网关测试

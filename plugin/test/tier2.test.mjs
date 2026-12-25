@@ -94,8 +94,8 @@ function createFakeGateway(handlers = {}) {
 test('manifest and icon meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.1')
-  assert.equal(pkg.version, '0.2.1')
+  assert.equal(manifest.version, '0.2.2')
+  assert.equal(pkg.version, '0.2.2')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)

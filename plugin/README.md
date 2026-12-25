@@ -8,7 +8,7 @@
 把多模型供应商登录、路由组编排与局域网 `/v1` 共享网关带进 Kettu。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.2.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.1">
+  <img src="https://img.shields.io/badge/version-0.2.2-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.2">
   <img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License">
   <img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin">
 </p>
@@ -18,7 +18,7 @@
 ## Architecture
 
 - **Sidebar Entry (`sidebar.page` -> `console`)**: Dedicated left-sidebar entry (`./sh.kettu/sidebar-icon.svg`) opening the full Kettu Gateway workspace, while also remaining accessible from the session side pane (`pane: true`).
-- **Tier 1 UI (`./sh.kettu/ui/index.html`)**: Custom management panel rendered by Kettu (communicates solely via `kettu.postMessage` / `kettu.onMessage`).
+- **Tier 1 UI (`./sh.kettu/ui/index.html`)**: Custom management panel rendered by Kettu (communicates solely via `kettu.postMessage` / `kettu.onMessage`). Uses a persistent shell with regional incremental updates: catalog search filters cached tiles in place (IME-safe, input never rebuilt) and live logs append rows incrementally.
 - **Tier 2 Control Plane (`./sh.kettu/main.js`)**: QuickJS Wasm sandbox script built from `plugin/src/*`. Manages the native Go gateway process, bridges JSON-RPC 2.0 over stdin/stdout (including `upstreams.fetchIcon`), updates the sidebar badge on runtime status changes, handles Kettu host APIs (`providers.*`, `settings.*`, `system.*`), and serves declarative fallback/status views and Search actions.
 - **Native Gateway (`./sh.kettu/bin/kettu-gateway-*`)**: Go standard-library HTTP gateway + JSON-RPC control plane running on `127.0.0.1` (optional LAN binding on `0.0.0.0:18425`, hot-switchable).
 
@@ -57,7 +57,7 @@ Full protocol contract: [`docs/contracts/rpc-protocol.md`](../docs/contracts/rpc
 # Bundle plugin/src/* -> plugin/sh.kettu/main.js (QuickJS Wasm compatible CJS <= 256 KiB)
 node plugin/src/build.mjs
 
-# Run Tier 2 sandbox unit tests
+# Run plugin tests (Tier 2 sandbox + Tier 1 incremental rendering regression)
 npm --prefix plugin test
 
 # Build the Go gateway binary as well (current platform; --all for declared targets)
