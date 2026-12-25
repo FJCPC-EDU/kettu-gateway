@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { loadPlugin } from '@kettuai/plugin-api/testing'
 
@@ -641,4 +642,131 @@ test('sidebar.page gateway-home badge clears when running and highlights on unex
   await flushMicrotasks()
   assert.equal(harness.native.running, true)
   assert.equal(harness.badges.has('gateway-home'), false)
+})
+
+test('upstreams.presets forwards to the gateway and returns the preset table', async () => {
+  const received = []
+  const presets = [
+    { id: 'openai', name: 'OpenAI', kind: 'vendor', chat: 'https://api.openai.com/v1' },
+    { id: 'ollama', name: 'Ollama', kind: 'local', chat: 'http://127.0.0.1:11434/v1', noKey: true },
+  ]
+  const harness = loadPlugin(pluginDir, {
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'upstreams.presets': (params, message) => {
+        received.push({ method: message.method, params })
+        return { presets }
+      },
+    }),
+  })
+  await flushMicrotasks()
+
+  await harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'en',
+    frame: 'frame-presets',
+    message: { type: 'rpc', reqId: 'p-presets', method: 'upstreams.presets' },
+  })
+  await flushMicrotasks()
+
+  assert.equal(received.length, 1)
+  assert.equal(received[0].method, 'upstreams.presets')
+  const reply = harness.posted.find((p) => p.frame === 'frame-presets' && p.message?.reqId === 'p-presets')
+  assert.ok(reply)
+  assert.equal(reply.message.ok, true)
+  assert.equal(reply.message.result.presets.length, 2)
+  assert.equal(reply.message.result.presets[0].id, 'openai')
+})
+
+test('oauth.start / oauth.poll / oauth.cancel forward through the bridge unchanged', async () => {
+  const calls = []
+  const harness = loadPlugin(pluginDir, {
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'oauth.start': (params, message) => {
+        calls.push(message.method)
+        return {
+          flowId: 'f-1',
+          kind: 'device_code',
+          verificationUri: 'https://github.com/login/device',
+          userCode: 'ABCD-1234',
+          expiresIn: 900,
+          interval: 5,
+        }
+      },
+      'oauth.poll': (params, message) => {
+        calls.push(message.method)
+        return { flowId: 'f-1', state: 'pending', userCode: 'ABCD-1234' }
+      },
+      'oauth.cancel': (params, message) => {
+        calls.push(message.method)
+        return { cancelled: true }
+      },
+    }),
+  })
+  await flushMicrotasks()
+
+  const send = async (method, params, reqId) => {
+    await harness.emit('ui.message', {
+      view: 'console',
+      params: {},
+      locale: 'en',
+      frame: 'frame-oauth',
+      message: { type: 'rpc', reqId, method, params },
+    })
+    await flushMicrotasks()
+    return harness.posted.find((p) => p.frame === 'frame-oauth' && p.message?.reqId === reqId)
+  }
+
+  const start = await send('oauth.start', { upstreamId: 'copilot', authType: 'oauth_copilot' }, 'p-oauth-1')
+  assert.equal(start.message.ok, true)
+  assert.equal(start.message.result.userCode, 'ABCD-1234')
+  assert.equal(start.message.result.kind, 'device_code')
+
+  const poll = await send('oauth.poll', { flowId: 'f-1' }, 'p-oauth-2')
+  assert.equal(poll.message.result.state, 'pending')
+
+  const cancel = await send('oauth.cancel', { flowId: 'f-1' }, 'p-oauth-3')
+  assert.equal(cancel.message.result.cancelled, true)
+
+  assert.deepEqual(calls, ['oauth.start', 'oauth.poll', 'oauth.cancel'])
+})
+
+test('index.html is CSP-safe, uses DOM builders only, and ships >= 80 presets', () => {
+  const htmlPath = path.join(pluginDir, 'sh.kettu', 'ui', 'index.html')
+  const src = fs.readFileSync(htmlPath, 'utf8')
+  const match = src.match(/<script>([\s\S]*?)<\/script>/i)
+  assert.ok(match, 'inline <script> block must exist')
+  const code = match[1]
+
+  // 1. Must be syntactically valid JavaScript
+  assert.doesNotThrow(() => new vm.Script(code, { filename: 'index.html' }), 'index.html script must parse')
+
+  // 2. No dangerous DOM sinks (build every node via createElement/svgEl + text nodes)
+  assert.ok(!/\.innerHTML\s*=/.test(code), 'must not assign innerHTML')
+  assert.ok(!/\.outerHTML\s*=/.test(code), 'must not assign outerHTML')
+  assert.ok(!/\bdocument\.write\s*\(/.test(code), 'must not document.write')
+
+  // 3. No network from the page
+  assert.ok(!/\bfetch\s*\(/.test(code), 'must not call fetch')
+  assert.ok(!/XMLHttpRequest/.test(code), 'must not use XMLHttpRequest')
+  assert.ok(!/new\s+WebSocket/.test(code), 'must not open a WebSocket')
+
+  // 4. Zero inline event handlers and zero external resource loads in the markup
+  assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(src), 'no inline on* handlers')
+  assert.ok(!/<script[^>]+\bsrc=/i.test(src), 'no external <script src>')
+  assert.ok(!/<link[^>]+\bhref\s*=\s*["']https?:/i.test(src), 'no external <link href>')
+  assert.ok(!/@import\s+url\(\s*["']?https?:/i.test(src), 'no external CSS @import')
+
+  // 5. Search wording unified to 查找 (never 筛选)
+  assert.ok(!src.includes('筛选'), 'UI must not use the word 筛选')
+
+  // 6. Full Magpie-style preset table with region variants (>= 80) and RPC fallback wiring
+  const presetCount = (code.match(/P\('/g) || []).length
+  assert.ok(presetCount >= 80, `builtin preset count ${presetCount} must be >= 80`)
+  assert.ok(/upstreams\.presets/.test(code), 'upstreams.presets RPC fallback must be wired')
+
+  // 7. Trusted Types default policy is installed
+  assert.ok(/trustedTypes/.test(code) && /createPolicy\('default'/.test(code), 'trustedTypes default policy required')
 })

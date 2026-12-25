@@ -745,6 +745,7 @@ var FORWARDED_METHODS = {
   'gateway.status': true,
   'gateway.updateServer': true,
   'upstreams.list': true,
+  'upstreams.presets': true,
   'upstreams.save': true,
   'upstreams.delete': true,
   'upstreams.test': true,
