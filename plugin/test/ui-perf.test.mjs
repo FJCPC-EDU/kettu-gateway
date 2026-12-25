@@ -14,6 +14,9 @@ const scriptCode = scriptMatch[1]
 // ==================== Minimal fake DOM for exercising the Tier 1 UI script ====================
 function createFakeDom() {
   let doc = null
+  // Counts DOM mutations (attribute/text/class/hidden writes and tree edits) so tests can
+  // assert that hidden pages perform zero DOM writes for live events.
+  const bump = () => { if (doc && typeof doc._writes === 'number') doc._writes++ }
   class FakeNode {
     constructor() {
       this.nodeType = 0
@@ -21,12 +24,14 @@ function createFakeDom() {
       this.parentNode = null
     }
     appendChild(child) {
+      bump()
       if (child.parentNode) child.parentNode.removeChild(child)
       child.parentNode = this
       this.childNodes.push(child)
       return child
     }
     insertBefore(newNode, ref) {
+      bump()
       if (ref === null || ref === undefined) return this.appendChild(newNode)
       if (ref.parentNode !== this) throw new Error('insertBefore: ref not a child')
       if (newNode.parentNode) newNode.parentNode.removeChild(newNode)
@@ -37,6 +42,7 @@ function createFakeDom() {
       return newNode
     }
     removeChild(child) {
+      bump()
       const idx = this.childNodes.indexOf(child)
       if (idx < 0) throw new Error('removeChild: not a child')
       this.childNodes.splice(idx, 1)
@@ -45,6 +51,7 @@ function createFakeDom() {
       return child
     }
     replaceChild(newNode, oldNode) {
+      bump()
       const idx = this.childNodes.indexOf(oldNode)
       if (idx < 0) throw new Error('replaceChild: old not a child')
       if (newNode.parentNode) newNode.parentNode.removeChild(newNode)
@@ -71,7 +78,7 @@ function createFakeDom() {
       this.data = String(data)
     }
     get textContent() { return this.data }
-    set textContent(v) { this.data = String(v == null ? '' : v) }
+    set textContent(v) { bump(); this.data = String(v == null ? '' : v) }
   }
   class FakeElement extends FakeNode {
     constructor(tag) {
@@ -87,34 +94,39 @@ function createFakeDom() {
       this.scrollTop = 0
     }
     get className() { return this._attrs['class'] || '' }
-    set className(v) { if (v === '' || v == null) delete this._attrs['class']; else this._attrs['class'] = String(v) }
+    set className(v) { bump(); if (v === '' || v == null) delete this._attrs['class']; else this._attrs['class'] = String(v) }
     get id() { return this._attrs['id'] || '' }
-    set id(v) { this._attrs['id'] = String(v) }
+    set id(v) { bump(); this._attrs['id'] = String(v) }
     get title() { return this._attrs['title'] || '' }
-    set title(v) { this._attrs['title'] = String(v) }
+    set title(v) { bump(); this._attrs['title'] = String(v) }
     get placeholder() { return this._attrs['placeholder'] || '' }
-    set placeholder(v) { this._attrs['placeholder'] = String(v) }
+    set placeholder(v) { bump(); this._attrs['placeholder'] = String(v) }
     get type() { return this._attrs['type'] || '' }
-    set type(v) { this._attrs['type'] = String(v) }
+    set type(v) { bump(); this._attrs['type'] = String(v) }
     get hidden() { return Object.prototype.hasOwnProperty.call(this._attrs, 'hidden') }
-    set hidden(v) { if (v) this._attrs['hidden'] = ''; else delete this._attrs['hidden'] }
+    set hidden(v) { bump(); if (v) this._attrs['hidden'] = ''; else delete this._attrs['hidden'] }
     get textContent() {
       let out = ''
       for (const c of this.childNodes) out += c.textContent
       return out
     }
     set textContent(v) {
+      bump()
       this.childNodes.forEach((c) => { c.parentNode = null })
       this.childNodes = []
       const s = v == null ? '' : String(v)
-      if (s !== '') this.appendChild(new FakeText(s))
+      if (s !== '') {
+        const txt = new FakeText(s)
+        txt.parentNode = this
+        this.childNodes.push(txt)
+      }
     }
-    setAttribute(name, value) { this._attrs[String(name)] = String(value) }
+    setAttribute(name, value) { bump(); this._attrs[String(name)] = String(value) }
     getAttribute(name) {
       const k = String(name)
       return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null
     }
-    removeAttribute(name) { delete this._attrs[String(name)] }
+    removeAttribute(name) { bump(); delete this._attrs[String(name)] }
     addEventListener(type, fn) {
       const k = String(type)
       if (!this._listeners[k]) this._listeners[k] = []
@@ -148,6 +160,7 @@ function createFakeDom() {
       super()
       this.nodeType = 9
       doc = this
+      this._writes = 0
       this.documentElement = new FakeElement('html')
       this.documentElement.parentNode = this
       this.childNodes.push(this.documentElement)
@@ -201,6 +214,7 @@ function createFakeDom() {
     console,
     navigator: { language: 'zh-CN', clipboard: { writeText: (t) => { clipboard.push(String(t)); return Promise.resolve() } } },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
+    URL,
     btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
     atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
     open: () => {},
@@ -257,7 +271,7 @@ test('UI rendering architecture is incremental and CSP-safe (static constraints)
   assert.ok(!/function render\(\)\s*\{[\s\S]{0,120}?clearNode\(rootEl\)/.test(code), 'render() must not clear rootEl')
   assert.equal((code.match(/clearNode\(rootEl\)/g) || []).length, 0, 'rootEl is never cleared/rebuilt')
   assert.match(code, /function buildShell\(\)[\s\S]*?rootEl\.appendChild\(dom\.shell\)/)
-  assert.match(code, /function render\(\) \{\s*updateSidebar\(\);\s*syncPage\(\);\s*syncModal\(\);\s*\}/)
+  assert.match(code, /function render\(\) \{\s*if \(isDocHidden\(\)\) return;\s*updateSidebar\(\);\s*syncPage\(\);\s*syncModal\(\);\s*\}/)
 
   // Persistent shell + regional updaters exist
   for (const fn of ['updateSidebar', 'syncPage', 'syncModal', 'refreshProviderCard', 'appendEntry', 'applyFilter', 'bindImeSafeInput', 'rebuildModalContent']) {
@@ -270,8 +284,15 @@ test('UI rendering architecture is incremental and CSP-safe (static constraints)
   assert.match(code, /function applyFilter\(\)[\s\S]*?setHidden\(e\.node, !match\)/)
 
   // Logs stream appends rows incrementally; no per-entry full render from the event handler
-  assert.match(code, /function pushLogEntry\(entry\)[\s\S]*?dom\.pageCtrl\.appendEntry\(entry, trimmed\)/)
+  assert.match(code, /function pushLogEntry\(entry\)[\s\S]*?if \(isDocHidden\(\)\) return;[\s\S]*?dom\.pageCtrl\.appendEntry\(entry, trimmed\)/)
   assert.ok(!/state\.page === 'logs' && !state\.logFilter\.paused\) render\(\)/.test(code), 'log push must not render the page')
+
+  // Hidden page defers DOM work; catalog hints mask secrets and search lowercases only the index
+  assert.match(code, /function updateSidebar\(\) \{\s*if \(!dom\.side \|\| !dom\.side\.sidebar\) return;\s*if \(isDocHidden\(\)\) return;/)
+  assert.match(code, /function flushAfterHidden\(\)[\s\S]*?render\(\);[\s\S]*?flushPendingToasts\(\);/)
+  assert.ok(!code.includes('setText(smartSub, raw)'), 'smart hint must not echo the raw/lower-cased query')
+  assert.ok(code.includes('maskUrlForHint(typed)') && code.includes("t('smartKeyTitle')"), 'smart hint uses masked key/url display')
+  assert.match(code, /function smartPrefill\(q\)[\s\S]*?var kind = smartKindOf\(q\);[\s\S]*?apiKey: q/)
 
   // Modal host is created in exactly one place (separate from the page tree)
   assert.equal((code.match(/kg-modal-host/g) || []).length, 1, 'modal host has a single creation site')
@@ -440,4 +461,240 @@ test('live logs append, filter and expand incrementally (no full-page rebuild pe
 
   assert.strictEqual(findByClass(root, 'shell'), shell, 'shell node stable on logs page')
   assert.strictEqual(findByClass(root, 'sidebar'), sidebar, 'sidebar node stable on logs page')
+})
+
+test('hidden document defers live log and state DOM writes, resumes once and keeps paused rows frozen', async () => {
+  const { sandbox, document, root } = createFakeDom()
+  const probe = sandbox.__kgProbe
+  await waitFor(() => probe.state.logs.length === 3 && probe.state.upstreams.length === 4 && !probe.state.loading, 'mock data load')
+
+  // Navigate to logs page so row state is mounted.
+  click(findAllByClass(findByClass(root, 'side-nav'), 'nav-item')[4])
+  assert.ok(findByClass(root, 'logs-box'), 'logs page mounted')
+  assert.equal(findAll(root, (el) => hasClass(el, 'log-row-wrap')).length, 3)
+
+  // ---- Phase 1: hidden page with 250 log events + multiple state pushes ----
+  document.hidden = true
+  document.dispatchEvent({ type: 'visibilitychange' })
+  assert.ok(hasClass(document.body, 'kg-doc-hidden'), 'hidden class applied')
+  document._writes = 0
+  const baseTs = Date.now()
+  for (let i = 0; i < 250; i++) {
+    probe.pushLog({
+      id: 'hid-' + i, ts: baseTs + i, level: i % 9 === 0 ? 'error' : 'info', kind: i % 2 ? 'failover' : 'route',
+      model: i % 2 ? 'group/main' : 'openai/gpt', requestId: 'hid-req-' + i, inProtocol: 'anthropic', outProtocol: 'chat',
+      latencyMs: 100 + i, tokens: { input: 10, output: 5, total: 15 }, message: 'hidden log ' + i
+    })
+  }
+  for (let s = 0; s < 8; s++) probe.pushState({ running: s % 2 === 1, port: 18500 + s, lanEnabled: false, corsOrigins: [] })
+  assert.equal(document._writes, 0, 'zero DOM writes while hidden')
+  assert.equal(probe.state.logs.length, 200, 'log ring buffer capped at 200 while hidden')
+  assert.equal(probe.state.status.port, 18507, 'latest gateway state retained')
+  // Data window is newest 200, contiguous and unique (hid-249 down to hid-50).
+  const expectedIds = []
+  for (let i = 249; i >= 50; i--) expectedIds.push('hid-' + i)
+  assert.deepEqual(Array.from(probe.state.logs, (e) => e.id), expectedIds, 'retained window has no duplicates or gaps')
+  // DOM is untouched while hidden (still the original 3 rows).
+  assert.equal(findAll(root, (el) => hasClass(el, 'log-row-wrap')).length, 3, 'row DOM unchanged during hidden events')
+
+  // Resume: one sync applies latest state and rebuilds exactly 200 rows.
+  document.hidden = false
+  document.dispatchEvent({ type: 'visibilitychange' })
+  assert.ok(!hasClass(document.body, 'kg-doc-hidden'), 'hidden class removed')
+  const rowsAfter = findAll(root, (el) => hasClass(el, 'log-row-wrap'))
+  assert.equal(rowsAfter.length, 200, 'resume renders exactly 200 rows')
+  const ctrl = probe.getPageCtrl()
+  assert.equal(ctrl.kind, 'logs')
+  const map = ctrl.rowsMap()
+  assert.equal(Object.keys(map).length, 200)
+  assert.equal(new Set(Object.keys(map)).size, 200, 'no duplicate rows')
+  for (let i = 50; i <= 249; i++) assert.ok(map['hid-' + i], 'missing row hid-' + i)
+  assert.equal(map['hid-49'], undefined, 'trimmed row not rendered')
+  assert.ok(rowsAfter[0].textContent.includes('hidden log 249'), 'newest row at top')
+  assert.ok(rowsAfter[rowsAfter.length - 1].textContent.includes('hidden log 50'), 'oldest retained row at bottom')
+  assert.equal(findByClass(root, 'port-pill').textContent, ':18507', 'sidebar port synced on resume')
+  assert.ok(!hasClass(findByClass(root, 'status-lamp'), 'off'), 'sidebar running state synced on resume')
+
+  // ---- Phase 2: hidden resume preserves search text, focus, expansion and modal-free input state ----
+  const search = findAll(root, (el) => el.getAttribute('data-role') === 'log-search')[0]
+  typeInput(search, 'HIDDEN LOG')
+  assert.equal(findAll(root, (el) => hasClass(el, 'log-row-wrap') && !el.hidden).length, 200, 'case-insensitive search matches old rows')
+  const newestMain = findAll(root, (el) => hasClass(el, 'log-row-main'))[0]
+  click(newestMain)
+  assert.equal(probe.state.expandedLogId, 'hid-249', 'row expanded before hiding')
+  search.focus()
+  document.hidden = true
+  document.dispatchEvent({ type: 'visibilitychange' })
+  document._writes = 0
+  for (let i = 0; i < 10; i++) {
+    probe.pushLog({
+      id: 'x-' + i, ts: baseTs + 1000 + i, level: 'info', kind: 'route', model: 'openai/gpt',
+      requestId: 'x-req-' + i, message: 'KeepCase log ' + i
+    })
+  }
+  probe.pushState({ running: true, port: 18510, lanEnabled: false, corsOrigins: [] })
+  assert.equal(document._writes, 0, 'zero DOM writes on second hidden window')
+  assert.equal(probe.state.logs.length, 200)
+  document.hidden = false
+  document.dispatchEvent({ type: 'visibilitychange' })
+  const searchAfter = findAll(root, (el) => el.getAttribute('data-role') === 'log-search')[0]
+  assert.strictEqual(searchAfter, search, 'log search input node stable')
+  assert.equal(searchAfter.value, 'HIDDEN LOG', 'search input value preserved')
+  assert.equal(document.activeElement, search, 'search input focus preserved')
+  const rowsAfter2 = findAll(root, (el) => hasClass(el, 'log-row-wrap'))
+  assert.equal(rowsAfter2.length, 200)
+  assert.equal(rowsAfter2.filter((w) => !w.hidden).length, 190, 'new non-matching rows hidden by existing filter')
+  const ctrl2 = probe.getPageCtrl()
+  const map2 = ctrl2.rowsMap()
+  assert.equal(probe.state.expandedLogId, 'hid-249', 'expanded row id preserved')
+  assert.ok(map2['hid-249'] && map2['hid-249'].expanded, 'existing expanded row still open')
+  assert.ok(findByClass(map2['hid-249'].wrap, 'log-detail'), 'expanded detail survives resume')
+  assert.equal(map2['hid-249'].wrap.hidden, false, 'matching expanded row remains visible')
+  assert.ok(map2['hid-60'] && map2['hid-59'] === undefined, 'window trimmed 10 oldest entries')
+  assert.ok(map2['x-9'] && map2['x-0'], 'new entries retained in data and rows')
+  assert.equal(map2['x-9'].wrap.hidden, true, 'non-matching new row filtered')
+
+  // ---- Phase 3: paused list stays frozen across hidden events until explicitly resumed ----
+  typeInput(search, '')
+  assert.equal(findAll(root, (el) => hasClass(el, 'log-row-wrap') && !el.hidden).length, 200, 'clearing filter shows all')
+  const pauseBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.indexOf('实时追加') >= 0)[0]
+  click(pauseBtn)
+  assert.equal(probe.state.logFilter.paused, true, 'logs paused')
+  const frozenRow = probe.getPageCtrl().rowsMap()['x-9'].wrap
+  document.hidden = true
+  document.dispatchEvent({ type: 'visibilitychange' })
+  document._writes = 0
+  for (let i = 0; i < 30; i++) {
+    probe.pushLog({ id: 'p-' + i, ts: baseTs + 2000 + i, level: 'warn', kind: 'route', model: 'm', requestId: 'p-req-' + i, message: 'paused hidden ' + i })
+  }
+  probe.pushState({ running: true, port: 18511, lanEnabled: false, corsOrigins: [] })
+  assert.equal(document._writes, 0, 'zero DOM writes while paused and hidden')
+  assert.equal(probe.state.logs.length, 200)
+  document.hidden = false
+  document.dispatchEvent({ type: 'visibilitychange' })
+  assert.equal(probe.state.logFilter.paused, true, 'still paused after resume')
+  const ctrl3 = probe.getPageCtrl()
+  assert.equal(findAll(root, (el) => hasClass(el, 'log-row-wrap')).length, 200, 'paused rows stay frozen')
+  assert.strictEqual(ctrl3.rowsMap()['x-9'].wrap, frozenRow, 'frozen row node untouched on resume')
+  assert.equal(ctrl3.rowsMap()['p-29'], undefined, 'hidden entries not shown while paused')
+  assert.ok(ctrl3.rowsMap()['hid-60'], 'frozen snapshot keeps older rows')
+  // Explicit resume rebuilds once from the latest 200-entry buffer.
+  const resumeBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.indexOf('已暂停') >= 0)[0]
+  click(resumeBtn)
+  assert.equal(probe.state.logFilter.paused, false)
+  const rowsAfterResume = findAll(root, (el) => hasClass(el, 'log-row-wrap'))
+  assert.equal(rowsAfterResume.length, 200)
+  const map4 = probe.getPageCtrl().rowsMap()
+  assert.ok(map4['p-29'] && map4['p-0'] && map4['hid-249'], 'resume shows latest buffer')
+  assert.equal(map4['p-30'], undefined)
+  assert.ok(map4['hid-90'] && map4['hid-89'] === undefined, 'oldest 30 trimmed from 200-entry buffer')
+})
+
+test('hidden document keeps open modal, catalog and focused input state across deferred sync', async () => {
+  const { sandbox, document, root } = createFakeDom()
+  const probe = sandbox.__kgProbe
+  await waitFor(() => probe.state.upstreams.length === 4 && !probe.state.loading, 'mock data load')
+  const addBtn = findAll(root, (el) => el.tagName === 'BUTTON' && hasClass(el, 'btn-primary') && el.parentNode && hasClass(el.parentNode, 'page-actions'))[0]
+  click(addBtn)
+  const cat = probe.getCatalog()
+  assert.ok(cat && cat.entries.length >= 80)
+  const catRoot = cat.el
+  const search = cat.input
+  search.focus()
+  typeInput(search, 'openai')
+  const openaiTile = cat.entries.find((e) => hasClass(e.node, 'preset-tile') && e.node.textContent.indexOf('OpenAI') >= 0)
+  assert.ok(openaiTile)
+  click(openaiTile.node)
+  const modalHost = document.getElementById('kg-modal-host')
+  assert.ok(modalHost)
+  const modal = findByClass(modalHost, 'modal')
+  assert.ok(modal)
+  const nameInput = findAll(modal, (el) => el.tagName === 'INPUT' && el.getAttribute('placeholder') === 'My Provider')[0]
+  assert.ok(nameInput)
+  nameInput.focus()
+  typeInput(nameInput, 'Case Keep Name')
+  assert.equal(document.activeElement, nameInput)
+
+  // Hide and push state/log events; nothing may touch the DOM.
+  document.hidden = true
+  document.dispatchEvent({ type: 'visibilitychange' })
+  document._writes = 0
+  for (let i = 0; i < 5; i++) probe.pushState({ running: i % 2 === 0, port: 18600 + i, lanEnabled: false, corsOrigins: [] })
+  for (let i = 0; i < 10; i++) probe.pushLog({ id: 'm-' + i, ts: Date.now() + i, level: 'info', kind: 'route', model: 'm', message: 'hidden ' + i })
+  assert.equal(document._writes, 0, 'zero DOM writes while modal and catalog are hidden')
+  assert.equal(probe.state.status.port, 18604)
+  assert.equal(probe.state.logs.length, 13)
+
+  // Resume: modal host/node, focused input, catalog container and search input stay identical.
+  document.hidden = false
+  document.dispatchEvent({ type: 'visibilitychange' })
+  assert.strictEqual(document.getElementById('kg-modal-host'), modalHost, 'modal host stable across resume')
+  assert.strictEqual(findByClass(modalHost, 'modal'), modal, 'modal node stable across resume')
+  const nameAfter = findAll(modal, (el) => el.tagName === 'INPUT' && el.getAttribute('placeholder') === 'My Provider')[0]
+  assert.strictEqual(nameAfter, nameInput, 'focused modal input node stable')
+  assert.equal(nameInput.value, 'Case Keep Name', 'modal input value preserved')
+  assert.equal(document.activeElement, nameInput, 'modal input focus preserved')
+  const catAfter = probe.getCatalog()
+  assert.ok(catAfter)
+  assert.strictEqual(catAfter.el, catRoot, 'catalog container stable')
+  assert.strictEqual(catAfter.input, search, 'catalog search input stable')
+  assert.equal(search.value, 'openai', 'catalog query preserved')
+  assert.equal(probe.state.catalogQuery, 'openai')
+  assert.ok(cat.entries.some((e) => !e.node.hidden && e.node.textContent.indexOf('OpenAI') >= 0), 'catalog filter still applied')
+})
+
+test('catalog smart banner masks keys and credential URLs; prefill preserves original case', async () => {
+  const { sandbox, document, root } = createFakeDom()
+  const probe = sandbox.__kgProbe
+  await waitFor(() => probe.state.upstreams.length === 4 && !probe.state.loading, 'mock data load')
+  const addBtn = findAll(root, (el) => el.tagName === 'BUTTON' && hasClass(el, 'btn-primary') && el.parentNode && hasClass(el.parentNode, 'page-actions'))[0]
+  click(addBtn)
+  const cat = probe.getCatalog()
+  assert.ok(cat)
+  const catRoot = cat.el
+  const input = cat.input
+
+  // Search index remains case-insensitive for regular tile lookup.
+  typeInput(input, 'DeepSeek')
+  assert.ok(cat.entries.some((e) => !e.node.hidden && e.node.textContent.indexOf('DeepSeek') >= 0), 'upper-case query matches presets')
+
+  // Fictional key sample: never echoed (not even lower-cased) in the hint; prefill keeps exact case.
+  const fakeKey = 'sk-FictSampleKEYAbCdEf123456'
+  typeInput(input, fakeKey)
+  const banner = findByClass(catRoot, 'smart-banner')
+  assert.equal(banner.hidden, false, 'smart key banner shown')
+  const keyBannerText = banner.textContent
+  assert.ok(!keyBannerText.includes(fakeKey), 'full key not echoed in banner')
+  assert.ok(!keyBannerText.toLowerCase().includes(fakeKey.toLowerCase()), 'no lower-cased key variant in banner')
+  assert.ok(keyBannerText.includes('sk-••••••••'), 'key hint is masked')
+  const keyCreateBtn = findAll(banner, (el) => el.tagName === 'BUTTON' && hasClass(el, 'btn-primary'))[0]
+  click(keyCreateBtn)
+  let modal = findByClass(document.getElementById('kg-modal-host'), 'modal')
+  assert.ok(modal, 'editor opened from key banner')
+  const keyInput = findAll(modal, (el) => el.tagName === 'INPUT' && el.getAttribute('type') === 'password')[0]
+  assert.ok(keyInput, 'API key input present')
+  assert.equal(keyInput.value, fakeKey, 'key prefill preserves original case exactly')
+  fire(modal.parentNode, 'click')
+  assert.equal(document.getElementById('kg-modal-host'), null, 'modal closed')
+  assert.strictEqual(probe.getCatalog().input, input, 'catalog search input kept')
+
+  // Fictional credential-bearing URL: hint drops credentials, path, query and fragment; prefill keeps every byte/case.
+  const fakeUrl = 'https://DemoUser:FictPassWord123@Api.Example.invalid/v1/CasePath/KeepCase?FictToken=KeepThisCase#FragCase'
+  typeInput(input, fakeUrl)
+  const urlBanner = findByClass(catRoot, 'smart-banner')
+  assert.equal(urlBanner.hidden, false, 'smart URL banner shown')
+  const sub = findByClass(urlBanner, 'sb-sub')
+  assert.ok(sub, 'smart URL sub text present')
+  assert.equal(sub.textContent, 'https://api.example.invalid/••••', 'hint shows only scheme/host with masked path')
+  for (const secretPart of ['DemoUser', 'FictPassWord123', 'CasePath', 'KeepCase', 'FictToken', 'KeepThisCase', 'FragCase', '@']) {
+    assert.ok(!urlBanner.textContent.includes(secretPart), 'hint must not repeat ' + secretPart)
+  }
+  const urlCreateBtn = findAll(urlBanner, (el) => el.tagName === 'BUTTON' && hasClass(el, 'btn-primary'))[0]
+  click(urlCreateBtn)
+  modal = findByClass(document.getElementById('kg-modal-host'), 'modal')
+  assert.ok(modal, 'editor opened from URL banner')
+  const urlInputs = findAll(modal, (el) => el.tagName === 'INPUT' && el.getAttribute('placeholder') === 'https://...')
+  assert.equal(urlInputs.length, 4)
+  assert.equal(urlInputs[0].value, fakeUrl, 'URL prefill preserves path/query case exactly')
+  assert.equal(probe.state.catalogQuery, fakeUrl, 'catalog query keeps original case')
 })

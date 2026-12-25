@@ -2095,8 +2095,15 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
   function presetName(p) { return state.lang === 'en' ? (p.nameEn || p.name) : p.name; }
   function presetDesc(p) { return state.lang === 'en' ? (p.descEn || p.desc) : p.desc; }
 
-  function applyTheme() { document.documentElement.setAttribute('data-theme', state.theme); }
+  function applyTheme() {
+    var next = state.theme;
+    if (document.documentElement.getAttribute('data-theme') !== next) document.documentElement.setAttribute('data-theme', next);
+  }
   applyTheme();
+
+  // Render sync can be deferred while the host page is hidden. Data and RPC state
+  // stay current; the visibility handler replays one sync when the page returns.
+  function isDocHidden() { return Boolean(document.hidden); }
 
   // ==================== DOM helpers (incremental updates) ====================
   var dom = {
@@ -2171,7 +2178,8 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     delete dom.toastNodes[id];
     if (el.parentNode) el.parentNode.removeChild(el);
   }
-  function toast(text, tone) {
+  var pendingToasts = [];
+  function showToast(text, tone) {
     tone = tone || 'info';
     var id = 't-' + (++dom.toastSeq);
     var iconKind = tone === 'ok' ? 'check' : (tone === 'err' || tone === 'warn') ? 'info' : 'info';
@@ -2185,6 +2193,20 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     var ids = Object.keys(dom.toastNodes);
     while (ids.length > 4) removeToast(ids.shift());
     setTimeout(function () { removeToast(id); }, 3600);
+  }
+  function toast(text, tone) {
+    if (isDocHidden()) {
+      pendingToasts.push({ text: String(text), tone: tone || 'info' });
+      if (pendingToasts.length > 4) pendingToasts.shift();
+      return;
+    }
+    showToast(text, tone);
+  }
+  function flushPendingToasts() {
+    if (!pendingToasts.length) return;
+    var queued = pendingToasts;
+    pendingToasts = [];
+    for (var i = 0; i < queued.length; i++) showToast(queued[i].text, queued[i].tone);
   }
 
   function copyText(text) {
@@ -2398,6 +2420,7 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     state.logs.unshift(entry);
     var trimmed = null;
     if (state.logs.length > 200) trimmed = state.logs.pop();
+    if (isDocHidden()) return;
     updateSidebar();
     if (state.page === 'logs' && dom.pageCtrl && dom.pageCtrl.kind === 'logs' && !state.logFilter.paused) {
       dom.pageCtrl.appendEntry(entry, trimmed);
@@ -2624,6 +2647,7 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
 
   function updateSidebar() {
     if (!dom.side || !dom.side.sidebar) return;
+    if (isDocHidden()) return;
     var st = state.status || {};
     var running = Boolean(st.running);
     toggleClass(dom.side.lamp, 'off', !running);
@@ -2744,6 +2768,7 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
 
   // ==================== Shared page helpers ====================
   function render() {
+    if (isDocHidden()) return;
     updateSidebar();
     syncPage();
     syncModal();
@@ -3351,16 +3376,19 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     var emptyEl = emptyState('search', t('noMatch'), '');
 
     function applyFilter() {
-      var raw = String(state.catalogQuery || '').trim().toLowerCase();
-      var isUrl = /^https?:\/\/\S+$/i.test(raw);
-      var isKey = /^sk-[A-Za-z0-9_\-]{8,}$/.test(raw);
-      var showSmart = !!(raw && (isUrl || isKey));
+      // Lower-case only the search index; keep the typed value's case for detection,
+      // masked hints and the prefill handed to the editor.
+      var typed = String(state.catalogQuery || '').trim();
+      var raw = typed.toLowerCase();
+      var smartKind = smartKindOf(typed);
+      var showSmart = !!smartKind;
       setHidden(smartBanner, !showSmart);
       if (showSmart) {
+        var isKey = smartKind === 'key';
         var kind = isKey ? 'key' : 'globe';
         if (smartIconKind !== kind) { smartIconKind = kind; setChildren(smartIcon, icon(kind, 18)); }
         setText(smartTitle, isKey ? t('smartKeyTitle') : t('smartUrlTitle'));
-        setText(smartSub, raw);
+        setText(smartSub, isKey ? 'sk-••••••••' : maskUrlForHint(typed));
       }
       var counts = {};
       var any = false;
@@ -3411,10 +3439,26 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     return { kind: 'catalog', el: el, update: update, applyFilter: applyFilter, input: searchInput, entries: entries, sections: sections };
   }
 
+  function smartKindOf(q) {
+    if (/^sk-[A-Za-z0-9_\-]{8,}$/.test(q)) return 'key';
+    if (/^https?:\/\/\S+$/i.test(q)) return 'url';
+    return '';
+  }
+  function maskUrlForHint(raw) {
+    try {
+      var u = new URL(raw);
+      if (!u || !u.host) return '••••••••';
+      var hasPath = u.pathname && u.pathname !== '/';
+      return u.protocol + '//' + u.host + (hasPath ? '/••••' : '');
+    } catch (e) {
+      return '••••••••';
+    }
+  }
   function smartPrefill(q) {
     if (!q) return null;
-    if (/^sk-[A-Za-z0-9_\-]{8,}$/.test(q)) return { apiKey: q, protocols: { chat: '' }, authType: 'api_key', name: '' };
-    if (/^https?:\/\/\S+$/i.test(q)) return { protocolUrl: q, protocols: { chat: q.replace(/\/+$/, '') }, authType: 'api_key', name: '' };
+    var kind = smartKindOf(q);
+    if (kind === 'key') return { apiKey: q, protocols: { chat: '' }, authType: 'api_key', name: '' };
+    if (kind === 'url') return { protocolUrl: q, protocols: { chat: q.replace(/\/+$/, '') }, authType: 'api_key', name: '' };
     return null;
   }
 
@@ -5303,6 +5347,7 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
         frag.push(row.wrap);
       }
       for (var j = 0; j < frag.length; j++) logsListEl.appendChild(frag[j]);
+      if (state.expandedLogId && !rows[state.expandedLogId]) state.expandedLogId = null;
       if (state.expandedLogId && rows[state.expandedLogId]) expandRow(rows[state.expandedLogId]);
       applyFilter();
     }
@@ -5325,7 +5370,8 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
     function update() {
       var ssig = JSON.stringify([state.stats, state.statsWindow, state.lang]);
       if (ssig !== refs.sigs.kpi) { refs.sigs.kpi = ssig; updateStats(); updateWinSeg(); }
-      if (listSig() !== refs.sigs.list) { rebuildRows(); }
+      // While paused the rendered rows are a frozen snapshot; only resuming rebuilds.
+      if (!state.logFilter.paused && listSig() !== refs.sigs.list) { rebuildRows(); }
       updatePauseBtn();
     }
 
@@ -5617,17 +5663,34 @@ body.kg-doc-hidden *, body.kg-doc-hidden *::before, body.kg-doc-hidden *::after 
   // ==================== Root Init & Event Wiring ====================
   var rootEl = document.getElementById('root');
 
+  var pendingLocale = false;
   if (bridge.onTheme) {
-    bridge.onTheme(function (th) { if (th && th.mode) { state.theme = th.mode; applyTheme(); updateSidebar(); } });
+    bridge.onTheme(function (th) {
+      if (th && th.mode) {
+        state.theme = th.mode;
+        if (isDocHidden()) return;
+        applyTheme(); updateSidebar();
+      }
+    });
   }
   if (bridge.onLocale) {
-    bridge.onLocale(function (loc) { state.lang = String(loc || '').toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en'; rebuildForLocale(); });
+    bridge.onLocale(function (loc) {
+      state.lang = String(loc || '').toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en';
+      if (isDocHidden()) { pendingLocale = true; return; }
+      rebuildForLocale();
+    });
+  }
+  function flushAfterHidden() {
+    applyTheme();
+    if (pendingLocale) { pendingLocale = false; rebuildForLocale(); }
+    else render();
+    flushPendingToasts();
   }
   if (document.addEventListener) {
     document.addEventListener('visibilitychange', function () {
       var hidden = Boolean(document.hidden);
       if (document.body) toggleClass(document.body, 'kg-doc-hidden', hidden);
-      if (!hidden) render();
+      if (!hidden) flushAfterHidden();
     });
     document.addEventListener('keydown', function (ev) {
       if (ev && ev.key === 'Escape' && state.modal) closeModal();
