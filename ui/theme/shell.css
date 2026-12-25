@@ -1,0 +1,59 @@
+/* Kettu custom-view shell adjustments on top of upstream app.css.
+ * Only hides upstream pages/controls that Kettu does not expose and lays
+ * out the settings blocks moved into the Gateway and Masking pages.
+ */
+#view-agents,
+#view-settings,
+#view-sessions,
+#view-library,
+#view-artifacts,
+#view-gallery,
+#view-skydive,
+.wincap,
+#prefs,
+#find,
+#sync,
+#pin,
+#open,
+#winclose,
+#update,
+#updateHide,
+#openMain,
+#quit,
+#profBtn,
+#pqAge {
+  display: none !important;
+}
+.kg-embed {
+  margin-top: 18px;
+}
+.kg-embed > .list.prefs {
+  margin-bottom: 8px;
+}
+.kg-embed-head {
+  margin-top: 10px;
+}
+.kg-boot-error {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 999;
+  max-width: 80vw;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--red);
+  color: var(--fg);
+  font: 13px/1.4 var(--font);
+  box-shadow: var(--shadow);
+}
+/* The stage in the Routing page is a canvas of its own; keep the embedded
+ * settings out of the stage's overflow and inside the page scroll area. */
+#kgGatewaySettings,
+#kgMaskSettings {
+  min-width: 0;
+}
+#kgMaskSettings .word-list {
+  max-width: 100%;
+}

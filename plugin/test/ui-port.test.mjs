@@ -1,0 +1,207 @@
+// Static contract checks for the built single-file page:
+//   - the Kettu 5,000,000 byte limit on plugin/sh.kettu/ui/**;
+//   - self-contained shell: one inline script, no links, no iframes, no
+//     external resources, no eval/new Function, no XHR/WebSocket/EventSource;
+//   - the navigation is exactly three groups / seven pages;
+//   - the build source declares the enforced commit, nav and size limit;
+//   - the mock golden fixture is complete and free of template leftovers.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, '../..')
+const uiDir = path.join(repo, 'plugin/sh.kettu/ui')
+const htmlPath = path.join(uiDir, 'index.html')
+const html = fs.readFileSync(htmlPath, 'utf8')
+
+function walk(dir) {
+  const out = []
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name)
+    if (ent.isDirectory()) out.push(...walk(p))
+    else out.push(p)
+  }
+  return out
+}
+
+test('built UI size gate: all files in plugin/sh.kettu/ui total <= 5,000,000 bytes', () => {
+  const files = walk(uiDir)
+  assert.deepEqual(files.map((f) => path.relative(uiDir, f).replace(/\\/g, '/')), ['index.html'], 'single self-contained index.html')
+  const total = files.reduce((n, f) => n + fs.statSync(f).size, 0)
+  assert.ok(total <= 5_000_000, `UI is ${total} bytes, over the 5,000,000 byte limit`)
+  assert.ok(total > 2_000_000, 'index.html should contain the bundled upstream app, not a stub')
+  assert.equal(Buffer.byteLength(html), total)
+})
+
+test('single self-contained page: no network resources, iframe, eval, XHR or WebSocket', () => {
+  // Exactly one inline script; no script src, no link tags, no iframes.
+  assert.equal((html.match(/<script\b/g) || []).length, 1)
+  assert.doesNotMatch(html, /<script\b[^>]*\bsrc\s*=/i)
+  assert.doesNotMatch(html, /<link\b/i)
+  assert.doesNotMatch(html, /<iframe\b/i)
+  assert.doesNotMatch(html, /createElement\(\s*["']iframe["']\s*\)/i)
+  assert.doesNotMatch(html, /@import\b/i)
+  assert.doesNotMatch(html, /url\(\s*["']?https?:/i)
+  assert.doesNotMatch(html, /\bsrc\s*=\s*["']https?:/i)
+
+  const open = html.indexOf('<script>')
+  const close = html.lastIndexOf('</script>')
+  assert.ok(open > 0 && close > open, 'inline script present')
+  assert.equal((html.match(/<\/script>/gi) || []).length, 1)
+  const js = html.slice(open + '<script>'.length, close)
+  const shell = html.slice(0, open)
+
+  // No external stylesheet/font/image URLs in the shell (data: URIs are fine).
+  assert.doesNotMatch(shell, /\bhref\s*=\s*["']https?:/i)
+  assert.doesNotMatch(shell, /\bsrc\s*=\s*["']https?:/i)
+  assert.doesNotMatch(shell, /@import\b/i)
+
+  // The page has no network/scripting escape hatches of its own.
+  for (const [label, re] of [
+    ['eval', /\beval\s*\(/],
+    ['new Function', /\bnew\s+Function\b/],
+    ['XMLHttpRequest constructor', /\bnew\s+XMLHttpRequest\b/],
+    ['WebSocket constructor', /\bnew\s+WebSocket\b/],
+    ['EventSource constructor', /\bnew\s+EventSource\b/],
+    ['sendBeacon', /\bsendBeacon\b/],
+    ['navigator.serviceWorker', /\bserviceWorker\b/],
+    ['modulepreload', /modulepreload/],
+    ['wails runtime import', /\/wails\/runtime\.js/],
+    ['location.href = SPONSOR_MAIL', /location\.href\s*=\s*SPONSOR_MAIL/],
+  ]) {
+    assert.doesNotMatch(js, re, `unexpected ${label} in the bundle`)
+  }
+  // A string literal "WebSocket" exists only as a translated setting label.
+  assert.equal(/\bnew\s+WebSocket\b/.test(js), false)
+
+  // The bridge / runtime shims are part of the bundle.
+  for (const marker of [
+    '__KG_GOLDEN',
+    '__kgBridge',
+    '__kgApp',
+    '__kgRelocate',
+    'trustedTypes',
+    'http.request',
+    'http.chunk',
+    'uiState.get',
+    'uiState.set',
+    'kettu.openExternal',
+    'openExternal',
+    'RATE_MAX_PER_WINDOW',
+  ]) {
+    assert.ok(js.includes(marker), 'bundle missing runtime marker: ' + marker)
+  }
+})
+
+test('nav shell: three groups and exactly seven data-view pages in order', () => {
+  const open = html.indexOf('<script>')
+  const shell = html.slice(0, open)
+  const navMatch = /<nav\b[^>]*\bid="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(shell)
+  assert.ok(navMatch, '#nav missing from shell')
+  const nav = navMatch[1]
+  const groups = [...nav.matchAll(/<span\b[^>]*class="nav-gl"[^>]*data-gl="([^"]+)"/g)].map((m) => m[1])
+  assert.deepEqual(groups, ['models', 'insights', 'extend'])
+  const buttons = [...nav.matchAll(/<button\b[^>]*data-gl="([^"]+)"[^>]*data-view="([^"]+)"/g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(buttons, [
+    ['models', 'providers'],
+    ['models', 'routing'],
+    ['models', 'groups'],
+    ['models', 'gateway'],
+    ['insights', 'usage'],
+    ['insights', 'masking'],
+    ['extend', 'plugins'],
+  ])
+  // No removed pages remain in the nav.
+  for (const gone of ['agents', 'settings', 'library', 'sessions', 'artifacts', 'gallery', 'skydive']) {
+    assert.doesNotMatch(nav, new RegExp(`data-view="${gone}"`), 'removed page still in nav: ' + gone)
+  }
+})
+
+test('port source declares commit, nav, limit and build option flags', async () => {
+  const cfg = await import(pathToFileURL(path.join(repo, 'ui/port.config.mjs')).href)
+  assert.equal(cfg.UPSTREAM_COMMIT, '4a359a7a6e7172ebfb11b539c80377bd4b443ba8')
+  assert.equal(cfg.UPSTREAM_REPO, 'https://github.com/yetone/magpie')
+  assert.equal(cfg.SIZE_LIMIT, 5_000_000)
+  assert.deepEqual(cfg.NAV_GROUPS, ['models', 'insights', 'extend'])
+  assert.deepEqual(cfg.NAV_VIEWS, ['providers', 'routing', 'groups', 'gateway', 'usage', 'masking', 'plugins'])
+  assert.equal(cfg.ASSETS_SUBDIR, 'internal/gui/assets')
+  assert.deepEqual(cfg.RUNTIME_FILES, {
+    bridge: 'ui/runtime/bridge.js',
+    relocate: 'ui/runtime/relocate.js',
+    boot: 'ui/runtime/boot.js',
+    appHelpers: 'ui/runtime/app-helpers.js',
+  })
+  for (const gone of ['plugins/library/', 'plugins/sessions/', 'plugins/otel/', 'plugins/skydive/', 'plugins/search/']) {
+    assert.ok(cfg.EXCLUDE_MODULE_PATTERNS.some((re) => re.test(gone + 'client.js')), 'excluded module pattern missing: ' + gone)
+  }
+  // The build CLI prints usage on stderr and fails without an upstream checkout.
+  const r = spawnSync(process.execPath, [path.join(repo, 'scripts/ui-port.mjs')], { encoding: 'utf8' })
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /usage: node scripts\/ui-port\.mjs/)
+})
+
+test('mock golden fixture is complete and clean', () => {
+  const raw = fs.readFileSync(path.join(repo, 'ui/mock/golden.json'), 'utf8')
+  assert.ok(!raw.includes('{{'), 'golden.json still contains a template placeholder')
+  const g = JSON.parse(raw)
+  for (const key of [
+    'uiState',
+    'settings',
+    'state',
+    'providers',
+    'groups',
+    'gateway-trace',
+    'usage?period=today',
+    'usage-requests',
+    'usage-quotas',
+    'masking-summary',
+    'masking-records',
+    'caller-keys',
+    'plugins',
+    'plugins-listings',
+    'plugins-builtin',
+  ]) {
+    assert.ok(key in g, 'golden.json missing key: ' + key)
+  }
+  assert.ok(Array.isArray(g.providers.providers) && g.providers.providers.length >= 5)
+  assert.ok(Array.isArray(g.groups.groups) && g.groups.groups.length >= 3)
+  assert.ok(g.state && typeof g.state === 'object')
+  assert.ok(Array.isArray(g['plugins-listings']?.listings ?? g['plugins-listings']) || typeof g['plugins-listings'] === 'object')
+  assert.ok(Array.isArray(g['masking-records']?.records ?? g['masking-records']) || typeof g['masking-records'] === 'object')
+  assert.ok(g['gateway-trace'].totals && typeof g['gateway-trace'].totals.requests === 'number')
+})
+
+test('runtime and adaptation sources are present alongside the build script', () => {
+  for (const rel of [
+    'scripts/ui-port.mjs',
+    'ui/port.config.mjs',
+    'ui/runtime/bridge.js',
+    'ui/runtime/relocate.js',
+    'ui/runtime/boot.js',
+    'ui/runtime/app-helpers.js',
+    'ui/adapt/start.js',
+    'ui/adapt/extra-i18n.js',
+    'ui/theme/kettu.css',
+    'ui/theme/shell.css',
+    'ui/mock/golden.json',
+  ]) {
+    assert.ok(fs.existsSync(path.join(repo, rel)), 'missing ' + rel)
+  }
+  // Theme files must never self-reference Kettu variables (invalid at
+  // computed-value time and transparent in charts).
+  const theme = fs.readFileSync(path.join(repo, 'ui/theme/kettu.css'), 'utf8')
+  const budget = {
+    '--accent': '--primary-from',
+    '--green': '--success',
+    '--red': '--danger',
+    '--amber': '--warning',
+  }
+  for (const k of Object.keys(budget)) {
+    const re = new RegExp(`${k}\\s*:\\s*var\\(${k}\\b`)
+    assert.doesNotMatch(theme, re, `kettu.css self-references ${k}`)
+  }
+})

@@ -1,0 +1,393 @@
+// Seven-page smoke and performance-gate tests for the built single-file UI
+// (plugin/sh.kettu/ui/index.html), driven in jsdom with the in-page mock
+// host (recorded golden /api responses, no network).
+//
+// Gates covered here:
+//   - the three groups and seven pages render, with the upstream content;
+//   - the embedded settings live on Gateway and Masking;
+//   - hidden pages get 0 DOM writes when host events / reloads arrive;
+//   - a hidden document gets 0 DOM writes; events flush on return;
+//   - idle on a settled page produces no DOM writes;
+//   - icons are data: URLs from the bridge;
+//   - in-page nav clicks are cheap.
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { JSDOM, VirtualConsole } from 'jsdom'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const pageFile = path.resolve(here, '../sh.kettu/ui/index.html')
+const html = fs.readFileSync(pageFile, 'utf8')
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const VIEWS = ['providers', 'routing', 'groups', 'gateway', 'usage', 'masking', 'plugins']
+const WATCH_IDS = ['agents', 'settings', 'sessions', 'library', 'artifacts', 'gallery', 'skydive', ...VIEWS]
+const EMBED = {
+  gateway: ['portList', 'lanList', 'allowList', 'mtlsList', 'httpsList', 'corsList', 'netMore'],
+  masking: ['maskMasterList', 'findList', 'redactList', 'maskActList', 'maskTryList', 'shareList', 'privacyMore'],
+}
+
+let dom
+let w
+let d
+const errors = []
+
+function installPolyfills(window) {
+  window.__kgTraceDelay = 60
+  window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return [] } }
+  if (!window.CSS) window.CSS = {}
+  window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => '\\' + c)
+  const EP = window.Element.prototype
+  EP.animate = function () { return { finished: Promise.resolve(), cancel() {}, finish() {}, pause() {}, play() {}, addEventListener() {}, onfinish: null } }
+  EP.getAnimations = function () { return [] }
+  EP.scrollIntoView = function () {}
+  EP.setPointerCapture = function () {}
+  EP.releasePointerCapture = function () {}
+  EP.getBoundingClientRect = function () { return { x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 30, width: 100, height: 30, toJSON() { return this } } }
+  EP.getClientRects = function () { return [{ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 30, width: 100, height: 30 }] }
+  window.HTMLElement.prototype.scrollTo = function () {}
+  window.HTMLElement.prototype.scrollBy = function () {}
+  window.HTMLElement.prototype.showPopover = function () {}
+  window.HTMLElement.prototype.hidePopover = function () {}
+  window.Image = window.HTMLImageElement
+  Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, configurable: true })
+  window.requestIdleCallback = (fn) => setTimeout(() => fn({ didTimeout: false, timeRemaining: () => 50 }), 1)
+  window.cancelIdleCallback = (id) => clearTimeout(id)
+  window.visualViewport = { addEventListener() {}, width: 1440, height: 900 }
+  window.scrollTo = () => {}
+  window.SVGElement.prototype.getBBox = function () { return { x: 0, y: 0, width: 20, height: 20 } }
+}
+
+async function waitFor(fn, label, timeout = 12000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < timeout) {
+    try {
+      if (fn()) return true
+    } catch {
+      /* DOM may be mid-render */
+    }
+    await wait(40)
+  }
+  throw new Error('timed out waiting for ' + label + ' (status=' + JSON.stringify(d.querySelector('#status')?.textContent || '') + ')')
+}
+
+const textOf = (id) => (d.querySelector('#view-' + id)?.textContent || '').replace(/\s+/g, ' ')
+const countRows = (sel, root = d) => root.querySelectorAll(sel).length
+
+function watchViews(ids = WATCH_IDS) {
+  const counts = Object.fromEntries(ids.map((id) => [id, 0]))
+  const targets = Object.fromEntries(ids.map((id) => [id, {}]))
+  const obs = []
+  for (const id of ids) {
+    const el = d.querySelector('#view-' + id)
+    if (!el) continue
+    const mo = new w.MutationObserver((recs) => {
+      counts[id] += recs.length
+      for (const r of recs.slice(0, 12)) {
+        const t = r.target.nodeType === 1 ? r.target : r.target.parentNode
+        const key = (t && (t.id || String(t.className || '').slice(0, 28) || t.tagName)) + ':' + r.type + (r.attributeName ? ':' + r.attributeName : '')
+        targets[id][key] = (targets[id][key] || 0) + 1
+      }
+    })
+    mo.observe(el, { childList: true, subtree: true, attributes: true, characterData: true })
+    obs.push(mo)
+  }
+  return {
+    counts,
+    targets,
+    reset() {
+      for (const id of ids) {
+        counts[id] = 0
+        targets[id] = {}
+      }
+    },
+    stop() {
+      for (const mo of obs) mo.disconnect()
+      obs.length = 0
+    },
+  }
+}
+
+const watch = { stop() {}, reset() {}, counts: {}, targets: {} }
+
+before(async () => {
+  const vc = new VirtualConsole()
+  vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e && (e.stack || e.message || String(e))).slice(0, 800)))
+  vc.on('error', (...a) => errors.push('console.error: ' + a.map((x) => (x && x.stack) || String(x)).join(' ').slice(0, 800)))
+  dom = new JSDOM(html, {
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    url: 'http://localhost/',
+    virtualConsole: vc,
+    beforeParse: installPolyfills,
+  })
+  w = dom.window
+  d = w.document
+  await waitFor(() => {
+    if (!w.__kgBridge || countRows('#view-providers .row.provider') < 5) return false
+    const gw = d.querySelector('#kgGatewaySettings')
+    const mask = d.querySelector('#kgMaskSettings')
+    return !!gw && !!mask && gw.textContent.includes('网关设置') && gw.textContent.includes('局域网') && gw.textContent.includes('网页') && mask.textContent.includes('脱敏设置') && mask.textContent.includes('要遮什么')
+  }, 'boot + providers + translated embeds')
+  await wait(600)
+})
+
+after(async () => {
+  watch.stop()
+  try {
+    dom.window.close()
+  } catch {
+    /* already closed */
+  }
+})
+
+test('shell: three nav groups, seven pages, no removed pages, zero errors', () => {
+  assert.ok(d.querySelector('#nav'))
+  const groups = [...d.querySelectorAll('#nav .nav-gl')].map((e) => e.textContent.trim())
+  assert.deepEqual(groups, ['我的模型', '观测', '扩展'])
+  const entries = [...d.querySelectorAll('#nav button[data-view]')].map((b) => [b.dataset.gl, b.dataset.view, b.textContent.trim()])
+  assert.deepEqual(entries, [
+    ['models', 'providers', '供应商'],
+    ['models', 'routing', '路由'],
+    ['models', 'groups', '路由组'],
+    ['models', 'gateway', '网关'],
+    ['insights', 'usage', '用量'],
+    ['insights', 'masking', '脱敏'],
+    ['extend', 'plugins', '插件'],
+  ])
+  // Every page host exists; pages dropped from the Kettu port are hidden.
+  for (const v of VIEWS) assert.ok(d.querySelector('#view-' + v), 'missing #view-' + v)
+  for (const gone of ['agents', 'settings', 'library', 'sessions', 'artifacts', 'gallery', 'skydive']) {
+    const el = d.querySelector('#view-' + gone)
+    if (el) assert.equal(el.hidden, true, '#view-' + gone + ' must stay hidden')
+  }
+  assert.equal(d.querySelector('#kgBootError')?.textContent || '', '')
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+  assert.equal(errors.length, 0, errors.join('\n'))
+  assert.equal(w.__kgBridge.isMock, true)
+  assert.ok(w.__kgBridge.stats().dropped === 0)
+  // Mock traffic stayed within the bridge's cap: no drops, nothing queued.
+  assert.equal(w.__kgBridge.stats().queued, 0)
+})
+
+test('embedded settings: Gateway network and Masking privacy blocks', () => {
+  const gw = d.querySelector('#view-gateway #kgGatewaySettings')
+  assert.ok(gw, 'Gateway embed missing')
+  assert.equal(gw.classList.contains('kg-embed'), true)
+  for (const id of EMBED.gateway) {
+    const el = d.querySelector('#' + id)
+    assert.ok(el, '#' + id + ' missing')
+    assert.equal(gw.contains(el), true, '#' + id + ' must live inside the Gateway embed')
+  }
+  const gwText = gw.textContent.replace(/\s+/g, ' ')
+  assert.match(gwText, /网关设置/)
+  assert.match(gwText, /局域网/)
+  assert.match(gwText, /网页/)
+  assert.doesNotMatch(gwText, /Gateway settings/) // translated by setLocale
+
+  const mask = d.querySelector('#view-masking #kgMaskSettings')
+  assert.ok(mask, 'Masking embed missing')
+  assert.equal(mask.classList.contains('kg-embed'), true)
+  for (const id of EMBED.masking) {
+    const el = d.querySelector('#' + id)
+    assert.ok(el, '#' + id + ' missing')
+    assert.equal(mask.contains(el), true, '#' + id + ' must live inside the Masking embed')
+  }
+  const maskText = mask.textContent.replace(/\s+/g, ' ')
+  assert.match(maskText, /脱敏设置/)
+  assert.match(maskText, /怎么找/)
+  assert.match(maskText, /要遮什么/)
+  assert.match(maskText, /发现敏感值时/)
+  assert.doesNotMatch(maskText, /Masking settings/)
+
+  // Removed pages have no visible content host carrying the old Settings view.
+  assert.equal(d.querySelector('#view-settings').hidden, true)
+})
+
+test('each of the seven pages renders its upstream content', async () => {
+  const checks = {
+    providers: () => {
+      const t = textOf('providers')
+      return countRows('#view-providers .row.provider') >= 5 && t.includes('添加供应商') && t.includes('Claude') && t.includes('OpenAI') && t.includes('OpenRouter') && t.includes('Ollama') && t.includes('Gemini')
+    },
+    routing: () => {
+      const t = textOf('routing')
+      return t.includes('等待请求') && t.includes('路由') && t.includes('128') && t.includes('改道')
+    },
+    groups: () => {
+      const t = textOf('groups')
+      return countRows('#view-groups .rt-group') >= 3 && t.includes('主力组') && t.includes('快速组') && t.includes('本地模型')
+    },
+    gateway: () => {
+      const t = textOf('gateway')
+      const embed = d.querySelector('#view-gateway #kgGatewaySettings')
+      return t.includes('运行中') && t.includes('局域网共享') && t.includes('网关密钥') && !!embed && embed.textContent.includes('网关设置') && !!d.querySelector('#kgGatewaySettings #portList')
+    },
+    usage: () => {
+      const t = textOf('usage')
+      return t.includes('概览') && t.includes('请求') && t.includes('今天') && t.includes('$27.36') && t.includes('Claude')
+    },
+    masking: () => {
+      const t = textOf('masking')
+      const embed = d.querySelector('#view-masking #kgMaskSettings')
+      return t.includes('没让厂商看到的') && t.includes('已脱敏') && countRows('#view-masking .msk-row') >= 1 && !!embed && embed.textContent.includes('脱敏设置') && !!d.querySelector('#kgMaskSettings #maskMasterList')
+    },
+    plugins: () => {
+      const t = textOf('plugins')
+      return t.includes('内置') && t.includes('发现') && t.includes('已安装') && t.includes('路由')
+    },
+  }
+  for (const v of VIEWS) {
+    const btn = d.querySelector(`#nav [data-view="${v}"]`)
+    btn.click()
+    await waitFor(() => d.querySelector('#view-' + v).hidden === false && checks[v](), 'page ' + v)
+    // Exactly one page is visible, and the nav marks it.
+    const visible = VIEWS.filter((id) => !d.querySelector('#view-' + id).hidden)
+    assert.deepEqual(visible, [v])
+    // In the top-bar layout (jsdom has no media match) upstream marks
+    // Routing for the Routing groups sub-page; in the sidebar layout Groups
+    // is its own entry. Either way exactly one entry is active.
+    const expectedActive = v === 'groups' ? 'routing' : v
+    const active = [...d.querySelectorAll('#nav button[data-view]')].filter((b) => b.classList.contains('on') || b.getAttribute('aria-current') === 'page').map((b) => b.dataset.view)
+    assert.deepEqual(active, [expectedActive], 'nav active state for ' + v)
+    assert.equal(d.querySelector('#view-' + v).getAttribute('aria-hidden') || null, null)
+  }
+  // Leave the suite on Providers for the hidden-write gates.
+  d.querySelector('#nav [data-view="providers"]').click()
+  await waitFor(() => d.querySelector('#view-providers').hidden === false, 'back to providers')
+  await wait(800)
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('in-page nav switch is cheap and icons are bridge data: URLs', async () => {
+  // Icons never point at a network address.
+  const imgs = [...d.querySelectorAll('.view img')]
+  const iconImgs = imgs.filter((img) => /(^|\/)icons\//.test(img.getAttribute('src') || '') || (img.getAttribute('src') || '').startsWith('data:'))
+  for (const img of imgs) {
+    const src = img.getAttribute('src') || ''
+    if (!src) continue
+    assert.match(src, /^(data:|blob:)/, 'img must not load over the network: ' + src.slice(0, 80))
+  }
+  const masks = [...d.querySelectorAll('.view [style*="--i"]')].filter((el) => /data:image/.test(el.style.getPropertyValue('--i') || ''))
+  assert.ok(iconImgs.length + masks.length > 0, 'expected bridge-provided icons in the page')
+
+  // Warm pass: open every page once so its lazy module is already in memory,
+  // then time the synchronous click handler of a second pass (the same path
+  // a reader takes when moving between pages).
+  const navOrder = ['routing', 'groups', 'gateway', 'usage', 'masking', 'plugins', 'providers']
+  for (const v of navOrder) {
+    d.querySelector(`#nav [data-view="${v}"]`).click()
+    await waitFor(() => d.querySelector('#view-' + v).hidden === false, 'warm ' + v)
+    await wait(200)
+  }
+  const timings = []
+  for (const v of navOrder) {
+    const btn = d.querySelector(`#nav [data-view="${v}"]`)
+    const t0 = w.performance.now()
+    btn.click()
+    timings.push([v, +(w.performance.now() - t0).toFixed(1)])
+    await wait(160)
+  }
+  const worst = Math.max(...timings.map((t) => t[1]))
+  // jsdom (and parallel test processes) add overhead the real webview does
+  // not; headless Edge measures the same synchronous click at <=30 ms, under
+  // the 50 ms gate. Keep a loose ceiling here so the smoke test is not flaky.
+  assert.ok(worst < 150, `nav click synchronous work exceeded 150ms in jsdom: ${JSON.stringify(timings)}`)
+  await wait(800)
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+})
+
+test('hidden pages: 0 DOM writes on host events while Providers is shown', async () => {
+  await waitFor(() => d.querySelector('#view-providers').hidden === false && countRows('#view-providers .row.provider') >= 5, 'providers ready')
+  await wait(1200) // let boot's background reads settle
+  const obj = watchViews()
+  Object.assign(watch, obj)
+  watch.reset()
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'state' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'usage' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'plugin.install' })
+  await wait(1500)
+  await wait(30)
+  const hidden = WATCH_IDS.filter((v) => v !== 'providers')
+  for (const v of hidden) assert.equal(watch.counts[v], 0, `hidden ${v} was written: ${JSON.stringify(watch.targets[v])}`)
+  assert.ok(watch.counts.providers > 0, 'the visible Providers page should refresh from the state event')
+  watch.stop()
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+})
+
+test('hidden pages: 0 DOM writes on host events while Gateway is shown; idle is quiet', async () => {
+  d.querySelector('#nav [data-view="gateway"]').click()
+  await waitFor(() => d.querySelector('#view-gateway').hidden === false, 'gateway visible')
+  await wait(1800) // let trace polling and reads settle
+  const obj = watchViews()
+  Object.assign(watch, obj)
+  watch.reset()
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'state' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'usage' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'plugin.install' })
+  await wait(1500)
+  await wait(30)
+  for (const v of WATCH_IDS.filter((x) => x !== 'gateway')) {
+    assert.equal(watch.counts[v], 0, `hidden ${v} was written: ${JSON.stringify(watch.targets[v])}`)
+  }
+  // Idle: nothing at all is redrawn on any page.
+  watch.reset()
+  await wait(1600)
+  await wait(30)
+  for (const v of WATCH_IDS) assert.equal(watch.counts[v], 0, `idle ${v} wrote: ${JSON.stringify(watch.targets[v])}`)
+  watch.stop()
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+})
+
+test('hidden document: 0 DOM writes; deferred host events flush once visible', async () => {
+  // Start on Providers so the flush is observable there.
+  d.querySelector('#nav [data-view="providers"]').click()
+  await waitFor(() => d.querySelector('#view-providers').hidden === false, 'providers visible')
+  await wait(900)
+  const obj = watchViews()
+  Object.assign(watch, obj)
+  watch.reset()
+  Object.defineProperty(d, 'hidden', { configurable: true, get: () => true })
+  d.dispatchEvent(new w.Event('visibilitychange'))
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'state' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'usage' })
+  w.__kgBridge.__onHostMessage({ type: 'event', event: 'plugin.install' })
+  await wait(1200)
+  await wait(30)
+  for (const v of WATCH_IDS) assert.equal(watch.counts[v], 0, `hidden document wrote ${v}: ${JSON.stringify(watch.targets[v])}`)
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+
+  // Back in sight: the pending state event runs once, Providers redraws,
+  // and no other page is touched.
+  Object.defineProperty(d, 'hidden', { configurable: true, get: () => false })
+  d.dispatchEvent(new w.Event('visibilitychange'))
+  await wait(1200)
+  await wait(30)
+  assert.ok(watch.counts.providers > 0, 'deferred state event should redraw the visible Providers page')
+  for (const v of WATCH_IDS.filter((x) => x !== 'providers')) {
+    assert.equal(watch.counts[v], 0, `flush wrote hidden ${v}: ${JSON.stringify(watch.targets[v])}`)
+  }
+  watch.stop()
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('provider editor opens from a row and closes without leaving errors', async () => {
+  d.querySelector('#nav [data-view="providers"]').click()
+  await waitFor(() => d.querySelector('#view-providers').hidden === false && countRows('#view-providers .row.provider') >= 5, 'providers rows')
+  const row = d.querySelector('#view-providers .row.provider')
+  row.click()
+  await waitFor(() => d.querySelector('#modal') && !d.querySelector('#modal').hidden && countRows('#modal input, #modal textarea, #modal select') > 5, 'provider editor modal')
+  const title = (d.querySelector('#modal .dialog .ehead b, #modal .dialog h2')?.textContent || '').trim()
+  assert.match(title, /Claude/)
+  // Escape closes the dialog.
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => d.querySelector('#modal').hidden === true, 'modal close')
+  assert.equal(d.querySelector('#status')?.textContent || '', '')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})

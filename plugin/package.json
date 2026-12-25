@@ -7,6 +7,9 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "@kettuai/plugin-api": "file:../packages/plugin-api"
+    "@kettuai/plugin-api": "file:../packages/plugin-api",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "terser": "^5.51.4"
   }
 }
