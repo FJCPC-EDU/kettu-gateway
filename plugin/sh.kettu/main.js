@@ -1714,7 +1714,7 @@ module.exports = {
 
 var utils = require('./utils')
 
-function buildStatusView(state, locale, isPage) {
+function buildStatusView(state, locale) {
   var running = !!(state && state.running)
   var baseUrl = state && state.baseUrl ? state.baseUrl : 'http://127.0.0.1:18425'
   var modelCount =
@@ -1772,33 +1772,6 @@ function buildStatusView(state, locale, isPage) {
     })
   }
 
-  var actions = []
-  if (isPage) {
-    actions.push({
-      id: 'open-console',
-      label: utils.t(locale, 'Open Management Panel', '打开管理面板'),
-      icon: 'globe',
-      primary: true,
-      open: { view: 'console' },
-    })
-  }
-  actions.push({
-    id: 'sync-provider',
-    label: utils.t(locale, 'Sync Kettu Provider', '同步 Kettu 服务商'),
-    icon: 'reload',
-    primary: !isPage,
-  })
-  actions.push({
-    id: 'copy-url',
-    label: utils.t(locale, 'Copy Gateway URL', '复制网关地址'),
-    icon: 'link',
-  })
-  actions.push({
-    id: 'refresh',
-    label: utils.t(locale, 'Refresh', '刷新状态'),
-    icon: 'reload',
-  })
-
   return {
     title: utils.t(locale, 'Kettu Gateway', 'Kettu 网关'),
     subtitle: running
@@ -1809,8 +1782,8 @@ function buildStatusView(state, locale, isPage) {
         )
       : utils.t(
           locale,
-          'Gateway is currently stopped. Click Refresh or open the panel to start it.',
-          '网关当前未运行，可点击刷新或打开面板启动。',
+          'Gateway is currently stopped. Use the buttons below or open the management panel to start it.',
+          '网关当前未运行，可使用下方按钮或打开管理面板启动。',
         ),
     icon: 'globe',
     badges: [
@@ -1820,7 +1793,6 @@ function buildStatusView(state, locale, isPage) {
       },
     ],
     fields: fields,
-    actions: actions,
   }
 }
 
@@ -2158,61 +2130,10 @@ function init(kettuApi) {
 
   kettuApi.on('view.data', function (req) {
     var locale = req && typeof req.locale === 'string' && req.locale ? req.locale : currentLocale
-    var viewId = req && req.view ? req.view : 'status'
-    var isPage = viewId === 'status'
 
     return refreshGatewayStatus().then(function (st) {
-      return viewsMod.buildStatusView(st, locale, isPage)
+      return viewsMod.buildStatusView(st, locale)
     })
-  })
-
-  kettuApi.on('view.action', function (req) {
-    var locale = req && typeof req.locale === 'string' && req.locale ? req.locale : currentLocale
-    var actionId = req && req.action ? req.action : ''
-
-    if (actionId === 'sync-provider') {
-      return hostBridge
-        .syncRegisteredProvider({ protocol: 'anthropic' }, { silent: false, locale: locale })
-        .then(function (res) {
-          if (res && res.synced) {
-            return {
-              notice: utils.t(
-                locale,
-                'Synced Kettu provider (' + res.modelCount + ' models).',
-                '已同步 Kettu 服务商（' + res.modelCount + ' 个模型）。',
-              ),
-            }
-          }
-          return res && res.message ? { notice: res.message } : undefined
-        })
-        .catch(function (err) {
-          return { error: err && err.message ? err.message : String(err) }
-        })
-    }
-
-    if (actionId === 'copy-url') {
-      var url = latestState && latestState.baseUrl ? latestState.baseUrl : 'http://127.0.0.1:18425'
-      return kettuApi
-        .call('system.clipboard.write', url)
-        .then(function () {
-          return {
-            notice: utils.t(locale, 'Copied gateway URL: ' + url, '已复制网关地址：' + url),
-          }
-        })
-        .catch(function (err) {
-          return { error: err && err.message ? err.message : String(err) }
-        })
-    }
-
-    if (actionId === 'refresh') {
-      return refreshGatewayStatus().then(function () {
-        return {
-          notice: utils.t(locale, 'Gateway status refreshed.', '已刷新网关状态。'),
-        }
-      })
-    }
-
-    return undefined
   })
 
   kettuApi.on('action.run', function (req) {

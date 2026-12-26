@@ -170,8 +170,8 @@ function chunkedFixture(bodyText, chunkRaw) {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.4')
-  assert.equal(pkg.version, '0.2.4')
+  assert.equal(manifest.version, '0.2.5')
+  assert.equal(pkg.version, '0.2.5')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -1299,21 +1299,25 @@ test('declarative views, actions, status.set and ui.setBadge keep working', asyn
   assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
   assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.0'))
-  assert.ok(pageData.actions.some((a) => a.id === 'open-console' && a.open?.view === 'console'))
+  assert.equal(pageData.actions, undefined)
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })
   assert.equal(fallbackData.title, 'Kettu Gateway')
-  assert.ok(!fallbackData.actions.some((a) => a.id === 'open-console'))
+  assert.equal(fallbackData.actions, undefined)
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
+  const actionIds = manifest.extensions['sh.kettu'].actions.map((a) => a.id)
+  assert.deepEqual(actionIds, ['open-console', 'sync-provider', 'copy-gateway-url'])
 
   const openRes = await harness.hook('action.run', { action: 'open-console', locale: 'en' })
   assert.deepEqual(openRes, { open: { view: 'console' } })
 
+  const syncRes = await harness.hook('action.run', { action: 'sync-provider', locale: 'en' })
+  assert.equal(typeof syncRes.notice, 'string')
+
   const copyRes = await harness.hook('action.run', { action: 'copy-gateway-url', locale: 'en' })
   assert.match(copyRes.notice, /127\.0\.0\.1:18425/)
   assert.equal(harness.clipboard(), 'http://127.0.0.1:18425')
-
-  const refreshRes = await harness.hook('view.action', { action: 'refresh', locale: 'en' })
-  assert.equal(typeof refreshRes.notice, 'string')
 
   currentState = makeGatewayState({ lanEnabled: true, lanUrls: ['http://192.168.1.23:18425'] })
   await sendNativeEvent(harness, 'event.state', currentState)

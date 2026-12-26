@@ -326,61 +326,10 @@ function init(kettuApi) {
 
   kettuApi.on('view.data', function (req) {
     var locale = req && typeof req.locale === 'string' && req.locale ? req.locale : currentLocale
-    var viewId = req && req.view ? req.view : 'status'
-    var isPage = viewId === 'status'
 
     return refreshGatewayStatus().then(function (st) {
-      return viewsMod.buildStatusView(st, locale, isPage)
+      return viewsMod.buildStatusView(st, locale)
     })
-  })
-
-  kettuApi.on('view.action', function (req) {
-    var locale = req && typeof req.locale === 'string' && req.locale ? req.locale : currentLocale
-    var actionId = req && req.action ? req.action : ''
-
-    if (actionId === 'sync-provider') {
-      return hostBridge
-        .syncRegisteredProvider({ protocol: 'anthropic' }, { silent: false, locale: locale })
-        .then(function (res) {
-          if (res && res.synced) {
-            return {
-              notice: utils.t(
-                locale,
-                'Synced Kettu provider (' + res.modelCount + ' models).',
-                '已同步 Kettu 服务商（' + res.modelCount + ' 个模型）。',
-              ),
-            }
-          }
-          return res && res.message ? { notice: res.message } : undefined
-        })
-        .catch(function (err) {
-          return { error: err && err.message ? err.message : String(err) }
-        })
-    }
-
-    if (actionId === 'copy-url') {
-      var url = latestState && latestState.baseUrl ? latestState.baseUrl : 'http://127.0.0.1:18425'
-      return kettuApi
-        .call('system.clipboard.write', url)
-        .then(function () {
-          return {
-            notice: utils.t(locale, 'Copied gateway URL: ' + url, '已复制网关地址：' + url),
-          }
-        })
-        .catch(function (err) {
-          return { error: err && err.message ? err.message : String(err) }
-        })
-    }
-
-    if (actionId === 'refresh') {
-      return refreshGatewayStatus().then(function () {
-        return {
-          notice: utils.t(locale, 'Gateway status refreshed.', '已刷新网关状态。'),
-        }
-      })
-    }
-
-    return undefined
   })
 
   kettuApi.on('action.run', function (req) {
