@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.7')
-  assert.equal(pkg.version, '0.2.7')
+  assert.equal(manifest.version, '0.2.8')
+  assert.equal(pkg.version, '0.2.8')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)

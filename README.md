@@ -7,7 +7,7 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.7-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.7"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.8-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.8"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
@@ -252,16 +252,19 @@ print(resp.choices[0].message.content)
 | 供应商 Providers | 添加 / 编辑 / 移除 / 启停供应商，自定义 OpenAI/Anthropic/Gemini/System One 地址与密钥，拉取/测试模型、图标、高级路由项，从其他应用（Claude Code、Codex、Alma、OpenCode、CC Switch）导入草稿，按预设添加订阅或 API 厂商 |
 | 路由 Routing | 实时路由决策、请求追踪、路由组入口、账号打码、路由展开深度 |
 | 路由组 Groups | 新建 / 编辑路由组、成员与权重、策略选择、自动成组与模板、导入、智能创建、路由组市场（usemagpie.ai） |
-| 网关 Gateway | 状态与聊天页/重启网关、接入地址复制、端口切换、局域网共享、允许来源网页（CORS）、实例名称、隧道接入、本机访问也需密钥、不带供应商的模型 ID、模型与接入示例 |
+| 网关 Gateway | 状态与聊天页/重启网关、密钥管理（默认 `kettu` 本机密钥与网关密钥的新建、显示/隐藏、复制、重命名、启停、移除）、局域网共享、接入地址、端口切换、允许来源网页（CORS）、实例名称、隧道接入、本机访问也需密钥、不带供应商的模型 ID、模型与接入示例 |
 | 用量 Usage | 概览 / 请求 / 会话 / 上下文页签、时间范围、刷新周期、请求详情与请求存档下载、导出 CSV、年度回顾、清除用量 |
 | 脱敏 Masking | 打开 / 关闭脱敏、按请求/按值列表、脱敏词与永不打码词（导入/导出/复制/添加）、自定义脱敏规则、试一试、脱敏开关与本地模型、订阅账号与登录页设置 |
 | 插件 Plugins | 内置插件开关、发现（社区插件目录、npm/GitHub/本机路径安装、国内镜像）、已安装 |
 
-**Kettu 自定义页（沙箱）适配要点（0.2.7）**
+**Kettu 自定义页（沙箱）适配要点（0.2.8）**
 
 - Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词导出、请求存档下载、用量 CSV 导出、分享图片保存**改由网关写入系统「下载」目录，分享图片复制由网关写入剪贴板。
 - Tier 2 对 `ui.message` 立即返回、按 `reqId` 异步回包：Kettu 宿主会串行投递同一页面的消息并等待监听器 Promise，慢的网关 API（插件目录、市场、GitHub 检查）不再阻塞脱敏页加载和后续按钮点击。
-- 未迁移进七页控制台的 Settings 子页链接被隐藏而不是留在页面上失效：Routing 的「设置 ›」（原 Settings › Models）、Usage 的「设置 ›」（原 Settings › Allowances）、供应商编辑器的「在设置中修改」（原 Settings › General）、内置插件列表中指向 Models/Observability 的设置链接。Gateway 的「设置 › 网络与共享」与 Masking 的「设置 › 隐私与安全」仍直达页内嵌设置块（隐私块同时承接「订阅账号」与「登录页」行，供供应商页提示和登录弹窗跳转）。
+- 未迁移进七页控制台的 Settings 子页入口在 0.2.8 全部清除：Routing / Usage 的「设置 ›」按钮从标记与页面移除，供应商编辑器的「在设置中修改」保持隐藏，内置插件行只链接到真实页面；Gateway 的「端口、允许的地址和模型 id › 设置 › 网络与共享」行删除（真实输入项保留在页内嵌设置），Masking 的「设置 › 隐私与安全」入口（开启/关闭脱敏后、无请求卡片、规则按钮、请求详情、上下文文本）改为无死链文案或页内「脱敏设置」锚点。构建期同时清理词典中的旧设置页面包屑（`设置 › 隐私与安全`、`设置 › 网络与共享` 等）。脱敏页的「统计数据接收方（第三方）」折叠块已整体删除。
+- **密钥管理**：Gateway 页常驻显示，直接复用上游 `/api/caller-keys` 密钥库（`caller-keys.json`）：列出内置本机回环默认密钥 `kettu` 与已创建密钥；「新建密钥」填写名称/备注后由网关随机生成 key，明文仅在创建时显示一次（也可在行内点「显示密钥」按需查看），复制通过现有 `/api/copy` → Kettu 宿主剪贴板；支持行内重命名、启停、轮换与移除/吊销，新密钥可用于 `/v1` 鉴权，重启后列表保留。
+- **本地模型查找**：`kettugw` 启动时把旧配置中未显式开启的 `redactModel` 默认写为关闭（`redactModelOff`）；用户显式开启或关闭的值保留。掩码页的「用本地模型查找」初始为关闭，点击开启立即 POST `/api/privacy-model {do:"on"}` 触发真实下载流程。
+- **布局整理**：Gateway 顶部重复的「局域网共享」卡片移除，只保留页内嵌设置中的唯一开关；内嵌设置里空的允许列表 / mTLS / HTTPS 列表不再显示 2px 空边框线（原「3 条线」）；Usage › 概览的额度卡片按等高行排列（同一行等高、等宽，非挤压式瀑布流，窄屏自动减列），Usage › 上下文「为你调优」与「经网关」卡片按网格等高对齐。
 - 插件页的「选择本机文件夹」按钮被隐藏：Kettu 桥接的 `ChooseFolder` 无法打开原生选择器；仍可在安装输入框直接填写本机文件夹路径、npm 包名或 `github:owner/repo`。
 - 网关页「重启网关」由 `gateway/cmd/kettugw` 的 runner 停止并重新启动进程内网关，重启后仍由当前进程提供服务（不会出现「由另一个网关提供」或按钮消失）。
 - 聊天页、局域网共享、允许来源网页、端口切换、实例名称、脱敏与用量导出等均对接网关真实 API；社区插件「安装」会下载 Bun 并运行第三方插件代码，自动化测试未执行真实安装，但调用链与错误提示为上游真实实现。

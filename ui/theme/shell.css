@@ -1027,3 +1027,37 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
  * cancelled); hide the picker button. The field still accepts a typed
  * folder path, npm package or GitHub repo. */
 .kg-port .pm-browse { display: none !important; }
+
+/* Gateway 0.2.8: empty embedded lists (allow list, mTLS, HTTPS) no longer
+ * draw a pair of border lines under Local network; the embedded settings
+ * own the only LAN switch; built-in rows go straight to their real page. */
+.kg-embed .list:empty { display: none; }
+#view-gateway #gwOwn:empty { display: none; }
+#view-gateway #gwOwnHead[hidden] { display: none; }
+#builtinList .feat-row .feat-go:empty { display: none; }
+
+/* Key management rows and the one-time / explicit plaintext reveal. */
+#view-gateway #gatewayKeysBlock { margin-top: 4px; }
+#view-gateway .gw-key-default { background: var(--card-2); }
+#view-gateway .gw-key-tag { flex: none; font-size: var(--kg-tiny); line-height: 1.5; color: var(--fg-2); background: var(--pill); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+#view-gateway .gw-key-show { flex: none; font-size: var(--kg-tiny); padding: 2px 4px; color: var(--fg-2); }
+#view-gateway .gw-key-show:hover { color: var(--fg); }
+#view-gateway .gw-key-reveal { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--kg-md); background: var(--card); }
+#view-gateway .gw-key-reveal-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#view-gateway .gw-key-reveal-head b { font-size: var(--kg-note); font-weight: 600; color: var(--fg); }
+#view-gateway .gw-key-reveal-head .grow { flex: 1; }
+#view-gateway .gw-key-reveal-line { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+#view-gateway .gw-key-secret { flex: 1 1 16em; min-width: 0; padding: 7px 10px; border-radius: var(--kg-sm); background: var(--bg-code-block, var(--card-2)); color: var(--fg); font: 500 var(--kg-note)/1.5 var(--code); overflow-wrap: anywhere; user-select: all; }
+#view-gateway .gw-key-reveal-note { font-size: var(--kg-tiny); line-height: 1.5; color: var(--muted); }
+
+/* Usage › Context: every card in each grid has the same top and bottom. */
+#contextPane .ctx-agents { align-items: stretch; grid-auto-rows: 1fr; }
+#contextPane .ctx-tunes { align-items: stretch; }
+#contextPane .ctx-agent, #contextPane .ctx-tune { height: 100%; box-sizing: border-box; }
+
+/* Usage › Overview: allowance cards share equal-height rows (packUsage in
+ * plugins/usage/page.js lays them out row by row), so the cards in a row
+ * have the same top and bottom. */
+#view-usage .subscription-usage:not(.tabled) { align-items: stretch; }
+#view-usage .subscription-usage.packed:not(.tabled) { grid-auto-rows: auto; row-gap: 7px; }
+#view-usage .subscription-usage:not(.tabled) > .subscription-card { height: 100%; box-sizing: border-box; }

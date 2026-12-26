@@ -19,6 +19,26 @@ import { JSDOM, VirtualConsole } from 'jsdom'
 import { fixture, offlineHost } from '../../scripts/ui-perf-fixture.mjs'
 
 const golden = fixture()
+// Local model lookup state as the gateway now reports it by default (off,
+// supported, not downloaded yet). Clicking On must POST do:"on" at once.
+golden['privacy-model'] = {
+  on: false, model: 'astrlink-guard', supported: true, managedWeights: true,
+  installed: false, downloading: false, failed: '', size: 38958270, folder: '/tmp/models',
+  minScore: 0.8, defaultScore: 0.8,
+  models: [
+    { id: 'astrlink-guard', name: 'AstrLink Guard', size: 38958270, installed: false, supported: true, managedWeights: true },
+    { id: 'privacy-filter', name: 'Privacy Filter', size: 0, installed: false, supported: true },
+  ],
+}
+const goldenKeys = JSON.parse(JSON.stringify(golden['caller-keys'].keys))
+const createdKey = {
+  id: 'key-new', name: 'Laptop', masked: 'sk-magpie-key-…c0ffee', off: false,
+  readOnly: false, admin: '', browser: false, library: '', memory: '', models: [], accounts: [], quotas: [],
+  mcp: [], group: '', serviceTier: '', routing: '', redact: '', effortMin: '', effortMax: '', kinds: [],
+  lan: false, issuer: '', expires: '', created: '2026-12-26T00:00:00.000Z', lastUsed: '', spend: null,
+}
+golden['caller-keys/add-key'] = { keys: [...goldenKeys, createdKey], accountNames: {}, accountGroups: [], usageHidden: false, skydive: false, secret: 'sk-magpie-key-created-once-123456' }
+golden['caller-keys/copy-key'] = { keys: [...goldenKeys, createdKey], secret: 'sk-magpie-key-created-once-123456' }
 const host = offlineHost(golden)
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -257,7 +277,7 @@ test('each of the seven pages renders its upstream content', async () => {
     },
     routing: () => {
       const t = textOf('routing')
-      return t.includes('等待请求') && t.includes('路由') && t.includes('128') && t.includes('改道') && d.querySelector('#rtToSet').hidden === true
+      return t.includes('等待请求') && t.includes('路由') && t.includes('128') && t.includes('改道') && !d.querySelector('#rtToSet')
     },
     groups: () => {
       const t = textOf('groups')
@@ -270,7 +290,7 @@ test('each of the seven pages renders its upstream content', async () => {
     },
     usage: () => {
       const t = textOf('usage')
-      return t.includes('概览') && t.includes('请求') && t.includes('今天') && t.includes('$27.36') && t.includes('Claude') && d.querySelector('#usageToSet').hidden === true
+      return t.includes('概览') && t.includes('请求') && t.includes('今天') && t.includes('$27.36') && t.includes('Claude') && !d.querySelector('#usageToSet')
     },
     masking: () => {
       const t = textOf('masking')
@@ -846,5 +866,170 @@ test('a host language change updates cached usage, embedded settings and navigat
   assert.match(d.querySelector('#shareList').textContent, /账号打码/)
   assert.equal(d.title, 'Kettu 网关')
   assert.equal(w.location.href, url)
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+const go = (page) => d.querySelector(`#nav [data-view="${page}"]`).click()
+const hiddenDeep = (el) => {
+  for (let n = el; n; n = n.parentElement) {
+    if (n.hidden) return true
+    if (w.getComputedStyle(n).display === 'none') return true
+  }
+  return false
+}
+const deadControls = (root = d) => [...root.querySelectorAll('button, a, summary')]
+  .filter((b) => !hiddenDeep(b) && /设置\s*›|Settings\s*›|隐私与安全|网络与共享|统计数据接收方/.test(b.textContent || ''))
+  .map((b) => b.textContent.trim())
+
+test('dead Settings links, statistics receiver, duplicate LAN and dead gateway rows are gone; key management shows on Gateway', async () => {
+  go('gateway')
+  await waitFor(() => d.querySelector('#gatewayKeysBlock .gw-key-default') && countRows('#gatewayKeys .gw-keys > .acc') >= 2, 'gateway key management')
+  // One LAN control only: the embedded row (#lanList); the duplicate top
+  // card and the hidden keys-off note are not in the DOM at all.
+  assert.equal(d.querySelector('#gatewayLan'), null, 'duplicate top LAN card removed')
+  assert.equal(d.querySelector('#gatewayKeysOff'), null, 'old keys-off note removed')
+  assert.equal(d.querySelector('#gatewayKeysBlock').hidden, false, 'key management is always visible')
+  assert.equal(d.querySelectorAll('#view-gateway #lanList .segs').length, 1, 'one LAN switch in the embedded settings')
+  const gwText = textOf('gateway')
+  assert.match(gwText, /密钥管理/)
+  assert.match(gwText, /默认密钥/)
+  assert.match(gwText, /本机回环/)
+  assert.match(gwText, /kettu/)
+  assert.match(gwText, /新建密钥/)
+  assert.doesNotMatch(gwText, /设置\s*›|隐私与安全|网络与共享|端口、允许的地址和模型 id/)
+  assert.equal(d.querySelector('#gwOwn').children.length, 0, 'dead Settings › Network row removed from #gwOwn')
+  // Existing keys from the gateway list are rendered next to the default row.
+  assert.ok([...d.querySelectorAll('#gatewayKeys .gw-keys > .acc')].some((r) => r.textContent.includes('Claude Code')))
+  assert.ok(d.querySelector('#gatewayKeysBlock .gw-key-default').textContent.includes('kettu'))
+  // Empty embedded lists stay empty; the CSS rule folds their border lines.
+  assert.equal(d.querySelector('#allowList').children.length, 0)
+  assert.ok(html.includes('.kg-embed .list:empty{display:none}'))
+
+  // Sweep all seven pages for visible dead settings controls or breadcrumbs.
+  for (const page of VIEWS) {
+    go(page)
+    await waitFor(() => d.querySelector('#view-' + page).hidden === false, 'show ' + page)
+    assert.deepEqual(deadControls(d.querySelector('#view-' + page)), [], 'dead Settings controls on ' + page)
+  }
+  assert.equal(d.querySelectorAll('#view-masking .kg-source').length, 0, 'statistics recipient details removed')
+  const maskText = textOf('masking')
+  assert.doesNotMatch(maskText, /统计数据接收方|隐私与安全/)
+  // Built-in plugin rows link to their real pages only, no Settings links.
+  go('plugins')
+  await waitFor(() => countRows('#view-plugins .lib-tabs button') === 3, 'plugin tabs')
+  ;[...d.querySelectorAll('#view-plugins .lib-tabs button')].find((b) => /内置|Built-in/.test(b.textContent))?.click()
+  await waitFor(() => d.querySelector('#builtinList .feat-row'), 'plugins built-ins')
+  const feat = [...d.querySelectorAll('#builtinList .feat-go')].map((e) => e.textContent.trim())
+  assert.ok(feat.length >= 2, 'built-in page links remain: ' + feat.join(','))
+  assert.ok(feat.every((t) => t && !/设置|Settings/.test(t)), 'no Settings link in built-in rows: ' + feat.join(','))
+  assert.ok(feat.some((t) => t.includes('网关')), 'gateway built-in still links to its page')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('key management: create shows plaintext once, copy uses the host clipboard, Show reveals on demand', async () => {
+  go('gateway')
+  await waitFor(() => d.querySelector('#gatewayKeysBlock .gw-key-default'), 'gateway key block')
+  d.querySelector('#addGatewayKey').click()
+  await waitFor(() => d.querySelector('#gatewayKeys .adding input'), 'add key form')
+  const inputs = [...d.querySelectorAll('#gatewayKeys .adding input')]
+  const nameInput = inputs.find((i) => !i.hidden)
+  assert.ok(nameInput, 'name/remark input visible')
+  assert.ok(inputs.some((i) => i.hidden), 'optional own-key field hidden; key is generated')
+  nameInput.value = 'Laptop'
+  nameInput.dispatchEvent(new w.Event('input', { bubbles: true }))
+  d.querySelector('#gatewayKeys .adding button.primary').click()
+  await waitFor(() => d.querySelector('#gatewayKeys .gw-key-reveal .gw-key-secret'), 'created key reveal')
+  // The real gateway persists the key, so later caller-keys refreshes list it.
+  if (!golden['caller-keys'].keys.some((k) => k.id === createdKey.id)) golden['caller-keys'].keys.push(createdKey)
+  assert.equal(d.querySelector('#gatewayKeys .gw-key-reveal .gw-key-secret').textContent, 'sk-magpie-key-created-once-123456')
+  assert.ok([...d.querySelectorAll('#gatewayKeys .gw-keys > .acc')].some((r) => r.textContent.includes('Laptop')), 'created key listed')
+  const revealText = d.querySelector('#gatewayKeys .gw-key-reveal').textContent
+  assert.match(revealText, /密钥已创建/)
+  assert.match(revealText, /只显示这一次/)
+  // Copy from the reveal panel goes through /api/copy -> kettu.openExternal.
+  const before = host.calls.length
+  const copy = [...d.querySelector('#gatewayKeys .gw-key-reveal').querySelectorAll('button')].find((b) => /复制|Copy/.test(b.textContent))
+  assert.ok(copy, 'copy key button exists')
+  copy.click()
+  await waitFor(() => host.calls.slice(before).includes('kettu.openExternal'), 'host clipboard copy')
+  // Dismiss the reveal; the plaintext is no longer in the page.
+  ;[...d.querySelector('#gatewayKeys .gw-key-reveal').querySelectorAll('button')].find((b) => /隐藏|Hide/.test(b.textContent)).click()
+  await waitFor(() => !d.querySelector('#gatewayKeys .gw-key-reveal'), 'reveal dismissed')
+  assert.equal(d.querySelector('#gatewayKeys').textContent.includes('sk-magpie-key-created-once-123456'), false)
+
+  // Explicit Show on the created row asks copy-key once and displays it.
+  const row = [...d.querySelectorAll('#gatewayKeys .gw-keys > .acc')].find((r) => r.textContent.includes('Laptop'))
+  const show = [...row.querySelectorAll('button')].find((b) => /显示密钥|Show key/.test(b.textContent))
+  assert.ok(show, 'explicit Show button on key row')
+  show.click()
+  await waitFor(() => d.querySelector('#gatewayKeys .gw-key-reveal .gw-key-secret'), 'explicit Show reveal')
+  assert.equal(d.querySelector('#gatewayKeys .gw-key-reveal .gw-key-secret').textContent, 'sk-magpie-key-created-once-123456')
+  assert.ok(host.requests.some((r) => r.path === '/api/caller-keys/copy-key' && r.http === 'POST' && String(r.body || '').includes('"key":"key-new"')))
+  ;[...d.querySelector('#gatewayKeys .gw-key-reveal').querySelectorAll('button')].find((b) => /隐藏|Hide/.test(b.textContent)).click()
+  await waitFor(() => !d.querySelector('#gatewayKeys .gw-key-reveal'), 'reveal hidden again')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('gateway: the embedded LAN switch is the only LAN control and saves through /api/settings/lan', async () => {
+  go('gateway')
+  await waitFor(() => d.querySelector('#gatewayKeysBlock .gw-key-default') && d.querySelector('#lanList .segs'), 'gateway LAN row')
+  const before = host.requests.length
+  const savedLan = golden['settings/lan']
+  golden['settings/lan'] = { ...golden.settings, lan: true, lanURLs: ['http://192.168.1.5:18425'], publicURL: '', publicKind: '', onNetwork: false }
+  try {
+    const on = [...d.querySelectorAll('#view-gateway #lanList .segs button')].find((b) => /开启|On/.test(b.textContent.trim()))
+    assert.ok(on, 'LAN switch On option exists')
+    on.click()
+    await waitFor(() => host.requests.slice(before).some((r) => r.path === '/api/settings/lan' && r.http === 'POST' && String(r.body || '').includes('"on":true')), 'LAN setting saved')
+    await wait(300)
+    assert.equal(d.querySelector('#gatewayLan'), null, 'no duplicate top LAN card after enabling LAN sharing')
+    const lanSwitchButtons = [...d.querySelectorAll('#view-gateway #lanList .segs button')].filter((b) => /^(开启|关闭|On|Off)$/.test(b.textContent.trim()))
+    assert.equal(lanSwitchButtons.length, 2, 'exactly one Off/On LAN switch after redraw')
+    assert.equal(d.querySelectorAll('#view-gateway #lanList').length, 1)
+  } finally {
+    if (savedLan === undefined) delete golden['settings/lan']
+    else golden['settings/lan'] = savedLan
+  }
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('masking: local model lookup starts Off and turning it On triggers the API; masking off/on leaves no Settings link', async () => {
+  go('masking')
+  await waitFor(() => d.querySelector('#privacyModelRow .segs button'), 'local model lookup controls')
+  const pmOn = [...d.querySelectorAll('#privacyModelRow .segs button')].find((b) => /开启|On/.test(b.textContent.trim()))
+  assert.ok(pmOn && !pmOn.classList.contains('on'), 'local model lookup renders off by default')
+  assert.equal(d.querySelector('#privacyModelRow .segs button.on').textContent.trim(), '关闭')
+  const before = host.requests.length
+  pmOn.click()
+  await waitFor(() => host.requests.slice(before).some((r) => r.path === '/api/privacy-model' && r.http === 'POST' && String(r.body || '').includes('"do":"on"')), 'local model On POST')
+
+  // The cards have no Settings › Privacy & Security link before toggling.
+  assert.deepEqual(deadControls(d.querySelector('#view-masking')), [])
+
+  // Force the "no requests yet" card by toggling masking off on a zero summary,
+  // then turn it back on; neither state may show or recreate a Settings link.
+  const savedSummary = golden['masking-summary']
+  golden['masking-summary'] = { n: 0, distinct: 0, requests: 0, days: [], agents: [], providers: [], checked: [] }
+  try {
+    golden.settings.maskingOff = true
+    const master = d.querySelector('#maskMasterRow .segs')
+    const off = [...master.querySelectorAll('button')].find((b) => /关闭|Off/.test(b.textContent.trim()))
+    off.click()
+    await waitFor(() => /请求按原样发给厂商/.test(d.querySelector('#maskCard').textContent) && /打开脱敏/.test(d.querySelector('#maskCard').textContent), 'maskOffCard')
+    assert.deepEqual(deadControls(d.querySelector('#view-masking')), [], 'maskOffCard must not carry a Settings link')
+    assert.doesNotMatch(d.querySelector('#maskCard').textContent, /设置|Settings/)
+    golden.settings.maskingOff = false
+    const turnOn = [...d.querySelector('#maskCard').querySelectorAll('button')].find((b) => /打开脱敏|Turn on masking/.test(b.textContent))
+    turnOn.click()
+    await waitFor(() => !/请求按原样发给厂商/.test(d.querySelector('#maskCard').textContent), 'masking back on')
+    await wait(300)
+    assert.deepEqual(deadControls(d.querySelector('#view-masking')), [], 'masking back on keeps no Settings link')
+    // With a zero summary and masking on, maskNone's short sentence has no link either.
+    const cardText = d.querySelector('#maskCard').textContent
+    assert.doesNotMatch(cardText, /设置\s*›|隐私与安全|Settings\s*›/)
+  } finally {
+    golden['masking-summary'] = savedSummary
+    golden.settings.maskingOff = false
+  }
   assert.equal(errors.length, 0, errors.join('\n'))
 })

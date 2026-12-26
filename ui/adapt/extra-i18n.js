@@ -23,7 +23,7 @@ function __kgStrings() {
     'Publisher and package': '发布者与包名',
     'Community publisher': '社区作者',
     'Community package': '社区插件',
-    'Statistics recipient (third party)': '统计数据接收方（第三方）',
+    'Masking settings': '脱敏设置',
     'Available providers': '已启用',
     'Account or key': '账号或密钥',
     'Add a provider': '添加供应商',
@@ -167,5 +167,72 @@ function __kgStrings() {
   copy("magpie never reads or switches Claude Code's own sign-in: each account is signed in in magpie, and the order only says which the gateway uses first.", 'The gateway uses its own sign-ins in this order and does not read or switch the Claude Code sign-in.', '网关按顺序使用单独登录的账号，不读取或切换 Claude Code 自己的登录。')
   copy('{agent} stays signed in; magpie just stops offering it', '{agent} stays signed in, but the gateway stops offering it', '{agent} 保持登录，网关不再提供该服务')
   copy('Once a Claude account has used up its plan, Anthropic bills further requests as extra usage. Off, magpie sends the account nothing until its plan renews, and your other accounts take the requests', 'Anthropic bills requests over the plan limit as extra usage. Turn off to use other accounts until the plan renews.', '套餐用完后，Anthropic 会按额外用量计费。关闭后，将改用其他账号直至套餐恢复。')
+
+  // Kettu Gateway: key management, embedded settings and reworded dead links.
+  copy('Masking settings', 'Masking settings', '脱敏设置')
+  copy('Key management', 'Key management', '密钥管理')
+  copy('New key', 'New key', '新建密钥')
+  copy('Default key', 'Default key', '默认密钥')
+  copy('Loopback', 'Loopback', '本机回环')
+  copy('Key created', 'Key created', '密钥已创建')
+  copy('Key value', 'Key value', '密钥值')
+  copy('Hide', 'Hide', '隐藏')
+  copy('Show key', 'Show key', '显示密钥')
+  copy('Hide key', 'Hide key', '隐藏密钥')
+  copy('Copy key', 'Copy key', '复制密钥')
+  copy('This is the only time the full key is shown. Store it somewhere safe.', 'This is the only time the full key is shown. Store it somewhere safe.', '完整密钥只显示这一次，请妥善保存。')
+  copy('Shown until you hide it. It is never stored on this page.', 'Shown until you hide it. It is never stored on this page.', '密钥会保留显示直到你隐藏，不会保存在页面存储中。')
+  copy('Default key kettu works on this computer only. Create a key for each client or device; the full key is shown once, when created.', 'Default key kettu works on this computer only. Create a key for each client or device; the full key is shown once, when created.', '默认密钥 kettu 仅适用于本机回环请求。可为每个客户端或设备新建密钥，完整密钥仅在创建时显示一次。')
+  copy('Gateway key created. Use Copy on its row to connect a client.', 'Gateway key created. Copy it now; it will not be shown in full again.', '网关密钥已创建。请立即复制保存，关闭后将不再完整显示。')
+  copy('Key name, e.g. Laptop', 'Name or note, e.g. Laptop', '名称或备注，例如：笔记本电脑')
+  copy('Gateway key name', 'Key name or note', '密钥名称或备注')
+  copy('Create a gateway key for each client. Usage is counted separately for each key.', 'Create a key for each client or device. The full key is shown only once, when created.', '为每个客户端或设备创建一个密钥。完整密钥仅在创建时显示一次。')
+  copy('No gateway keys yet', 'No keys created yet', '尚未新建密钥')
+  copy('See the rules in Settings', 'Masking rules', '脱敏规则')
+  copy('Masking rules', 'Masking rules', '脱敏规则')
+  copy('Only keys, passwords and tokens are masked now, and a request that carries one shows here as it goes. Emails and phone numbers are masked once Mask personal data is on, in', 'Only keys, passwords and tokens are masked now. Emails and phone numbers are masked once Mask personal data is on in Masking settings.', '当前只遮盖密钥、密码和令牌；开启「遮盖个人数据」后，邮箱和手机号也会被遮盖。可在下方脱敏设置中调整。')
+
+  // Prose that used to point at the removed Settings pages now names the
+  // embedded sections. The original keys stay so every call site keeps
+  // working without touching upstream.
+  copy('Show request content is off: Kettu Gateway keeps none of what requests said', 'Show request content is off: Kettu Gateway keeps none of what requests said', '「显示请求内容」已关闭：Kettu 网关不保留请求内容。')
+  copy('Show request content is off in Settings › Privacy & Security: magpie keeps none of what requests said', 'Show request content is off: Kettu Gateway keeps none of what requests said', '「显示请求内容」已关闭：Kettu 网关不保留请求内容。')
+  copy("This key's requests are masked as Settings › Privacy & Security says", "This key's requests are masked as set in Masking settings", '这个密钥的请求按脱敏设置中的规则处理。')
+  copy("subscription accounts are off in magpie (Settings › Privacy & Security, or `magpie accounts discovery on`)", 'Subscription accounts are off in Kettu Gateway (Masking settings, or `magpie accounts discovery on`)', 'Kettu 网关里的订阅账号已关闭（脱敏设置，或 `magpie accounts discovery on`）')
+  copy('The other magpie gets requests as written and masks them by its own Settings › Privacy & Security. Off, they are masked here first.', 'The other gateway gets requests as written and masks them by its own Masking settings. Off, they are masked here first.', '另一台网关收到原样的请求，按它自己的脱敏设置处理。关闭时先在这里脱敏。')
+  copy('Off for all agents in Settings › Privacy & Security', 'Off for all agents in Masking settings', '已在脱敏设置中为所有 Agent 关闭')
+  copy('GitHub allows 60 requests an hour without a token, used up until {time}. Add a GitHub token in Settings › Network and sharing to raise it to 5,000.', 'GitHub allows 60 requests an hour without a token, used up until {time}. Add a GitHub token in Gateway settings to raise it to 5,000.', 'GitHub 不带令牌每小时仅允许 60 次请求，已用完，{time} 恢复。在网关设置中添加 GitHub 令牌可提高到 5000 次。')
+  copy('GitHub allows 60 requests an hour without a token, used up for now. Add a GitHub token in Settings › Network and sharing to raise it to 5,000.', 'GitHub allows 60 requests an hour without a token, used up for now. Add a GitHub token in Gateway settings to raise it to 5,000.', 'GitHub 不带令牌每小时仅允许 60 次请求，暂时已用完。在网关设置中添加 GitHub 令牌可提高到 5000 次。')
+  copy('GitHub refused the GitHub token in Settings › Network and sharing: it may have expired or been revoked', 'GitHub refused the GitHub token in Gateway settings: it may have expired or been revoked', 'GitHub 拒绝了网关设置中的 GitHub 令牌：它可能已过期或被撤销')
+  copy("magpie got no answer from {host}, going direct with no proxy, so the sign-in couldn't start. The server's sign-in isn't the problem: the network between this computer and {host} is. Give magpie a proxy in Settings › Network and sharing, or try another network, then click Sign in again ({detail})", "Kettu Gateway got no answer from {host}, going direct with no proxy, so the sign-in couldn't start. The server's sign-in isn't the problem: the network between this computer and {host} is. Give the gateway a proxy in Gateway settings, or try another network, then click Sign in again ({detail})", 'Kettu 网关直连（未用代理）{host} 没有得到回应，所以登录没能开始。问题不在服务器的登录，而在这台电脑到 {host} 的网络。请在网关设置中为网关设置代理，或换个网络，再点登录（{detail}）')
+  copy("magpie got no answer from {host} through the proxy {proxy}, so the sign-in couldn't start. The server's sign-in isn't the problem: the way to {host} is. Check that the proxy reaches {host}, or pick another in Settings › Network and sharing, then click Sign in again ({detail})", "Kettu Gateway got no answer from {host} through the proxy {proxy}, so the sign-in couldn't start. The server's sign-in isn't the problem: the way to {host} is. Check that the proxy reaches {host}, or pick another in Gateway settings, then click Sign in again ({detail})", 'Kettu 网关通过代理 {proxy} 访问 {host} 没有得到回应，所以登录没能开始。问题不在服务器的登录，而在到 {host} 的线路。请确认该代理能访问 {host}，或在网关设置中换一个代理，再点登录（{detail}）')
+  copy("The address and API key the other computer's magpie shows in Settings › Network and sharing, under Share on local network. Its models and routing groups are listed here; each request goes on in the API the agent spoke.", "The address and API key the other computer's gateway shows in Gateway settings, under Share on local network. Its models and routing groups are listed here; each request goes on in the API the agent spoke.", '另一台电脑的网关在「网关设置 › 局域网共享」中显示的地址和 API 密钥。其模型和路由组会列在这里；请求按 Agent 所用的 API 原样转发。')
+  copy("That computer's magpie isn't shared — turn on Settings › Network and sharing › Share on local network there", "That computer's gateway isn't shared — turn on Local network sharing in Gateway settings there", '那台电脑的网关没有共享 — 请在那台电脑上打开「网关设置 › 局域网共享」')
+  copy("magpie didn't open the sign-in page, as set in Settings. Copy the link below into the browser you sign in with.", "Kettu Gateway didn't open the sign-in page, as set in Masking settings. Copy the link below into the browser you sign in with.", 'Kettu 网关未自动打开登录页（由脱敏设置决定）。请复制下方链接，在用于登录的浏览器中打开。')
+  // Routing traces, toasts and provider hints that named the removed Settings
+  // tabs: keep the advice, name the gateway's own sections instead.
+  copy('magpie is masking this request before routing it (Settings › Privacy & Security), so who takes it isn\'t picked yet.', "Kettu Gateway is masking this request before routing it (Masking settings), so who takes it isn't picked yet.", 'Kettu 网关正在给这个请求脱敏（脱敏设置），脱敏完才路由，所以还没选出由谁处理。')
+  copy('Masking would have changed this request, so magpie sent it as written to {to}, the model set for that in Settings › Privacy & Security.', 'Masking would have changed this request, so Kettu Gateway sent it as written to {to}, the model set for that in Masking settings.', '脱敏会改动这个请求，所以 Kettu 网关把它原样发给了 {to}，即在脱敏设置里为此设定的模型。')
+  copy("{failed}, the searcher picked in Settings › Models › Web search, didn't search for {whom}: {why}. So magpie had {searcher}, the next searcher it can use, search in its place. Not a turn of the conversation.", "{failed}, the searcher picked in Models settings › Web search, didn't search for {whom}: {why}. So Kettu Gateway had {searcher}, the next searcher it can use, search in its place. Not a turn of the conversation.", '{failed} 是在 模型设置 › 联网搜索 里选的代搜模型，但它没能为 {whom} 搜索：{why}。所以 Kettu 网关改让下一个可用的代搜模型 {searcher} 来搜。不属于对话轮次。')
+  copy("{agent} called magpie's web_fetch MCP tool: {reader}, picked under Read pages with in Settings › Models › Web search, read the page for it. Not a turn of the conversation.", "{agent} called Kettu Gateway's web_fetch MCP tool: {reader}, picked under Read pages with in Models settings › Web search, read the page for it. Not a turn of the conversation.", '{agent} 调用了 Kettu 网关的 web_fetch MCP 工具：由 模型设置 › 联网搜索 里「网页读取方式」选的 {reader} 代为读取网页。不属于对话轮次。')
+  copy('{reader}, picked under Read pages with in Settings › Models › Web search, read a page for magpie. Not a turn of the conversation.', '{reader}, picked under Read pages with in Models settings › Web search, read a page for Kettu Gateway. Not a turn of the conversation.', '模型设置 › 联网搜索 里「网页读取方式」选的 {reader} 为 Kettu 网关读取了一个网页。不属于对话轮次。')
+  copy("{failed}, the Image recognition model picked in Settings › Models, couldn't describe an image for {whom}: {why}. So magpie had {describer}, the next model it can use that sees, describe it in its place. Not a turn of the conversation.", "{failed}, the Image recognition model picked in Models settings, couldn't describe an image for {whom}: {why}. So Kettu Gateway had {describer}, the next model it can use that sees, describe it in its place. Not a turn of the conversation.", '{failed} 是在 模型设置 里选的识图模型，但它没能为 {whom} 描述图片：{why}。所以 Kettu 网关改让下一个可用的识图模型 {describer} 来描述。不属于对话轮次。')
+  copy("{picked}, the Image recognition model picked in Settings, isn't set up any more, so magpie had {describer}, its automatic choice, describe an image for {agent}'s {model} in its place. Pick another in Settings › Models › Image recognition. Not a turn of the conversation.", "{picked}, the Image recognition model picked in Models settings, isn't set up any more, so Kettu Gateway had {describer}, its automatic choice, describe an image for {agent}'s {model} in its place. Pick another in Models settings › Image recognition. Not a turn of the conversation.", '设置里选的识图模型 {picked} 已不可用，所以 Kettu 网关让自动选择的 {describer} 代为给 {agent} 的 {model} 描述图片。请在 模型设置 › 识图模型 里另选一个。不属于对话轮次。')
+  copy("magpie had {describer} describe an image for {agent}'s {model}: nothing magpie knows says {model} can see images, so it is counted as text-only and given the description in the image's place. If it does see them, tick “Accepts images” for it in its provider's models. Settings › Models › Image recognition picks the model that describes. Not a turn of the conversation.", "Kettu Gateway had {describer} describe an image for {agent}'s {model}: nothing it knows says {model} can see images, so it is counted as text-only and given the description in the image's place. If it does see them, tick “Accepts images” for it in its provider's models. Models settings › Image recognition picks the model that describes. Not a turn of the conversation.", 'Kettu 网关让 {describer} 为 {agent} 的 {model} 描述图片：Kettu 网关所知的信息都没有说 {model} 能看图，所以把它当作只收文本，在图片位置给它这段描述。如果它其实能看图，请在它的服务商的模型里勾选“支持图片输入”。描述图片的模型在 模型设置 › 识图模型 里选。不属于对话轮次。')
+  copy("magpie had {describer} describe an image for {agent}'s {model}, which its provider's list or its own setting says takes text only: {model} is given the description in the image's place. Settings › Models › Image recognition picks the model that describes. Not a turn of the conversation.", "Kettu Gateway had {describer} describe an image for {agent}'s {model}, which its provider's list or its own setting says takes text only: {model} is given the description in the image's place. Models settings › Image recognition picks the model that describes. Not a turn of the conversation.", 'Kettu 网关让 {describer} 为 {agent} 的 {model} 描述图片：它的服务商的模型列表或它自己的设置说它只收文本，{model} 在图片位置收到这段描述。描述图片的模型在 模型设置 › 识图模型 里选。不属于对话轮次。')
+  copy('Line hidden; Savings on group cards in Settings › General › Advanced brings it back', 'Line hidden', '已隐藏这一行')
+  copy('Tokens hidden; Tokens on group cards in Settings › General › Advanced brings them back', 'Tokens hidden', '已隐藏 Token 行')
+  copy('Card hidden; Routing savings in Settings › General brings it back', 'Card hidden', '已隐藏这张卡片')
+  copy('Panel hidden; Routing savings in Settings › General brings it back', 'Panel hidden', '已隐藏这个面板')
+  copy('Artifacts hidden; Settings › General brings them back', 'Artifacts hidden', '已隐藏 Artifacts')
+  copy('Get started hidden; Settings › General brings it back', 'Get started hidden', '已隐藏快速上手')
+  copy('Settings › General › Ask before quitting turns it back on', 'Ask before quitting turns it back on', '可在退出前询问里重新打开')
+  copy('Disabled in Settings › Models ({pattern}): refused on every route', 'Disabled in Models settings ({pattern}): refused on every route', '已在模型设置中停用（{pattern}）：所有路由都会拒绝')
+  copy('Model exclusion rules in Settings › Models: {n}', 'Model exclusion rules in Models settings: {n}', '模型设置里有 {n} 条停用规则')
+  copy('Settings › Models › Images lists the ticked ones. Agents don\'t chat with these, so they aren\'t among its models.', "Image models lists the ticked ones. Agents don't chat with these, so they aren't among its models.", '图像模型只列出已勾选的。Agent 不与它们对话，故不在模型列表中。')
+  copy('No model here matches “{q}”. Image, embedding and speech models aren\'t listed, as agents can\'t chat with them: pick an image model in Settings › Models › Images.', 'No model here matches “{q}”. Image, embedding and speech models aren\'t listed, as agents can\'t chat with them.', '没有匹配“{q}”的模型。图像、嵌入和语音模型无法对话，不在此列出。')
+  // Drop the removed Settings page names from the dictionaries entirely.
+  delete I18N.zh['Settings › Privacy & Security']
+  delete I18N.zh['Show request content is off in Settings › Privacy & Security: magpie keeps none of what requests said']
 }
 __kgStrings()

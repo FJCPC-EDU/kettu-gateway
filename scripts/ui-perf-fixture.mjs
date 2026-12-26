@@ -21,6 +21,7 @@ export function fixture(presets = 0, listings = 0) {
 
 export function offlineHost(data = fixture(), traceDelay = 60) {
   const calls = []
+  const requests = []
   const iconCalls = []
   const empty = {
     sessions: { sessions: [] }, 'sessions/stats': { from: '', to: '', days: [], agents: {}, keys: [] },
@@ -61,9 +62,10 @@ export function offlineHost(data = fixture(), traceDelay = 60) {
   const on = key => fn => { listeners[key] = fn; return () => { delete listeners[key] } }
   return {
     theme: { mode: 'dark', tokens: {} }, locale: 'zh-CN', view: 'console', params: {},
-    calls, iconCalls, listeners, onMessage: on('message'), onTheme: on('theme'), onLocale: on('locale'),
+    calls, requests, iconCalls, listeners, onMessage: on('message'), onTheme: on('theme'), onLocale: on('locale'),
     postMessage({ reqId, type, method, params = {} }) {
       calls.push(params.path || method)
+      requests.push({ rpc: method, http: params.method || null, path: params.path || null, body: params.body ?? null })
       const ms = params.path === '/api/gateway/trace' && params.query?.wait === '1' ? traceDelay : 0
       setTimeout(() => {
         const result = answer(method, params)

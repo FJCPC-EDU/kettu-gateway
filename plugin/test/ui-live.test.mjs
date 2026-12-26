@@ -69,15 +69,15 @@ function startUpstream() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, calls, port: server.address().port })))
 }
 
-async function startGateway() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kettu-live-'))
+async function startGateway(opts = {}) {
+  const tmp = opts.tmp || fs.mkdtempSync(path.join(os.tmpdir(), 'kettu-live-'))
   const dataDir = path.join(tmp, 'data')
   const home = path.join(tmp, 'home')
   const downloads = path.join(home, 'Downloads')
   fs.mkdirSync(path.join(dataDir, 'magpie'), { recursive: true })
   fs.mkdirSync(downloads, { recursive: true })
   const port = await freePort()
-  fs.writeFileSync(path.join(dataDir, 'magpie', 'settings.json'), JSON.stringify({ port }))
+  fs.writeFileSync(path.join(dataDir, 'magpie', 'settings.json'), JSON.stringify({ port, ...(opts.settings || {}) }))
   const child = spawn(exe, ['--data', dataDir], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
@@ -148,16 +148,18 @@ async function startGateway() {
     if (Date.now() > deadline) throw new Error('gateway did not start: ' + stderr.slice(-800))
     await new Promise((r) => setTimeout(r, 120))
   }
-  async function stop() {
+  async function stop(keepData) {
     try { child.stdin.end() } catch { /* already closed */ }
     await new Promise((resolve) => {
       if (child.exitCode !== null) return resolve()
       const t = setTimeout(() => { try { child.kill() } catch { /* gone */ } resolve() }, 4000)
       child.once('exit', () => { clearTimeout(t); resolve() })
     })
-    try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
+    if (!keepData) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
+    }
   }
-  return { port, dataDir, home, downloads, http: httpCall, rpc, stop, stderr: () => stderr }
+  return { port, dataDir, tmp, home, downloads, http: httpCall, rpc, stop, stderr: () => stderr }
 }
 
 test('real gateway: masking, providers, groups, live redaction, exports, settings and restart', { skip, timeout: 90000 }, async (t) => {
@@ -309,6 +311,72 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok(Array.isArray(reads.json.found))
     })
 
+    await t.test('local model lookup defaults off and caller keys support create, rename, disable/enable, copy and remove', async () => {
+      // A fresh config with no redactModel fields is treated as off, persisted
+      // as redactModelOff so the old default never flips it back on.
+      const pm = await gw.http('GET', '/api/privacy-model')
+      assert.equal(pm.status, 200, pm.body)
+      assert.equal(pm.json.on, false, 'local model lookup starts off')
+      assert.equal(!!pm.json.chosen, false)
+      const rawSettings = JSON.parse(fs.readFileSync(path.join(gw.dataDir, 'magpie', 'settings.json'), 'utf8'))
+      assert.equal(rawSettings.redactModelOff, true, 'old config migrated to off')
+
+      const list0 = await gw.http('GET', '/api/caller-keys')
+      assert.equal(list0.status, 200, list0.body)
+      assert.ok(Array.isArray(list0.json.keys))
+
+      // Create: server generates a random key, returned in plaintext exactly once.
+      const add = await gw.http('POST', '/api/caller-keys/add-key', { name: 'Laptop' })
+      assert.equal(add.status, 200, add.body)
+      const secret = add.json.secret
+      assert.match(secret, /^sk-magpie-key-[0-9a-f]+$/, 'random gateway key returned')
+      const made = add.json.keys.find((k) => k.name === 'Laptop')
+      assert.ok(made && made.id, 'key listed')
+      assert.equal('secret' in made, false, 'list never carries plaintext')
+
+      const list1 = await gw.http('GET', '/api/caller-keys')
+      assert.ok(list1.json.keys.some((k) => k.id === made.id && k.name === 'Laptop' && !k.off))
+      assert.equal('secret' in list1.json.keys.find((k) => k.id === made.id), false)
+
+      // Explicit copy returns the same plaintext (what the row's Copy button uses).
+      const copied = await gw.http('POST', '/api/caller-keys/copy-key', { key: made.id })
+      assert.equal(copied.status, 200, copied.body)
+      assert.equal(copied.json.secret, secret)
+
+      // The default loopback key shown in the console (kettu) still reaches /v1.
+      const v1Default = await fetch(`http://127.0.0.1:${gw.port}/v1/models`, { headers: { authorization: 'Bearer kettu' } })
+      const v1DefaultText = await v1Default.text()
+      assert.equal(v1Default.status, 200, v1DefaultText.slice(0, 300))
+
+      // The new key authenticates a /v1 request.
+      const v1 = await fetch(`http://127.0.0.1:${gw.port}/v1/models`, { headers: { authorization: 'Bearer ' + secret } })
+      const v1Text = await v1.text()
+      assert.equal(v1.status, 200, v1Text.slice(0, 300))
+      assert.ok(v1Text.includes('"object"'), 'models response returned')
+
+      // Rename.
+      const renamed = await gw.http('POST', '/api/caller-keys/rename-key', { key: made.id, name: 'Work laptop' })
+      assert.equal(renamed.status, 200, renamed.body)
+      assert.equal(renamed.json.keys.find((k) => k.id === made.id).name, 'Work laptop')
+
+      // Disable and enable.
+      const off = await gw.http('POST', '/api/caller-keys/off-key', { key: made.id })
+      assert.equal(off.status, 200, off.body)
+      assert.equal(off.json.keys.find((k) => k.id === made.id).off, true)
+      const on = await gw.http('POST', '/api/caller-keys/on-key', { key: made.id })
+      assert.equal(on.status, 200, on.body)
+      assert.equal(!!on.json.keys.find((k) => k.id === made.id).off, false)
+
+      // Persisted to the gateway data directory.
+      const stored = JSON.parse(fs.readFileSync(path.join(gw.dataDir, 'magpie', 'caller-keys.json'), 'utf8'))
+      assert.ok(stored.some((k) => k.id === made.id && k.name === 'Work laptop'), 'caller-keys.json holds the renamed key')
+
+      // Remove/revoke.
+      const removed = await gw.http('POST', '/api/caller-keys/remove-key', { key: made.id })
+      assert.equal(removed.status, 200, removed.body)
+      assert.ok(!removed.json.keys.some((k) => k.id === made.id), 'removed key is gone')
+    })
+
     await t.test('gateway settings persist and the Restart button really restarts this process gateway', async () => {
       for (const [p, body, key, want] of [
         ['/api/settings/lan', { on: true }, 'lan', true],
@@ -326,6 +394,12 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.equal(after.json.tunnels, true)
       assert.equal(after.json.localKey, true)
       assert.equal(after.json.bareModelIDs, true)
+
+      // Turning LAN sharing on creates the gateway's own default sharing key
+      // in the caller-keys list (the same store key management reads).
+      const sharedKeys = await gw.http('GET', '/api/caller-keys')
+      assert.equal(sharedKeys.status, 200, sharedKeys.body)
+      assert.ok(sharedKeys.json.keys.some((k) => k.lan === true), 'default sharing key listed after LAN on')
 
       const before = await gw.http('GET', '/api/providers')
       assert.equal(before.json.gateway.running, true)
@@ -364,5 +438,50 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
   } finally {
     await new Promise((r) => upstream.server.close(r))
     await gw.stop()
+  }
+})
+
+test('real gateway: local model default and caller keys persist across process restarts', { skip, timeout: 60000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kettu-live-restart-'))
+  let gw
+  try {
+    // 1. Old config with no redact model fields: off by default, and a key is created.
+    gw = await startGateway({ tmp, settings: {} })
+    const first = await gw.http('GET', '/api/privacy-model')
+    assert.equal(first.status, 200, first.body)
+    assert.equal(first.json.on, false, 'default off on a legacy config')
+    const add = await gw.http('POST', '/api/caller-keys/add-key', { name: 'Persisted' })
+    assert.equal(add.status, 200, add.body)
+    const secret = add.json.secret
+    assert.ok(secret && add.json.keys.some((k) => k.name === 'Persisted'))
+    await gw.stop(true)
+
+    // 2. Explicit on survives restart, and the key list persisted on disk.
+    gw = await startGateway({ tmp, settings: { redactModel: true } })
+    const second = await gw.http('GET', '/api/privacy-model')
+    assert.equal(second.status, 200, second.body)
+    assert.equal(second.json.on, true, 'explicit on is kept across restart')
+    assert.equal(second.json.chosen, true)
+    const keys = await gw.http('GET', '/api/caller-keys')
+    assert.equal(keys.status, 200, keys.body)
+    const kept = keys.json.keys.find((k) => k.name === 'Persisted')
+    assert.ok(kept, 'caller key survives a process restart')
+    assert.equal('secret' in kept, false, 'persisted list holds no plaintext')
+    const copy = await gw.http('POST', '/api/caller-keys/copy-key', { key: kept.id })
+    assert.equal(copy.json.secret, secret, 'same key secret readable again on demand')
+    const v1 = await fetch(`http://127.0.0.1:${gw.port}/v1/models`, { headers: { authorization: 'Bearer ' + secret } })
+    assert.equal(v1.status, 200, (await v1.text()).slice(0, 200))
+    await gw.stop(true)
+
+    // 3. Explicit off stays off after restart too.
+    gw = await startGateway({ tmp, settings: { redactModelOff: true } })
+    const third = await gw.http('GET', '/api/privacy-model')
+    assert.equal(third.status, 200, third.body)
+    assert.equal(third.json.on, false, 'explicit off is kept across restart')
+    await gw.stop(true)
+    gw = null
+  } finally {
+    if (gw) await gw.stop(true)
+    try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
   }
 })

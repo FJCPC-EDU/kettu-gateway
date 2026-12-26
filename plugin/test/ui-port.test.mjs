@@ -252,6 +252,43 @@ test('mock golden fixture is complete and clean', () => {
   assert.ok(g['gateway-trace'].totals && typeof g['gateway-trace'].totals.requests === 'number')
 })
 
+test('dead Settings links, statistics receiver and duplicate controls are gone from the bundle', () => {
+  // The removed Settings pages (Privacy & Security, Network and sharing)
+  // must not survive as visible labels, links or Chinese dead breadcrumbs.
+  for (const dead of ['设置 › 隐私与安全', '设置 › 网络与共享', '统计数据接收方', 'Statistics recipient (third party)']) {
+    assert.equal(html.includes(dead), false, 'built console still contains dead entry: ' + dead)
+  }
+  assert.equal(/(?:t|el)\(["']Settings › Privacy & Security["']\)/.test(html), false, 'no Privacy & Security link builder remains')
+  assert.equal(/(?:t|el)\(["']Settings › Network and sharing["']\)/.test(html), false, 'no Network and sharing link builder remains')
+  assert.equal(/Settings["']\s*\)\s*\+\s*["']\s*›/.test(html), false, 'no dynamic Settings › breadcrumb label remains')
+
+  // The removed duplicate top LAN card, dead #gwOwn settings row and
+  // statistics details block are not built.
+  assert.equal(html.includes('id="gatewayLan"'), false, 'duplicate top LAN card markup removed')
+  assert.equal(html.includes('id="gatewayKeysOff"'), false, 'hidden key-off note removed')
+
+  // Empty embedded lists fold their borders; Context cards and Usage
+  // allowance cards share one height in each row.
+  assert.ok(html.includes('.kg-embed .list:empty{display:none}'), 'empty merged settings lists collapse')
+  assert.ok(html.includes('#contextPane .ctx-agents{align-items:stretch;grid-auto-rows:1fr}'), 'context cards stretch to equal rows')
+  assert.ok(html.includes('#contextPane .ctx-tunes{align-items:stretch}'), 'tuned cards stretch to equal rows')
+  assert.ok(html.includes('.ctx-tune{height:100%;box-sizing:border-box}'), 'context cards fill their grid area equally')
+  assert.ok(html.includes('#view-usage .subscription-usage:not(.tabled){align-items:stretch}'), 'allowance cards stretch to equal rows')
+  assert.ok(html.includes('#view-usage .subscription-usage.packed:not(.tabled){grid-auto-rows:auto;row-gap:7px}'), 'allowance rows are content-sized bands')
+  assert.ok(html.includes('#view-usage .subscription-usage:not(.tabled)>.subscription-card{height:100%'), 'allowance cards fill their grid row')
+  // The packed layout places cards in equal-height rows (grid-row auto per
+  // band) instead of pixel spans over a masonry.
+  assert.ok(html.includes('/ auto / span 1'), 'packUsage places cards on auto-height row bands')
+  assert.equal(/span \$\{Math\.max\(1, h\)\}/.test(html), false, 'packUsage no longer writes pixel row spans')
+
+  // Key management is always shown with the built-in kettu key and reveal panel.
+  for (const marker of ['Key management', 'gw-key-default', 'gw-key-reveal', 'gw-key-secret', 'caller-keys/copy-key']) {
+    assert.ok(html.includes(marker), 'key management marker missing: ' + marker)
+  }
+  assert.equal(html.includes('id="rtToSet"'), false, 'dead routing Settings link markup removed')
+  assert.equal(html.includes('id="usageToSet"'), false, 'dead usage Settings link markup removed')
+})
+
 test('runtime and adaptation sources are present alongside the build script', () => {
   for (const rel of [
     'scripts/ui-port.mjs',

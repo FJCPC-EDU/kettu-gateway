@@ -151,6 +151,29 @@ function extractZhBlock(objectText) {
   return objectText.slice(open, close + 1)
 }
 
+// Kettu's console has no Settings pages. Rewrite the removed page names in
+// bundled prose so neither the dictionaries nor the built artifact carry
+// dead breadcrumbs. Only Kettu's own breadcrumbs are touched: "系统设置 ›"
+// (macOS System Settings) and other apps' own Settings stay as written.
+function pruneDeadSettingsZh(zh) {
+  return zh
+    .replaceAll('设置 › 隐私与安全', '脱敏设置')
+    .replaceAll('设置 › 网络与共享', '网关设置')
+    .replaceAll('设置 › 网络 › 添加代理 › SSH', '网关设置中的代理（添加 SSH）')
+    .replaceAll('设置 › 模型 › ', '模型设置 › ')
+    .replaceAll('设置 › 模型', '模型设置')
+    // Hide toasts named Settings › General rows that the console does not
+    // have; say only what was hidden.
+    .replaceAll('已隐藏这张卡片，在 设置 › 常规 › 智能路由已省 选 开启 即可恢复', '已隐藏这张卡片')
+    .replaceAll('已隐藏这个面板，在 设置 › 常规 › 智能路由已省 选 开启 即可恢复', '已隐藏这个面板')
+    .replaceAll('已隐藏 Token 行，在 设置 › 常规 › 高级 › 路由组卡片上的 Token 选 开启 即可恢复', '已隐藏 Token 行')
+    .replaceAll('已隐藏这一行，在 设置 › 常规 › 高级 › 路由组卡片上的已省 选 开启 即可恢复', '已隐藏这一行')
+    .replaceAll('已隐藏快速上手，可在 设置 › 常规 里恢复', '已隐藏快速上手')
+    .replaceAll('可在 设置 › 常规 › 退出前询问 里重新打开', '可在退出前询问里重新打开')
+    .replace(/^[ \t]*"Privacy & Security": "[^"]*",?\n/gm, '')
+    .replace(/^[ \t]*"Network and sharing": "[^"]*",?\n/gm, '')
+}
+
 function trimMainI18n(src) {
   const start = src.indexOf('const I18N = {')
   if (start < 0) throw new Error('i18n.js: const I18N not found')
@@ -160,7 +183,7 @@ function trimMainI18n(src) {
   const body = src.slice(open, close + 1)
   const zh = extractZhBlock(body)
   if (!zh) throw new Error('i18n.js: zh block not found')
-  return src.slice(0, start) + 'const I18N = {\n  zh: ' + zh + '\n};' + src.slice(close + 1)
+  return src.slice(0, start) + 'const I18N = {\n  zh: ' + pruneDeadSettingsZh(zh) + '\n};' + src.slice(close + 1)
 }
 
 function trimPluginI18n(src) {
@@ -171,7 +194,7 @@ function trimPluginI18n(src) {
   if (close < 0) throw new Error('plugin i18n: strings object does not close')
   const zh = extractZhBlock(src.slice(open, close + 1))
   if (!zh) throw new Error('plugin i18n: zh block not found')
-  return src.slice(0, call) + 'magpie.strings({\n  zh: ' + zh + '\n});\n'
+  return src.slice(0, call) + 'magpie.strings({\n  zh: ' + pruneDeadSettingsZh(zh) + '\n});\n'
 }
 
 // --------------------------------------------------------- import rewriting
@@ -316,7 +339,18 @@ function patchAppJs(src) {
   out = out.replace(whereAnchor, '    where.hidden = true; // Kettu: Settings › General is not part of the console')
   const featAnchor = 'if (tab && (f.on || !$(row)?.closest("[data-feature]"))) to.push('
   if (!out.includes(featAnchor)) throw new Error('app.js featGo settings link patch anchor missing')
-  out = out.replace(featAnchor, 'if (tab && (tab === "network" || tab === "privacy") && (f.on || !$(row)?.closest("[data-feature]"))) to.push(')
+  // Kettu: Settings tabs are not pages of this console; built-in rows link
+  // to their real page only.
+  out = out.replace(featAnchor, 'if (false && tab && (f.on || !$(row)?.closest("[data-feature]"))) to.push(')
+
+  // Dead links to the removed Settings pages now lead to the embedded
+  // settings (Masking settings / Gateway settings) on their real pages.
+  const discAnchor = '  const go = el("button", "text action", t("Settings › Privacy & Security"));\n  go.onclick = (e) => openSettingsAt(e, "privacy", "#discoveryList .row");'
+  if (!out.includes(discAnchor)) throw new Error('app.js discoveryOffLine patch anchor missing')
+  out = out.replace(discAnchor, '  const go = el("button", "text action", t("Masking settings"));\n  go.onclick = (e) => openSettingsAt(e, "privacy", "#discoveryList .row");')
+  const signInAnchor = '    const go = el("button", "text", t("Settings") + " ›");\n    go.type = "button";\n    go.onclick = (e) => openSettingsAt(e, "privacy", "#signInOpenRow");'
+  if (!out.includes(signInAnchor)) throw new Error('app.js sign-in settings link patch anchor missing')
+  out = out.replace(signInAnchor, '    const go = el("button", "text", t("Masking settings"));\n    go.type = "button";\n    go.onclick = (e) => openSettingsAt(e, "privacy", "#signInOpenRow");')
 
   // Never draw the Providers page while another page is shown: remember it
   // is behind and show("providers") renders it on entry. (The function also
@@ -726,12 +760,26 @@ function patchModule(rel, src) {
     src = patchUI(rel, src, [
       ['hub.append(logo, el("b", "", "magpie"),', 'hub.append(logo, __kgLabel("Kettu Gateway", "b"),'],
       ['sHead.append(el("span", "label", t("Settings")));', 'sHead.append(__kgLabel("Settings", "span", "label"));'],
-      // Settings › Models is not embedded in Kettu; drop the dead link.
+      // Settings › Models is not embedded in Kettu; drop the dead link
+      // markup entirely so it never flashes before the page initialises.
+      ['      <button class="text rt-toset" type="button" id="rtToSet"><span data-t>Settings</span> ›</button>\n', ''],
       ['if (toSet) toSet.onclick = (e) => openSettingsAt(e, "models", "#routeList .row");', 'if (toSet) toSet.hidden = true; // Kettu: Settings › Models is not embedded'],
+    ])
+  }
+  if (rel === 'plugins/usage/client.js') {
+    src = patchUI(rel, src, [
+      ['      <button class="text us-toset" type="button" id="usageToSet"><span data-t>Settings</span> ›</button>\n', ''],
     ])
   }
   if (rel === 'context.js') {
     src = patchUI(rel, src, [['const json = JSON.stringify([data, (state.clients', 'const json = JSON.stringify([locale, data, (state.clients']])
+  }
+  if (rel === 'ctxtext.js') {
+    // The request-content switch is embedded on Masking; no Settings page.
+    src = patchUI(rel, src, [
+      ['hidden: "Show request content is off in Settings › Privacy & Security: magpie keeps none of what requests said"', 'hidden: "Show request content is off: Kettu Gateway keeps none of what requests said"'],
+      ['const go = el("button", "text", t("Settings › Privacy & Security"));', 'const go = el("button", "text", t("Masking settings"));'],
+    ])
   }
   if (rel === 'importapps.js') {
     // The import dialog's source logos are static icons/ assets in upstream;
@@ -767,6 +815,59 @@ function patchModule(rel, src) {
     const toSet = '  if (toSet) toSet.onclick = (e) => openSettingsAt(e, "usage", "#quotaLeftRow");'
     if (!src.includes(toSet)) throw new Error('usage/page.js #usageToSet patch anchor missing')
     src = src.replace(toSet, '  if (toSet) toSet.hidden = true; // Kettu: Settings › Allowances is not embedded')
+    // Kettu: the allowance cards line up in equal-height rows instead of
+    // being packed into a masonry of uneven columns: each row is as tall as
+    // its tallest card, so the cards in a row share one top and bottom (a
+    // tall card only stretches its own row), and the grid keeps as many
+    // equal columns as fit the width. The placement is done with grid
+    // rows (grid-row per band), not pixel spans: a span is costed from
+    // the row heights, which a stretch rule would make circular.
+    const place = '  const place = (n, hs) => {\n    const { at, ends } = usagePlace(n, hs);\n    const tall = Math.max(...ends) - USAGE_GAP;\n    // what stands empty under the columns\' ends, by the columns\' width\n    const empty = ends.reduce((s, e) => s + tall - (e - USAGE_GAP), 0) * (width - (n - 1) * USAGE_GAP) / n;\n    return { n, at, tall, empty };\n  };'
+    if (!src.includes(place)) throw new Error('usage/page.js packUsage place anchor missing')
+    src = src.replace(place, `  const place = (n, hs) => {
+    // Kettu: equal-height rows; each row as tall as its tallest card
+    const at = [];
+    for (let r = 0; r * n < hs.length; r++) hs.slice(r * n, r * n + n).forEach((_, c) => at.push([c, r, 0]));
+    const tall = Math.ceil(hs.length / n) * (Math.max(0, ...hs) + USAGE_GAP);
+    return { n, at, tall, empty: 0 };
+  };`)
+    const loop = '    for (let n = most; n >= Math.max(1, most - 1); n--) {\n      if (waits && kept && n !== kept && kept >= most - 1 && kept <= most) continue;\n      columns(n);\n      const p = place(n, heights());\n      if (!best) best = p;\n      else if (p.tall <= best.tall * 1.3 && p.empty < best.empty * 0.6) best = p;\n    }'
+    if (!src.includes(loop)) throw new Error('usage/page.js packUsage column loop anchor missing')
+    src = src.replace(loop, '    columns(most);\n    best = place(most, heights());')
+    const folded = 'function foldedHeights(cards, hs) {\n  const row = Math.max(0, ...hs.filter((h, i) => cards[i].dataset.folded == 1)) + USAGE_GAP;\n  const all = cards.every((c) => c.dataset.folded);\n  return hs.map((h, i) => row > USAGE_GAP && (cards[i].dataset.folded == 1 || all && cards[i].dataset.folded) ? Math.ceil((h + USAGE_GAP) / row - .01) * row - USAGE_GAP : h);\n}'
+    if (!src.includes(folded)) throw new Error('usage/page.js foldedHeights anchor missing')
+    src = src.replace(folded, 'function foldedHeights(cards, hs) {\n  return hs; // Kettu: grid rows already stretch every card in a row equally\n}')
+    const areas = '  best.at.forEach(([c, top, h], i) => {\n    const area = `${top + 1} / ${c + 1} / span ${Math.max(1, h)} / span 1`;\n    if (cards[i].style.gridArea !== area) cards[i].style.gridArea = area;\n    const min = cards[i].dataset.folded == 1 || allFolded && cards[i].dataset.folded || held[i] ? h + "px" : "";\n    if (cards[i].style.minHeight !== min) cards[i].style.minHeight = min;\n  });'
+    if (!src.includes(areas)) throw new Error('usage/page.js packUsage areas anchor missing')
+    src = src.replace(areas, `  best.at.forEach(([c, row], i) => {
+    const area = \`\${row + 1} / \${c + 1} / auto / span 1\`;
+    if (cards[i].style.gridArea !== area) cards[i].style.gridArea = area;
+    if (cards[i].style.minHeight) cards[i].style.minHeight = "";
+  });`)
+    const usagePlace = 'function usagePlace(n, hs) {\n  const ends = Array(n).fill(0), at = [];\n  for (const h of hs.map(Math.ceil)) {\n    // the leftmost of those ending within a pixel of the highest\n    const low = Math.min(...ends), c = ends.findIndex((e) => e <= low + 1);\n    at.push([c, ends[c], h]);\n    ends[c] += h + USAGE_GAP;\n  }\n  return { at, ends };\n}'
+    if (!src.includes(usagePlace)) throw new Error('usage/page.js usagePlace anchor missing')
+    src = src.replace(usagePlace, `function usagePlace(n, hs) {
+  // Kettu: equal-height rows; [column, band row, card height]
+  const at = [], rowH = [];
+  for (let r = 0; r * n < hs.length; r++) {
+    const band = hs.slice(r * n, r * n + n).map(Math.ceil), h = Math.max(...band);
+    rowH.push(h);
+    band.forEach((_, c) => at.push([c, r, h]));
+  }
+  return { at, rowH, ends: Array(n).fill(0) };
+}`)
+    const layout = '  const hs = rects.map((r) => r.height), now = usagePlace(n, hs).at;\n  const left = [];\n  now.forEach(([c], i) => { left[c] ??= rects[i].left; });\n  if (left.length < n || left.includes(undefined)) return null;\n  const top0 = rects[0].top - now[0][1];\n  return (order) => {\n    const at = [];\n    usagePlace(n, order.map((i) => hs[i])).at.forEach(([c, top], k) => { at[order[k]] = { left: left[c], top: top0 + top }; });\n    return at;\n  };'
+    if (!src.includes(layout)) throw new Error('usage/page.js usageLayout anchor missing')
+    src = src.replace(layout, `  const hs = rects.map((r) => r.height), now = usagePlace(n, hs);
+  const left = [];
+  now.at.forEach(([c], i) => { left[c] ??= rects[i].left; });
+  if (left.length < n || left.includes(undefined)) return null;
+  const rowTop = []; for (let r = 0, top = rects[0].top; r < now.rowH.length; r++) { rowTop[r] = top; top += now.rowH[r] + USAGE_GAP; }
+  return (order) => {
+    const at = [];
+    usagePlace(n, order.map((i) => hs[i])).at.forEach(([c, r], k) => { at[order[k]] = { left: left[c], top: rowTop[r] }; });
+    return at;
+  };`)
     // Own-request detail links point at Settings › Models rows, which are
     // not part of the console; keep the request kind name, drop the link.
     const own = '  return a ? { name, where: [t("Settings"), t("Models"), ...a.slice(2).map((w) => t(w))], go: (e) => openSettingsAt(e, a[0], a[1]) } : { name, where: [] };'
@@ -896,6 +997,116 @@ function patchCore(rel, src) {
       ['copyBtn("magpie", t("Key"))', 'copyBtn("kettu", t("Key"))'],
       ['k.append(el("code", "", "magpie"))', 'k.append(el("code", "", "kettu"))'],
       ['"guide-gw-v guide-gw-key", "magpie"', '"guide-gw-v guide-gw-key", "kettu"'],
+      // Key management is a first-class section on Gateway, using the
+      // gateway's caller-keys API; the default kettu key is listed and the
+      // plaintext rules match the API (shown once on creation, or on Show).
+      ['<span class="label" data-t>Gateway keys</span><span class="grow"></span><button class="text" id="gatewayKeysUsage" hidden data-t>Hide usage</button><button class="text" id="accountGroups" data-t>Account groups</button><button class="text" id="addGatewayKey" data-t>Add gateway key</button>', '<span class="label" data-t>Key management</span><span class="grow"></span><button class="text" id="gatewayKeysUsage" hidden data-t>Hide usage</button><button class="text" id="accountGroups" hidden data-t>Account groups</button><button class="text" id="addGatewayKey" data-t>New key</button>'],
+      ['<section id="gatewayKeysBlock" hidden>', '<section id="gatewayKeysBlock">'],
+      ['<p class="usage-note" data-t>Create a gateway key for each client. Usage is counted separately for each key.</p>', '<p class="usage-note" data-t>Default key kettu works on this computer only. Create a key for each client or device; the full key is shown once, when created.</p>'],
+      ['<p class="usage-note gw-keys-off" id="gatewayKeysOff" hidden data-t>Gateway keys are for other computers, a tunnel to this one such as Cloudflare Tunnel, and web pages: they are added here once Share on local network is on, or a web page is listed in Settings. Agents on this computer need none.</p>\n', ''],
+      ['  <div id="gatewayLan"></div>\n', ''],
+      ['function gwKeysShown() {\n  return !!(providers?.gateway.lan || prefs?.corsOrigins?.length);\n}', 'function gwKeysShown() {\n  return true; // Kettu: key management is always available\n}'],
+      ['  $("#gatewayKeysOff").hidden = shown;\n', ''],
+      // LAN sharing is configured once, in the embedded Gateway settings.
+      ['function renderGatewayLan() {\n  const g = providers.gateway;\n  const box = $("#gatewayLan");\n  box.replaceChildren();', 'function renderGatewayLan() {\n  const box = $("#gatewayLan");\n  if (box) { box.hidden = true; box.replaceChildren(); }\n  return; // Kettu: LAN sharing is configured once, in the embedded Gateway settings\n  const g = providers.gateway;\n  box.replaceChildren();'],
+      // Port, allowed addresses and model IDs have real controls in the
+      // embedded settings below; drop the dead Settings › Network row.
+      ['  const r = el("div", "row pref"), who = el("div", "who"), go = el("button", "text", t("Settings") + " › " + $("#setTab-network").textContent);\n  who.append(el("div", "name", t("Port, allowed addresses and model ids")));\n  go.type = "button";\n  go.onclick = (e) => openSettingsAt(e, "network", "#portList .row");\n  r.append(who, go);\n  box.replaceChildren(...rows, r);', '  box.replaceChildren(...rows); // Kettu: port, allowed addresses and model IDs live in the embedded Gateway settings\n  const ownHead = $("#gwOwnHead");\n  if (ownHead) ownHead.hidden = !f || !box.childElementCount;'],
+      // Show request content off: point at the embedded Masking settings.
+      ['  const p = el("div", "none call-hidden", t("Show request content is off in Settings › Privacy & Security: magpie keeps none of what requests said"));\n  const go = el("button", "text", t("Settings › Privacy & Security"));', '  const p = el("div", "none call-hidden", t("Show request content is off: Kettu Gateway keeps none of what requests said"));\n  const go = el("button", "text", t("Masking settings"));'],
+    ])
+  }
+  if (rel === 'plugins/gateway/keys.js') {
+    const top = 'let gatewayKeys = null, gatewayKeyDraft = null, gatewayKeysBusy = false;'
+    if (!src.includes(top)) throw new Error('gateway/keys.js state patch anchor missing')
+    src = src.replace(top, top + '\nlet gatewayKeyReveal = null; // Kettu: full key shown once on creation, or after an explicit Show click')
+    // Remember the plaintext returned by add-key/rotate-key (the API only
+    // ever returns it once) so the UI can show it until the user dismisses it.
+    const act = '    gatewayKeys = out.keys || [];\n    gatewayAccountNames = out.accountNames || gatewayAccountNames;\n    gatewayAccountGroups = out.accountGroups || gatewayAccountGroups;\n    // a key being named stays through what is done to another\n    if (action === "add-key") gatewayKeyDraft = null;'
+    if (!src.includes(act)) throw new Error('gateway/keys.js gatewayKeyAction patch anchor missing')
+    src = src.replace(act, `    gatewayKeys = out.keys || [];
+    gatewayAccountNames = out.accountNames || gatewayAccountNames;
+    gatewayAccountGroups = out.accountGroups || gatewayAccountGroups;
+    if ((action === "add-key" || action === "rotate-key") && out.secret) {
+      const made = action === "add-key" ? gatewayKeys[gatewayKeys.length - 1] : gatewayKeys.find((x) => x.id === body?.key);
+      if (made) gatewayKeyReveal = { id: made.id, secret: out.secret, created: action === "add-key" };
+    }
+    if (gatewayKeyReveal && !gatewayKeys.some((x) => x.id === gatewayKeyReveal.id)) gatewayKeyReveal = null;
+    // a key being named stays through what is done to another
+    if (action === "add-key") gatewayKeyDraft = null;`)
+    // Kettu always generates a random key; hide the optional own-key field.
+    const own = '  own.autocomplete = "off";'
+    if (!src.includes(own)) throw new Error('gateway/keys.js own-key patch anchor missing')
+    src = src.replace(own, '  own.autocomplete = "off";\n  own.hidden = true; // Kettu: the gateway generates the random key')
+    // Default kettu row + one-time reveal + explicit show controls.
+    const helpers = `// Kettu: the built-in loopback default key shown alongside created keys,
+// and the plaintext reveal used on creation or an explicit Show click.
+function gatewayDefaultKeyRow() {
+  const row = el("div", "acc gw-key-default in-use");
+  const tick = el("span", "dot tick");
+  tick.append(svg(CHECK, 10, 2.2));
+  row.append(tick, el("span", "n", t("Default key")), el("span", "plan mono", "kettu"), copyBtn("kettu", t("Gateway key")), el("span", "grow"), el("span", "gw-key-tag", t("Loopback")));
+  return row;
+}
+function gatewayKeyShowBtn(k) {
+  const showing = gatewayKeyReveal?.id === k.id && !gatewayKeyReveal.created;
+  const b = el("button", "text gw-key-show", t(showing ? "Hide key" : "Show key"));
+  b.type = "button";
+  b.onclick = async () => {
+    if (showing) { gatewayKeyReveal = null; renderGatewayKeys(); return; }
+    try {
+      const out = await api("caller-keys/copy-key", { key: k.id });
+      if (out?.secret) { gatewayKeyReveal = { id: k.id, secret: out.secret, created: false }; renderGatewayKeys(); }
+    } catch (e) { status(t(e.message), "err"); }
+  };
+  return b;
+}
+function gatewayKeyRevealPanel() {
+  const r = gatewayKeyReveal;
+  if (!r || !r.secret) return null;
+  const k = gatewayKeys?.find((x) => x.id === r.id);
+  if (!k) return null;
+  const box = el("div", "gw-key-reveal");
+  const head = el("div", "gw-key-reveal-head");
+  head.append(el("b", "", t(r.created ? "Key created" : "Key value")), el("span", "grow"));
+  const hide = el("button", "text", t("Hide"));
+  hide.type = "button";
+  hide.onclick = () => { gatewayKeyReveal = null; renderGatewayKeys(); };
+  head.append(hide);
+  const line = el("div", "gw-key-reveal-line");
+  line.append(el("code", "gw-key-secret", r.secret));
+  const cp = el("button", "text primary", t("Copy key"));
+  cp.type = "button";
+  cp.onclick = () => copy(r.secret, t("Gateway key"), cp);
+  line.append(cp);
+  box.append(head, line, el("div", "gw-key-reveal-note", t(r.created ? "This is the only time the full key is shown. Store it somewhere safe." : "Shown until you hide it. It is never stored on this page.")));
+  return box;
+}
+
+`
+    const fn = 'function renderGatewayKeys() {'
+    if (!src.includes(fn)) throw new Error('gateway/keys.js renderGatewayKeys patch anchor missing')
+    src = src.replace(fn, helpers + fn)
+    src = patchUI(rel, src, [
+      ['  const list = el("div", "accts gw-keys");', '  const list = el("div", "accts gw-keys");\n  list.append(gatewayDefaultKeyRow()); // Kettu: built-in kettu loopback key'],
+      ['copyCallerKeyBtn(k), el("span", "grow"), ...gatewayGroupBadge(k)', 'copyCallerKeyBtn(k), gatewayKeyShowBtn(k), el("span", "grow"), ...gatewayGroupBadge(k)'],
+      ['  $("#gatewayKeysOff").hidden = gwKeysShown();\n', ''],
+      ['  box.append(list);\n  gatewayKeysArrange(list, rows);', '  const reveal = gatewayKeyRevealPanel();\n  if (reveal) box.append(reveal);\n  box.append(list);\n  gatewayKeysArrange(list, rows);'],
+    ])
+  }
+  if (rel === 'plugins/redact/page.js') {
+    // Kettu: masking settings are embedded on the Masking page. Remove every
+    // "Settings › Privacy & Security" link (including after toggling masking
+    // off and on again), and point the remaining rule/request-content jumps
+    // at the embedded rows with plain labels.
+    src = patchUI(rel, src, [
+      ['    // back to its settings (netube99 on X), at its one switch\n    const set = el("button", "link", t("Settings") + " › " + $("#setTab-privacy").textContent);\n    set.type = "button";\n    set.onclick = (e) => openSettingsAt(e, "privacy", "#maskMasterRow");\n    acts.append(set, maskOffButton());', '    acts.append(maskOffButton()); // Kettu: masking settings are embedded on this page'],
+      ['  const also = el("span", "msk-also");\n  const link = el("button", "text", t("Settings › Privacy & Security"));\n  link.type = "button";\n  link.onclick = (e) => openSettingsAt(e, "privacy", "#maskMasterRow");\n  also.append(el("span", "", t("You can also change it in")), link);\n  box.append(s, el("h2", "", t("Requests go to vendors as they are")),', '  box.append(s, el("h2", "", t("Requests go to vendors as they are")),'],
+      ['    b, also);', '    b);'],
+      ['  const link = el("button", "text", t("Settings › Privacy & Security"));\n  link.type = "button";\n  link.onclick = (e) => openSettingsAt(e, "privacy", "#maskMasterRow");\n  box.append(" ", link);\n', ''],
+      ['  const rules = el("button", "text", t("See the rules in Settings"));', '  const rules = el("button", "text", t("Masking rules"));'],
+      ['t("Show request content is off in Settings › Privacy & Security: magpie keeps none of what requests said")', 't("Show request content is off: Kettu Gateway keeps none of what requests said")'],
+      ['const go = el("button", "text", t("Settings › Privacy & Security"));', 'const go = el("button", "text", t("Masking settings"));'],
     ])
   }
   // The Library plugin is not part of the port, so #view-library never exists;

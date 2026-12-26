@@ -69,20 +69,10 @@ func run() int {
 		return 1
 	}
 
-	// Default port stays 18425. Seed Magpie's settings only when no port has
-	// been chosen yet; an explicit port (including a migration's) is kept.
-	if os.Getenv("MAGPIE_ADDR") == "" {
-		if s, err := settings.LoadChecked(); err == nil {
-			if s.Port == 0 {
-				s.Port = kettubridge.DefaultPort
-				if err := settings.Save(s); err != nil {
-					log.Printf("[kettugw] seed Magpie port %d: %v", kettubridge.DefaultPort, err)
-				}
-			}
-		} else {
-			log.Printf("[kettugw] Magpie settings unreadable, leaving port alone: %v", err)
-		}
-	}
+	// Kettu Gateway defaults: port 18425 when unset, and the local lookup
+	// model off by default. Explicit user choices (an existing port, a local
+	// model the user turned on or off) are kept.
+	applyKettuDefaults()
 
 	gateway.Version = Version
 	gateway.Serves = "serve"
@@ -137,6 +127,43 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// applyKettuDefaults seeds Kettu Gateway's own defaults into Magpie's
+// settings. It runs once after redirectMagpieDirs, before anything reads
+// settings:
+//
+//   - Default port stays 18425: seed it only when no port has been chosen
+//     yet (and MAGPIE_ADDR does not set the address); an explicit port is kept.
+//   - The local masking model lookup ("Find with a local model") is off by
+//     default. Magpie ships it implicitly on (RedactModel false, Off false,
+//     Auto false and no model name), and in that state the toggle looks on
+//     while nothing is downloaded until a request hits masking. Writing
+//     RedactModelOff makes old configs without the field off, while an
+//     explicit on (RedactModel true) or off (RedactModelOff true) stays.
+func applyKettuDefaults() {
+	s, err := settings.LoadChecked()
+	if err != nil {
+		log.Printf("[kettugw] Magpie settings unreadable, leaving defaults alone: %v", err)
+		return
+	}
+	changed := false
+	if os.Getenv("MAGPIE_ADDR") == "" && s.Port == 0 {
+		s.Port = kettubridge.DefaultPort
+		changed = true
+	}
+	if !s.RedactModel && !s.RedactModelOff {
+		// RedactModel stays false; RedactModelOff records the new default
+		// (including configs that still carry only RedactModelAuto).
+		s.RedactModelOff = true
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	if err := settings.Save(s); err != nil {
+		log.Printf("[kettugw] seed Kettu Gateway defaults: %v", err)
+	}
 }
 
 // redirectMagpieDirs points Magpie's appdir (internal/appdir) at dataDir via

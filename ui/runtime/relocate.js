@@ -130,14 +130,6 @@
     if (!moved || !moved.length) return
     var sec = makeSection('kgMaskSettings', 'Masking settings')
     for (var i = 0; i < moved.length; i++) sec.appendChild(moved[i])
-    // Keep the actual third-party destination with the sharing controls.
-    const receiver = D.createElement('details')
-    receiver.className = 'kg-source'
-    const title = D.createElement('summary')
-    title.dataset.t = ''
-    title.textContent = 'Statistics recipient (third party)'
-    receiver.append(title, 'usemagpie.ai')
-    sec.querySelector('#shareList')?.after(receiver)
     var one = q('#maskOne')
     if (one && one.parentNode === host) host.insertBefore(sec, one.nextSibling)
     else host.appendChild(sec)

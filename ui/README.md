@@ -35,10 +35,10 @@ Settings 不作为独立页面。
 | 供应商 `providers` | `app.js` Providers 视图 | — |
 | 路由 `routing` | `plugins/routing` | — |
 | 路由组 `groups` | `plugins/routing` 路由组视图 | — |
-| 网关 `gateway` | `plugins/gateway` | 端口、局域网、允许地址、mTLS/HTTPS、CORS、高级等（原 Settings › 网络） |
+| 网关 `gateway` | `plugins/gateway` | 端口、局域网、允许地址、mTLS/HTTPS、CORS、高级等（原 Settings › 网络）；常驻密钥管理（内置 `kettu` 默认密钥 + `caller-keys` 密钥） |
 | 用量 `usage` | `plugins/usage/page.js`（概览 / 请求 / 会话 / 上下文） | — |
-| 脱敏 `masking` | `plugins/redact` | 全部脱敏设置（原 Settings › 隐私） |
-| 插件 `plugins` | `plugins.js`（内置 / 发现 / 已安装） | 内置插件设置（点击内置插件「设置 ›」进入） |
+| 脱敏 `masking` | `plugins/redact` | 全部脱敏设置（原 Settings › 隐私）；第三方统计接收方块已删除 |
+| 插件 `plugins` | `plugins.js`（内置 / 发现 / 已安装） | 内置插件行只链接真实页面（不再有设置链接） |
 
 ## 构建
 
@@ -92,16 +92,42 @@ node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --no-minify
     `POST /api/masking/words/export` 写入用户 Downloads。
   - `plugins/usage/page.js`：`downloadArchive` 与 `#ledExport` 去掉浏览器直链
     下载，改用网关 `archive/export`、`usage/requests/export` 导出到 Downloads；
-    隐藏指向不存在设置页的 `#usageToSet`。
-  - `plugins/routing/client.js`：隐藏 `#rtToSet`（Settings › Models 已不存在）。
+    `#usageToSet` 标记直接删除（Settings › Allowances 不存在）。`packUsage`
+    改为按行分带（`grid-row` 自动高度、`/ auto / span 1`，`usagePlace` 返回
+    列/行带/卡片高度），同一行的额度卡片等高、等宽；`shell.css` 把
+    `.subscription-usage.packed` 的 `grid-auto-rows` 恢复为 `auto` 并拉伸卡片，
+    拖拽排序 `usageLayout` 按行带计算落点。
+  - `plugins/usage/client.js` / `plugins/routing/client.js`：`#usageToSet` /
+    `#rtToSet` 的「设置 ›」按钮标记整体删除，避免初始化前闪现死链。
+  - `plugins/gateway/client.js`：`gwKeysShown()` 恒为真（密钥管理常驻）；密钥管理
+    标题/按钮改为「密钥管理 / 新建密钥」，隐藏旧的「密钥已关闭」说明与账号分组
+    按钮；移除重复的顶部局域网卡片渲染；删除 `#gwOwn` 死行（端口、允许地址、
+    模型 ID 的真实控件在下方内嵌设置中）；移除「设置 › 网络与共享」「设置 ›
+    隐私与安全」等死链，改为页内「脱敏设置」锚点。
+  - `plugins/gateway/keys.js`：新增内置 `kettu` 默认密钥行（本机回环标签 +
+    复制）、创建后一次性明文面板（`add-key` / `rotate-key` 返回的 `secret`
+    仅内存保存）、按需「显示密钥 / 隐藏密钥」（调用 `caller-keys/copy-key`）、
+    复制按钮继续走 `/api/copy` 宿主剪贴板；隐藏可选的「自己的密钥」输入。
+  - `plugins/redact/page.js`：删除脱敏卡片头、关闭卡片、无记录提示、请求详情等
+    处的「设置 › 隐私与安全」按钮/链接；「在设置里看规则」改为「脱敏规则」，
+    仍跳转到页内嵌 `#maskActList`/`#maskMasterRow`；请求内容关闭文案去掉
+    Settings 面包屑。
+  - `i18n.js`（`trimMainI18n` / `trimPluginI18n`）：内嵌词典裁到 zh 后，把旧
+    Settings 页面包屑改写为「脱敏设置 / 网关设置 / 模型设置」并删除独立的旧
+    标签键，产物不再含 `设置 › 隐私与安全`、`设置 › 网络与共享`。
+  - `extra-i18n.js`：路由轨迹、隐藏提示、会话读取关闭等仍在内联英文键里的旧
+    Settings 面包屑也改为扁平的「模型设置 / 脱敏设置 / 网关设置」说法，或只
+    保留结果（如「已隐藏这一行」），不改调用点。
+  - `ctxtext.js`（懒模块）：请求文本缺失说明与按钮改为页内脱敏设置入口。
   - `plugins/routing/sharecard.js`：`hand()` 去掉 `pageshare.js` 分支，保存走
     网关 `POST /api/image` 写 Downloads、复制走宿主剪贴板。
 - **app.js 补丁**（`patchAppJs`）：图标改走 `__kgSetIcon` / `__kgMaskSpan`；
   `paintTheme` 在 `system` 时跟随 `window.__kgThemeMode`；去掉
   `modulepreload`；`show()` 先过 `__kgRedirectView`；`openSettingsAt` 打开
-  Gateway/Masking；移除 `location.href = SPONSOR_MAIL` 分支；隐藏已不存在的
-  Settings › Models / OTel 等深链（`featGo` 只保留 `network` / `privacy`）；
-  供应商编辑器「Change in Settings」按钮隐藏；以及隐藏页面写入防护：
+  Gateway/Masking；移除 `location.href = SPONSOR_MAIL` 分支；内置插件行
+  `featGo` 不再生成任何 Settings 链接（只保留真实页面链接）；供应商编辑器
+  「Change in Settings」按钮隐藏；供应商页订阅关闭提示、登录弹窗里的设置
+  按钮改为「脱敏设置」并跳转页内嵌行；以及隐藏页面写入防护：
   - `renderProviders` / `renderProvidersLoading`：`#view-providers` 隐藏时
     跳过（注意函数内有同名局部 `const view = $("#view-providers")`，防护
     直接查 DOM 节点）。
@@ -377,8 +403,11 @@ node --test test/ui-live.test.mjs     # 真实网关集成：临时数据目录�
    `Masking settings`，经 `extra-i18n` 译为「网关设置」/「脱敏设置」）。
    - Gateway：从 `#setPage-network` 切出 `#portList` 起、`#webPageHead`
      之前（含 `#netMore`）的全部节点，按原顺序搬到 `#view-gateway` 的
-     `#gwOwn`/`#gwOwnHead` 之后；保留原 id/class（`#portList`、`#lanList`、
+     `#gwOwn` 之后；保留原 id/class（`#portList`、`#lanList`、
      `#allowList`、`#mtlsList`、`#httpsList`、`#corsList`、`#netMore` 等）。
+     顶部重复的局域网卡片与 `#gwOwn` 死行删除；`#gwOwn`/`#gwOwnHead` 为空时
+     由样式隐藏；空的 `.list`（允许地址、mTLS、HTTPS）折叠边框，不再画出
+     「3 条线」。
    - Masking：从 `#setPage-privacy` 切出 `#maskMasterList` 起、到
      `#signInOpenList`（含 `#shareList`、`#discoveryList`、`#signInOpenList`、
      `#privacyMore`）的全部节点，搬到 `#view-masking` 的 `#maskOne` 之后；
@@ -437,5 +466,9 @@ node --test test/ui-live.test.mjs     # 真实网关集成：临时数据目录�
   providers（~63 ms）、usage（~56 ms）超过 50 ms，其余页面 29–45 ms。当前
   门禁按同步处理计；若要求把首帧绘制也压到 50 ms 内，需要把 Masking/Usage
   的首屏列表改为分批/空闲绘制。
-- **内置插件「设置 ›」**：沿用上游打开 Plugins 页并切到对应内置插件设置块；
-  各插件设置行由上游 `plugins/*/settings.js` 渲染，未逐项改写。
+- **内置插件行**：`featGo` 不再生成任何 Settings 深链，只保留真实页面链接；
+  各插件设置行仍由上游 `plugins/*/settings.js` 渲染，未逐项改写。
+- **本地模型默认值**：由 `gateway/cmd/kettugw` 的 `applyKettuDefaults` 在启动
+  时写入 `redactModelOff`（显式 `redactModel` / `redactModelOff` 保留）；
+  单元测试见 `gateway/cmd/kettugw/defaults_test.go`，真实网关持久化见
+  `ui-live.test.mjs`。

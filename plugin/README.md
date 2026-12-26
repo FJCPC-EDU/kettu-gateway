@@ -8,7 +8,7 @@
 把多模型供应商登录、路由组编排与局域网 `/v1` 共享网关带进 Kettu。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.2.7-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.7">
+  <img src="https://img.shields.io/badge/version-0.2.8-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.8">
   <img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License">
   <img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin">
 </p>
@@ -73,11 +73,14 @@ Size and timeout limits enforced by Tier 2:
 - Default control-plane timeout is 45 s; `http.request` / `http.chunk` use 120 s. Timeouts answer `-32000` (`Gateway RPC timeout for <method>`); native JSON-RPC errors keep their `code` / `message` / `data`; `native.exited` rejects all pending calls with `-32000` (`Gateway exited (<outcome>)`) and updates status/views/badge.
 - `settings.changed` for `loopbackKey` / `gatewayOrigin` (and turning `autoSyncProvider` on) retries the silent provider sync; `loopbackKey` changes also emit the page's `host.settings` event with the secret masked.
 
-## Kettu page adaptation (0.2.7)
+## Kettu page adaptation (0.2.8)
 
 - The console is a sandboxed Kettu custom view (`sandbox="allow-scripts"`, strict CSP, no downloads, no page clipboard, no native folder picker). Copy buttons use the Kettu host clipboard (`kettu.openExternal` with `mode:"copy"` -> `system.clipboard.write`); masking word export, usage CSV export, request archive download and share image save use the gateway's downloads routes; share image copy uses the gateway's clipboard route.
 - Tier 2 handles `ui.message` asynchronously and returns at once. Kettu's `PluginFrames.say()` serializes a page's messages and waits for the listener promise, so one slow gateway call (plugin catalogue/GitHub/market) must never hold up masking or other buttons.
-- Settings links that pointed into the removed Settings tabs (Routing › Settings, Usage › Settings, the provider editor's "Change in Settings", built-in plugin settings links for Models/Observability) are hidden. Gateway's Network and Privacy settings are embedded in the Gateway and Masking pages; the embedded privacy block also carries the Subscription accounts and Sign-in pages rows.
+- All dead Settings entries are gone: Routing/Usage Settings buttons are removed from markup, built-in plugin rows link only to real pages, Gateway's dead "Port, allowed addresses and model ids › Settings › Network and sharing" row is deleted (the real controls stay embedded), and Masking's "Settings › Privacy & Security" links (card header, off/none cards, rules button, request detail, context text) are removed or point at the embedded Masking settings without Settings breadcrumbs. Gateway's Network and Privacy settings are embedded in the Gateway and Masking pages; the embedded privacy block also carries the Subscription accounts and Sign-in pages rows. The third-party statistics recipient fold on Masking is deleted.
+- Gateway has a standing **Key management** section over `/api/caller-keys` (`caller-keys.json`): lists the built-in loopback default key `kettu` plus created gateway keys; create (name/remark, random key, plaintext shown once), explicit Show/Hide, copy through the host clipboard (`/api/copy`), inline rename, enable/disable, rotate, remove/revoke; new keys work for `/v1` auth and persist across restarts.
+- Local model lookup defaults off: `kettugw` persists `redactModelOff` for configs that never explicitly enabled it (explicit on/off kept). The Masking toggle starts Off; switching it On POSTs `/api/privacy-model {do:"on"}` and starts the real download flow.
+- Gateway shows one LAN sharing switch (the duplicate top card is gone); empty embedded allow/mTLS/HTTPS lists no longer draw border lines; Usage › Overview allowance cards sit in equal-height rows (equal width and height within each row, columns drop on narrow screens) and Usage › Context cards align to equal height.
 - The plugin folder browse button is hidden because the bridge cannot open a native folder picker; a folder path, npm package or `github:owner/repo` can still be typed into the install field.
 - The Gateway page's Restart button restarts the process-embedded gateway through `gateway/cmd/kettugw` and keeps it as this process's gateway (`mine:true`, Restart stays available).
 
