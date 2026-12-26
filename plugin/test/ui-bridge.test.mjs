@@ -299,7 +299,7 @@ test('uiState hydrates whitelisted keys, persists debounced changes only', async
   })
   const env = makeEnv({ host })
   const b = env.bridge
-  assert.equal(b.isMock, false)
+  assert.ok(!('mock' in b) && !('isMock' in b))
   await b.ready()
   await wait(30) // migration is a best-effort background call after hydration
   assert.equal(env.w.localStorage.getItem('magpie.lastView'), 'groups', 'hydrated value wins over migration')
@@ -529,16 +529,25 @@ test('host events: coalesced, <=10/s, deferred while document.hidden, flushed on
   env.dispatchDoc('visibilitychange')
   assert.equal(calls.state.length, beforeHidden.state + 1)
 
-  // setInterval callbacks also pause while hidden.
+  // Only the ported app uses the pausable clock, never the host or RPC deadlines.
   const ticks = []
+  const clock = b.timers
+  assert.equal(env.w.setInterval, setInterval)
+  const id = clock.setInterval(() => ticks.push(1), 20)
   env.document.hidden = true
-  const id = env.w.setInterval(() => ticks.push(1), 20)
+  env.dispatchDoc('visibilitychange')
+  const one = clock.setTimeout(() => ticks.push(2), 20)
+  const gone = clock.setInterval(() => ticks.push(3), 20)
+  clock.clearInterval(gone)
   await wait(90)
-  assert.equal(ticks.length, 0, 'interval must not fire while hidden')
+  assert.equal(ticks.length, 0, 'interval and delayed work must not fire while hidden')
   env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
   await wait(90)
-  env.w.clearInterval(id)
-  assert.ok(ticks.length >= 1, 'interval resumes when visible')
+  clock.clearInterval(id)
+  clock.clearTimeout(one)
+  assert.ok(ticks.includes(1), 'interval resumes when visible')
+  assert.deepEqual(ticks.filter(n => n !== 1), [2])
 })
 
 test('theme maps Kettu CSS variables to Magpie tokens; locale normalises', async () => {
@@ -590,13 +599,9 @@ test('theme maps Kettu CSS variables to Magpie tokens; locale normalises', async
   assert.equal(env.rootProps['--primary-soft'], '#f9731626')
   assert.equal(env.rootProps['--accent-soft'], '#f9731626')
 
-  // Trusted Types default policy passes strings through.
-  assert.equal(trustedTypes.policies.length, 1)
-  const [pname, policy] = trustedTypes.policies[0]
-  assert.equal(pname, 'default')
-  assert.equal(policy.createHTML('<b>x</b>'), '<b>x</b>')
-  assert.equal(policy.createScript('1'), '1')
-  assert.equal(policy.createScriptURL('x'), 'x')
+  // Never replace the host's HTML checks or grant blanket script / URL trust.
+  assert.equal(trustedTypes.policies.length, 0)
+  assert.equal(env.w.trustedTypes, trustedTypes)
 
   // Live theme switch
   const themes = []
@@ -623,26 +628,101 @@ test('theme maps Kettu CSS variables to Magpie tokens; locale normalises', async
   assert.deepEqual(seen, ['zh', 'en', 'en'])
 })
 
-test('mock mode: golden seeding, placeholder icons, no host needed', async () => {
+test('missing or broken host fails closed even with a golden global', async () => {
   const golden = { uiState: { 'magpie.lastView': 'masking', 'magpie.secretToken': 'leak' } }
-  const env = makeEnv({ golden })
-  const b = env.bridge
-  assert.equal(b.isMock, true)
-  assert.equal(b.mock !== null, true)
-  await b.ready()
-  assert.equal(env.w.localStorage.getItem('magpie.lastView'), 'masking')
-  assert.equal(env.w.localStorage.getItem('magpie.secretToken'), 'leak', 'mock memory is just the page’s own seed')
-  const icon = await b.iconUrl('claude-color')
-  assert.match(icon, /^data:image\/svg\+xml/)
-  const mask = await b.iconUrl('claude-color', true)
-  assert.match(mask, /^data:image\/svg\+xml/)
-  assert.notEqual(icon, mask)
-  assert.ok(!decodeURIComponent(mask).includes('<rect'))
-  const st = await b.fetch('/api/state')
-  assert.equal(st.status, 200)
-  // A real host switches mock off.
-  const host = fakeHost((msg, h) => h.reply(msg, {}))
-  const real = makeEnv({ host })
-  assert.equal(real.bridge.isMock, false)
-  assert.equal(real.bridge.mock, null)
+  for (const host of [undefined, { postMessage() {} }, { postMessage() {}, onMessage() { throw Error('offline') } }]) {
+    const env = makeEnv({ host, golden })
+    const b = env.bridge
+    await assert.rejects(b.ready(), /Kettu/)
+    assert.equal(b.stats().sentTotal, 0)
+    assert.equal(env.w.localStorage.getItem('magpie.lastView'), null)
+    assert.equal(env.w.localStorage.getItem('magpie.secretToken'), null)
+    const icon = b.iconUrlSync('claude-color'), mask = b.iconMaskSync('claude-color')
+    assert.match(icon, /^data:image\/svg\+xml/)
+    assert.match(mask, /^data:image\/svg\+xml/)
+    assert.notEqual(icon, mask)
+    assert.ok(!decodeURIComponent(mask).includes('<rect'))
+    assert.equal((await b.fetch('/api/state')).status, 502)
+    assert.ok(!('mock' in b))
+  }
+})
+
+test('share concurrent plain reads, not completed reads, writes, aborts or different queries/headers', async () => {
+  const host = fakeHost((m, h) => h.reply(m, { status: 200, body: '{"rows":[]}' }))
+  const { bridge: b } = makeEnv({ host })
+  const read = (opts = {}) => b.fetch('/api/providers', opts)
+  const [a, c] = await Promise.all([read(), read()])
+  assert.equal(host.received.length, 1)
+  ;(await a.json()).rows.push(1)
+  assert.deepEqual(plain(await c.json()), { rows: [] }, 'callers own their parsed data')
+  const post = { method: 'POST', body: '{}' }
+  await Promise.all([read(), b.fetch('/api/providers?last=1'), read({ headers: { 'x-variant': '1' } }),
+    read({ signal: new AbortController().signal }), read(post), read(post), read()])
+  assert.equal(host.received.length, 8, 'no reuse across a mutation')
+  const before = read()
+  b.emitEvent('state', {})
+  await Promise.all([before, read()])
+  assert.equal(host.received.length, 10, 'a state event invalidates the pending snapshot')
+})
+
+test('no background dispatch or stale theme/locale, but in-flight control and errors are delivered once', async () => {
+  const host = fakeHost(() => {})
+  const env = makeEnv({ host })
+  const seen = []
+  env.w.__kgAppEvents = { theme: t => seen.push(t.mode), locale: l => seen.push(l) }
+  const a = env.bridge.rpc('control', {}, { timeout: 40 }).then(x => seen.push(x))
+  const b = env.bridge.bridge('command', {}, 40).catch(e => seen.push(e.message))
+  env.document.hidden = true
+  env.dispatchDoc('visibilitychange')
+  host.setTheme({ mode: 'dark' })
+  host.setTheme({ mode: 'light' })
+  host.setLocale('en-US')
+  host.setLocale('zh-CN')
+  host.reply(host.received[0], 'done')
+  host.replyError(host.received[1], 'denied')
+  const c = env.bridge.fetch('/api/state')
+  await wait(75)
+  assert.equal(host.received.length, 2)
+  assert.deepEqual(seen, [])
+  assert.equal(env.document.documentElement.dataset.theme, undefined)
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  await Promise.all([a, b])
+  assert.deepEqual(seen.sort(), ['denied', 'done', 'light', 'zh'])
+  host.reply(host.received[2], { body: '{}' })
+  assert.equal((await c).status, 200)
+})
+
+test('icons share a flight, retain only a bounded hot set and release successful promises', async () => {
+  const host = fakeHost((m, h) => h.reply(m, 'data:image/png,' + 'a'.repeat(90000)))
+  const b = makeEnv({ host }).bridge
+  const [x, y] = await Promise.all([b.iconUrl('first'), b.iconUrl('first')])
+  assert.equal(x, y)
+  assert.equal(host.received.length, 1)
+  for (let i = 0; i < 35; ++i) await b.iconUrl('icon-' + i)
+  await b.iconUrl('icon-34')
+  assert.equal(host.received.length, 36)
+  await b.iconUrl('first')
+  assert.equal(host.received.length, 37, 'the first large data URL is not retained forever')
+})
+
+test('the sender waits for replies below the host outstanding cap, without losing controls', async () => {
+  let release = false
+  const host = fakeHost((m, h) => { if (release) h.reply(m, m.params.i) })
+  const b = makeEnv({ host }).bridge
+  const calls = Array.from({ length: 105 }, (_, i) => b.rpc('control', { i }))
+  await wait(2150)
+  assert.ok(host.received.length > 0 && host.received.length < 100)
+  assert.equal(host.received.length + b.stats().queued, calls.length)
+  release = true
+  for (const m of host.received.slice()) host.reply(m, m.params.i)
+  assert.deepEqual(await Promise.all(calls), Array.from({ length: calls.length }, (_, i) => i))
+  assert.equal(b.stats().queued, 0)
+})
+
+test('oversized JSON is refused before it can stop the page', async () => {
+  const host = fakeHost((m, h) => h.reply(m, {}))
+  const b = makeEnv({ host }).bridge
+  await assert.rejects(b.rpc('http.request', { body: '汉'.repeat(360000) }), /1 MB/)
+  assert.equal(host.received.length, 0)
 })

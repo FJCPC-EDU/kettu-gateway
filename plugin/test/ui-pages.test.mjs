@@ -1,6 +1,6 @@
 // Seven-page smoke and performance-gate tests for the built single-file UI
-// (plugin/sh.kettu/ui/index.html), driven in jsdom with the in-page mock
-// host (recorded golden /api responses, no network).
+// (plugin/sh.kettu/ui/index.html), driven in jsdom through an injected
+// KettuPage fixture (recorded /api responses, no network).
 //
 // Gates covered here:
 //   - the three groups and seven pages render, with the upstream content;
@@ -16,6 +16,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JSDOM, VirtualConsole } from 'jsdom'
+import { fixture, offlineHost } from '../../scripts/ui-perf-fixture.mjs'
+
+const golden = fixture()
+const host = offlineHost(golden)
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pageFile = path.resolve(here, '../sh.kettu/ui/index.html')
@@ -35,7 +39,7 @@ let d
 const errors = []
 
 function installPolyfills(window) {
-  window.__kgTraceDelay = 60
+  window.kettu = host
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return [] } }
@@ -168,7 +172,14 @@ test('shell: three nav groups, seven pages, no removed pages, zero errors', () =
   assert.equal(d.querySelector('#kgBootError')?.textContent || '', '')
   assert.equal(d.querySelector('#status')?.textContent || '', '')
   assert.equal(errors.length, 0, errors.join('\n'))
-  assert.equal(w.__kgBridge.isMock, true)
+  assert.ok(!('__KG_GOLDEN' in w))
+  assert.equal(w.kettu, host)
+  assert.equal(host.calls.filter(k => k === '/api/state').length, 1)
+  assert.equal(host.calls.filter(k => k === '/api/providers').length, 1)
+  for (const path of ['/api/groups', '/api/gateway/trace', '/api/usage/quotas/history', '/api/usage/checkins/off', '/api/agents/cli', '/api/agents/install', '/api/davsync', '/api/privacy-model', '/api/autobackup']) {
+    assert.ok(!host.calls.includes(path), 'eager off-page read: ' + path)
+  }
+  assert.equal(countRows('#kgGatewaySettings #portList .row, #kgMaskSettings #redactList .row'), 0, 'do not build hidden settings rows')
   assert.ok(w.__kgBridge.stats().dropped === 0)
   // Mock traffic stayed within the bridge's cap: no drops, nothing queued.
   assert.equal(w.__kgBridge.stats().queued, 0)
@@ -216,6 +227,19 @@ test('embedded settings: Gateway network and Masking privacy blocks', () => {
   assert.equal(d.querySelector('#view-settings').hidden, true)
 })
 
+test('a second navigation cancels a cold mount before any routing poll', async () => {
+  const start = host.calls.length
+  const route = w.show('routing')
+  assert.equal(d.getElementById('view-routing').hidden, false)
+  assert.ok(d.querySelector('#view-routing [role=progressbar]'))
+  assert.equal(await w.show('providers'), true)
+  assert.equal(await route, false)
+  await wait(150)
+  assert.equal(d.querySelector('#view-routing [role=progressbar]'), null)
+  assert.ok(!host.calls.slice(start).includes('/api/gateway/trace'))
+  assert.equal(d.getElementById('view-providers').hidden, false)
+})
+
 test('each of the seven pages renders its upstream content', async () => {
   const checks = {
     providers: () => {
@@ -253,6 +277,14 @@ test('each of the seven pages renders its upstream content', async () => {
     const btn = d.querySelector(`#nav [data-view="${v}"]`)
     btn.click()
     await waitFor(() => d.querySelector('#view-' + v).hidden === false && checks[v](), 'page ' + v)
+    if (v === 'gateway') {
+      await waitFor(() => ['portList', 'lanList', 'corsList', 'netMoreList'].every(id => d.getElementById(id).childElementCount), 'active gateway controls')
+    }
+    if (v === 'masking') {
+      await waitFor(() => ['findList', 'redactList', 'maskActList', 'shareList', 'maskTryList'].every(id => d.getElementById(id).childElementCount), 'active masking controls')
+      assert.ok(d.querySelector('#kgMaskSettings #privacyMore #skillCheckRow button'), 'advanced plugin and skill checks')
+      assert.ok(d.querySelector('#kgMaskSettings #maskMasterRow button'), 'masking switch')
+    }
     // Exactly one page is visible, and the nav marks it.
     const visible = VIEWS.filter((id) => !d.querySelector('#view-' + id).hidden)
     assert.deepEqual(visible, [v])
@@ -372,17 +404,114 @@ test('hidden document: 0 DOM writes; deferred host events flush once visible', a
 
   // Back in sight: the pending state event runs once, Providers redraws,
   // and no other page is touched.
+  const before = host.calls.length
   Object.defineProperty(d, 'hidden', { configurable: true, get: () => false })
   d.dispatchEvent(new w.Event('visibilitychange'))
   await wait(1200)
   await wait(30)
   assert.ok(watch.counts.providers > 0, 'deferred state event should redraw the visible Providers page')
+  for (const path of ['/api/state', '/api/providers']) assert.equal(host.calls.slice(before).filter(k => k === path).length, 1, 'one resume refresh: ' + path)
   for (const v of WATCH_IDS.filter((x) => x !== 'providers')) {
     assert.equal(watch.counts[v], 0, `flush wrote hidden ${v}: ${JSON.stringify(watch.targets[v])}`)
   }
   watch.stop()
   assert.equal(d.querySelector('#status')?.textContent || '', '')
   assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('a superseded state read cannot repaint on return or start a second provider load', async () => {
+  const post = host.postMessage
+  let held
+  host.postMessage = msg => {
+    if (!held && msg.params.path === '/api/state') held = msg
+    else post(msg)
+  }
+  try {
+    host.listeners.message({ type: 'event', event: 'state' })
+    await waitFor(() => held, 'outstanding state snapshot')
+    const before = host.calls.length
+    const seenTitles = []
+    const title = new w.MutationObserver(records => {
+      for (const r of records) for (const n of r.addedNodes) seenTitles.push(n.textContent)
+    })
+    title.observe(d.querySelector('title'), { childList: true, subtree: true })
+    Object.defineProperty(d, 'hidden', { configurable: true, value: true })
+    d.dispatchEvent(new w.Event('visibilitychange'))
+    const stale = { ...golden.state, settings: { ...golden.state.settings, name: 'obsolete-ui-snapshot' } }
+    host.listeners.message({ type: 'rpc.result', reqId: held.reqId, ok: true, result: { status: 200, body: JSON.stringify(stale) } })
+    for (let i = 0; i < 20; i++) host.listeners.message({ type: 'event', event: 'state', data: { i } })
+    await wait(160)
+    assert.equal(host.calls.length, before)
+    assert.deepEqual(seenTitles, [])
+    Object.defineProperty(d, 'hidden', { configurable: true, value: false })
+    d.dispatchEvent(new w.Event('visibilitychange'))
+    w.dispatchEvent(new w.Event('focus'))
+    await waitFor(() => host.calls.slice(before).includes('/api/providers'), 'latest snapshot applied')
+    await wait(180)
+    title.disconnect()
+    assert.ok(!seenTitles.some(s => s.includes('obsolete-ui-snapshot')))
+    for (const path of ['/api/state', '/api/providers']) assert.equal(host.calls.slice(before).filter(k => k === path).length, 1)
+  } finally { host.postMessage = post }
+})
+
+test('a usage burst reads the active overview once, not a new quota check for every event', async () => {
+  await w.show('usage')
+  await waitFor(() => d.querySelector('#stats .kpi:not(.loading-kpi)'), 'usage totals')
+  await wait(250)
+  const start = host.calls.length
+  for (let i = 0; i < 12; ++i) {
+    host.listeners.message({ type: 'event', event: 'usage', data: { i } })
+    await wait(18)
+  }
+  await waitFor(() => host.calls.slice(start).includes('/api/usage'), 'coalesced overview update')
+  await wait(180)
+  const reads = host.calls.slice(start).filter(k => k === '/api/usage' || k.startsWith('/api/usage/quotas'))
+  assert.deepEqual(reads, ['/api/usage'])
+  await w.show('providers')
+})
+
+test('Gateway model search keeps matching rows, selection and IME composition', async () => {
+  await w.show('gateway')
+  const q = d.getElementById('findModel')
+  await waitFor(() => q && !q.hidden && countRows('#gwModels .row.model') >= 5, 'model search')
+  await wait(250)
+  const row = [...d.querySelectorAll('#gwModels .row.model')].find(r => /Ollama/i.test(r.textContent))
+  assert.ok(row)
+  const all = countRows('#gwModels .row.model')
+  q.focus()
+  q.dispatchEvent(new w.CompositionEvent('compositionstart'))
+  q.value = '拼'
+  q.dispatchEvent(new w.InputEvent('input', { bubbles: true, isComposing: true }))
+  await wait(60)
+  assert.equal(countRows('#gwModels .row.model'), all)
+  q.value = 'ollama'
+  q.dispatchEvent(new w.CompositionEvent('compositionend'))
+  await waitFor(() => countRows('#gwModels .row.model') < all, 'committed filter')
+  assert.ok(row.isConnected)
+  assert.equal(q, d.activeElement)
+  assert.equal(q.value, 'ollama')
+  q.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  assert.equal(countRows('#gwModels .row.model'), all)
+  await w.show('providers')
+})
+
+test('the batched privacy observer still masks newly inserted text and changed tooltips', async () => {
+  const was = w.hideAccounts.on()
+  const card = d.createElement('div')
+  const row = d.createElement('span')
+  const example = 'offline-test' + '@example.invalid'
+  try {
+    w.hideAccounts.set(true)
+    d.getElementById('view-providers').append(card)
+    card.append(row)
+    row.title = example
+    row.textContent = example
+    await waitFor(() => row.querySelector('.pii') && row.title !== example, 'masked label and tooltip')
+    assert.ok(!row.textContent.includes(example))
+    w.hideAccounts.set(false)
+    assert.equal(row.title, example)
+    assert.equal(row.textContent, example)
+  } finally { card.remove(); w.hideAccounts.set(was) }
 })
 
 test('provider editor opens from a row and closes without leaving errors', async () => {
@@ -398,4 +527,115 @@ test('provider editor opens from a row and closes without leaving errors', async
   await waitFor(() => d.querySelector('#modal').hidden === true, 'modal close')
   assert.equal(d.querySelector('#status')?.textContent || '', '')
   assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('long Add catalog: bounded rows, IME, matched pair, selection and community handoff', async () => {
+  const data = fixture(1200, 200)
+  data.providers.presets.push({ kind: 'vendor', name: '国内版专属', id: 'demo-1199-cn', chat: 'https://cn.invalid/v1' })
+  golden.providers.presets = data.providers.presets
+  golden['plugins-listings'] = data['plugins-listings']
+  await w.load(true)
+  const row = d.querySelector('#providers .row.provider')
+  d.getElementById('addProvider').click()
+  const q = d.querySelector('.add-tools .find')
+  const tiles = d.querySelector('#addSheet .tiles')
+  assert.ok(q?.isConnected, 'the input is ready before laying out the catalog')
+  assert.equal(d.querySelector('#providers .row.provider'), row, 'opening Add must not rebuild the added list')
+  const input = (value, composing = false) => {
+    q.value = value
+    q.dispatchEvent(new w.InputEvent('input', { bubbles: true, isComposing: composing }))
+  }
+  const pick = () => tiles.querySelector('[data-pick="中文模型供应商 0"]')
+  await waitFor(pick, 'first window of presets')
+  const first = pick()
+  assert.ok(first)
+  assert.ok(countRows('.tile', tiles) < 250, 'window the long list')
+  const page = d.querySelector('#view-providers')
+  function wheel(y) {
+    page.dispatchEvent(new w.WheelEvent('wheel', { deltaY: y - page.scrollTop, bubbles: true }))
+    page.scrollTop = y
+    page.dispatchEvent(new w.Event('scroll'))
+  }
+  wheel(2100)
+  await waitFor(() => first.dataset.pick !== '中文模型供应商 0', 'rebind scrolled slot')
+  assert.ok(first.isConnected, 'a plain slot survives a long wheel scroll')
+  assert.equal(first.querySelector('.n').textContent, first.dataset.pick)
+  assert.ok(first.title.includes('vendor-' + first.dataset.pick.split(' ').at(-1) + '.invalid'))
+  wheel(0)
+  await waitFor(() => pick() === first, 'scroll back to first option')
+  q.focus()
+  q.dispatchEvent(new w.CompositionEvent('compositionstart'))
+  input('zhong', true)
+  await wait(70)
+  assert.equal(pick(), first, 'no redraw or filtering inside a composition')
+  q.value = '中文'
+  q.dispatchEvent(new w.CompositionEvent('compositionend'))
+  input('中文模型')
+  await wait(80)
+  assert.equal(pick(), first, 'unchanged results retain their nodes')
+  input('国内版专属')
+  await waitFor(() => countRows('.tile', tiles) === 1, 'China preset matched')
+  assert.equal(tiles.querySelector('.tile').dataset.pick, '中文模型供应商 1199')
+  assert.match(tiles.querySelector('.tile').title, /cn\.invalid/)
+  assert.equal(d.activeElement, q)
+  q.setSelectionRange(1, 3)
+  d.dispatchEvent(new w.Event('visibilitychange'))
+  await wait(200)
+  assert.equal(d.querySelector('.add-tools .find'), q)
+  assert.equal(q.value, '国内版专属')
+  assert.deepEqual([q.selectionStart, q.selectionEnd], [1, 3])
+  input('中文模型插件 199')
+  await waitFor(() => tiles.querySelector('.none button:last-child'), 'no vendor: find a plugin')
+  tiles.querySelector('.none button:last-child').click()
+  await waitFor(() => textOf('plugins').includes('中文模型插件 199'), 'find plugin from the Add sheet')
+  const pluginQ = d.querySelector('.pm-find input')
+  assert.equal(pluginQ.value, '中文模型插件 199')
+  const before = host.calls.length
+  pluginQ.dispatchEvent(new w.CompositionEvent('compositionstart'))
+  pluginQ.value = 'zhong'
+  pluginQ.dispatchEvent(new w.InputEvent('input', { bubbles: true, isComposing: true }))
+  await wait(450)
+  assert.ok(!host.calls.slice(before).includes('/api/plugins/search'), 'do not send incomplete IME text')
+  pluginQ.value = '中文模型插件 187'
+  pluginQ.dispatchEvent(new w.CompositionEvent('compositionend'))
+  pluginQ.dispatchEvent(new w.InputEvent('input', { bubbles: true }))
+  await waitFor(() => textOf('plugins').includes('中文模型插件 187'), 'committed plugin lookup')
+  assert.equal(d.querySelector('.pm-find input'), pluginQ)
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('a background console waits for visibility then boots the saved groups view without a routing trace', async () => {
+  const data = fixture()
+  data.uiState['magpie.lastView'] = 'groups'
+  const hiddenHost = offlineHost(data)
+  const other = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+    beforeParse(win) {
+      installPolyfills(win)
+      win.kettu = hiddenHost
+      Object.defineProperty(win.document, 'hidden', { configurable: true, value: true })
+    } })
+  try {
+    const doc = other.window.document
+    await wait(80)
+    assert.deepEqual(hiddenHost.calls, [])
+    assert.equal(doc.querySelectorAll('.row.provider').length, 0)
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false })
+    doc.dispatchEvent(new other.window.Event('visibilitychange'))
+    await waitFor(() => doc.querySelectorAll('#view-groups .rt-group').length >= 3, 'groups on visibility')
+    assert.equal(doc.getElementById('view-groups').hidden, false)
+    assert.equal(doc.querySelectorAll('#view-providers .row.provider').length, 0)
+    assert.equal(hiddenHost.calls.filter(k => k === 'uiState.get').length, 1)
+    assert.ok(!hiddenHost.calls.includes('/api/gateway/trace'))
+  } finally { other.window.close() }
+})
+
+test('production view without Kettu reports an error and never boots a fake gateway', async () => {
+  const bare = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
+    beforeParse(win) { installPolyfills(win); delete win.kettu } })
+  try {
+    await waitFor(() => bare.window.document.querySelector('#kgBootError[role="alert"]'), 'missing bridge alert', 1000)
+    assert.match(bare.window.document.querySelector('#kgBootError').textContent, /window\.kettu/)
+    assert.equal(bare.window.document.querySelectorAll('.row.provider').length, 0)
+    assert.equal(bare.window.__kgBridge.stats().sentTotal, 0)
+  } finally { bare.window.close() }
 })

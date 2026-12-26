@@ -28,6 +28,19 @@ function walk(dir) {
   return out
 }
 
+test('the default gateway-home sidebar slot opens this console, not a page-only view', () => {
+  const dir = path.join(repo, 'plugin')
+  const { slots, views } = JSON.parse(fs.readFileSync(path.join(dir, 'plugin.json'), 'utf8')).extensions['sh.kettu']
+  const slot = slots.find(s => s.id === 'gateway-home')
+  assert.equal(slot.slot, 'sidebar.page')
+  assert.equal(slot.view, 'console')
+  assert.equal(slot.of, undefined, 'must not be an opt-in alternative')
+  const view = views.find(v => v.id === slot.view)
+  assert.equal(view.page, undefined)
+  assert.equal(view.kind, 'custom')
+  assert.equal(path.resolve(dir, view.entry), htmlPath)
+})
+
 test('built UI size gate: all files in plugin/sh.kettu/ui total <= 5,000,000 bytes', () => {
   const files = walk(uiDir)
   assert.deepEqual(files.map((f) => path.relative(uiDir, f).replace(/\\/g, '/')), ['index.html'], 'single self-contained index.html')
@@ -70,6 +83,8 @@ test('single self-contained page: no network resources, iframe, eval, XHR or Web
     ['sendBeacon', /\bsendBeacon\b/],
     ['navigator.serviceWorker', /\bserviceWorker\b/],
     ['modulepreload', /modulepreload/],
+    ['permissive Trusted Types default policy', /\.createPolicy\(["']default["']/],
+    ['URL mutation', /\blocation\.(?:hash|pathname|search)\s*=(?!=)|\bhistory\.(?:go|back|forward)\s*\(/],
     ['wails runtime import', /\/wails\/runtime\.js/],
     ['location.href = SPONSOR_MAIL', /location\.href\s*=\s*SPONSOR_MAIL/],
   ]) {
@@ -78,13 +93,15 @@ test('single self-contained page: no network resources, iframe, eval, XHR or Web
   // A string literal "WebSocket" exists only as a translated setting label.
   assert.equal(/\bnew\s+WebSocket\b/.test(js), false)
 
-  // The bridge / runtime shims are part of the bundle.
+  // Only the production transport belongs in the view. The test host lives outside the package.
+  for (const marker of ['__KG_GOLDEN', '__kgTraceDelay', 'mockCalls', 'mock: unknown', 'syncedMock', '中文模型供应商 1199']) {
+    assert.equal(js.includes(marker), false, 'fixture leaked into the view: ' + marker)
+  }
   for (const marker of [
-    '__KG_GOLDEN',
     '__kgBridge',
     '__kgApp',
     '__kgRelocate',
-    'trustedTypes',
+    'kgBootError',
     'http.request',
     'http.chunk',
     'uiState.get',
@@ -177,6 +194,7 @@ test('port source declares commit, nav, limit and build option flags', async () 
   assert.deepEqual(cfg.RUNTIME_FILES, {
     guard: 'ui/runtime/guard.js',
     bridge: 'ui/runtime/bridge.js',
+    perf: 'ui/runtime/perf.js',
     relocate: 'ui/runtime/relocate.js',
     boot: 'ui/runtime/boot.js',
     appHelpers: 'ui/runtime/app-helpers.js',
@@ -227,6 +245,7 @@ test('runtime and adaptation sources are present alongside the build script', ()
     'ui/port.config.mjs',
     'ui/runtime/guard.js',
     'ui/runtime/bridge.js',
+    'ui/runtime/perf.js',
     'ui/runtime/relocate.js',
     'ui/runtime/boot.js',
     'ui/runtime/app-helpers.js',
