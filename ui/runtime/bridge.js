@@ -341,6 +341,17 @@
     const params = { url, mode: mode === 'copy' ? 'copy' : 'open' }
     return rpc('kettu.openExternal', params, { timeout: 15000 }).catch(() => bridgeSend('openExternal', params))
   }
+  // A sandboxed Kettu page has no clipboard permission; the plugin host
+  // writes the real system clipboard. Copy accepts any text, schemes and all.
+  function copyText(text) {
+    const url = String(text == null ? '' : text)
+    if (!url) return Promise.resolve(false)
+    const params = { url, mode: 'copy' }
+    return rpc('kettu.openExternal', params, { timeout: 15000 })
+      .catch(() => bridgeSend('openExternal', params))
+      .then(res => !!(res && res.copied !== false))
+      .catch(() => false)
+  }
 
   // -------------------------------------------------------------------- HTTP
   function makeResponse(status, headers, bodyText) {
@@ -471,11 +482,11 @@
         await openExternal(body?.url, 'open')
         return makeResponse(200, { 'content-type': 'application/json' }, 'null')
       }
-      let ok = false
-      if (typeof body?.text === 'string' && W.navigator?.clipboard?.writeText) {
-        try { await W.navigator.clipboard.writeText(body.text); ok = true } catch { /* unavailable */ }
-      }
-      return makeResponse(200, { 'content-type': 'application/json' }, JSON.stringify({ ok }))
+      // Same answers as the gateway's /api/copy: 204 when the clipboard took
+      // it, 501 otherwise, so the upstream copy() fallback can say so.
+      if (typeof body?.text !== 'string' || !body.text) return makeResponse(400, { 'content-type': 'application/json' }, JSON.stringify({ error: 'text is required' }))
+      const ok = await copyText(body.text)
+      return ok ? makeResponse(204, {}, '') : makeResponse(501, {}, '')
     }
     try {
       const r = await httpRequest(req, { method, body: init.body, headers: headersToObject(init.headers), signal: init.signal })

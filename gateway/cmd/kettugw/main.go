@@ -90,7 +90,14 @@ func run() int {
 	gui.Version = Version
 
 	gw := gateway.New()
-	handler := gui.Handler(kettubridge.Windows{}, gw)
+	win := kettubridge.Windows{}
+	handler := gui.Handler(win, gw)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	runner := newGatewayRunner(ctx, win, gw)
+	handler = gatewayRestartHandler(handler, runner)
 
 	bridge, err := kettubridge.New(kettubridge.Options{
 		DataDir: dataDir,
@@ -100,11 +107,9 @@ func run() int {
 	})
 	if err != nil {
 		log.Printf("[kettugw] bridge init failed: %v", err)
+		runner.Stop(15 * time.Second)
 		return 1
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Keep Magpie's model catalog and usage reads warm in the background, as
 	// the desktop app does at start-up (without the desktop window).
@@ -122,23 +127,9 @@ func run() int {
 	}()
 	go usage.ReadAhead()
 
-	gwCtx, gwCancel := context.WithCancel(ctx)
-	gwDone := make(chan struct{})
-	go func() {
-		defer close(gwDone)
-		if err := gw.ListenAndServe(gwCtx); err != nil {
-			// A bind error leaves the control plane alive, as the old gateway
-			// did: the UI can still read state and change the port.
-			log.Printf("[kettugw] gateway: %v", err)
-		}
-	}()
-
 	serveErr := bridge.Serve(ctx, os.Stdin, os.Stdout)
 	stop()
-	gwCancel()
-	select {
-	case <-gwDone:
-	case <-time.After(8 * time.Second):
+	if !runner.Stop(15 * time.Second) {
 		log.Printf("[kettugw] gateway shutdown timed out")
 	}
 	if serveErr != nil && !errors.Is(serveErr, context.Canceled) {

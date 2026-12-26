@@ -30,7 +30,7 @@ const VIEWS = ['providers', 'routing', 'groups', 'gateway', 'usage', 'masking', 
 const WATCH_IDS = ['agents', 'settings', 'sessions', 'library', 'artifacts', 'gallery', 'skydive', ...VIEWS]
 const EMBED = {
   gateway: ['portList', 'lanList', 'allowList', 'mtlsList', 'httpsList', 'corsList', 'netMore'],
-  masking: ['maskMasterList', 'findList', 'redactList', 'maskActList', 'maskTryList', 'shareList', 'privacyMore'],
+  masking: ['maskMasterList', 'findList', 'redactList', 'maskActList', 'maskTryList', 'shareList', 'discoveryList', 'signInOpenList', 'privacyMore'],
 }
 
 let dom
@@ -227,6 +227,15 @@ test('embedded settings: Gateway network and Masking privacy blocks', () => {
   assert.equal(d.querySelector('#view-settings').hidden, true)
 })
 
+test('sandboxed page copy uses the plugin host clipboard, not navigator.clipboard', async () => {
+  const before = host.calls.length
+  const res = await w.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: 'copied text' }) })
+  assert.equal(res.status, 204)
+  assert.ok(host.calls.slice(before).includes('kettu.openExternal'), 'copy goes through kettu.openExternal (mode copy)')
+  const empty = await w.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: '' }) })
+  assert.equal(empty.status, 400)
+})
+
 test('a second navigation cancels a cold mount before any routing poll', async () => {
   const start = host.calls.length
   const route = w.show('routing')
@@ -248,7 +257,7 @@ test('each of the seven pages renders its upstream content', async () => {
     },
     routing: () => {
       const t = textOf('routing')
-      return t.includes('等待请求') && t.includes('路由') && t.includes('128') && t.includes('改道')
+      return t.includes('等待请求') && t.includes('路由') && t.includes('128') && t.includes('改道') && d.querySelector('#rtToSet').hidden === true
     },
     groups: () => {
       const t = textOf('groups')
@@ -261,7 +270,7 @@ test('each of the seven pages renders its upstream content', async () => {
     },
     usage: () => {
       const t = textOf('usage')
-      return t.includes('概览') && t.includes('请求') && t.includes('今天') && t.includes('$27.36') && t.includes('Claude')
+      return t.includes('概览') && t.includes('请求') && t.includes('今天') && t.includes('$27.36') && t.includes('Claude') && d.querySelector('#usageToSet').hidden === true
     },
     masking: () => {
       const t = textOf('masking')
@@ -281,9 +290,13 @@ test('each of the seven pages renders its upstream content', async () => {
       await waitFor(() => ['portList', 'lanList', 'corsList', 'netMoreList'].every(id => d.getElementById(id).childElementCount), 'active gateway controls')
     }
     if (v === 'masking') {
-      await waitFor(() => ['findList', 'redactList', 'maskActList', 'shareList', 'maskTryList'].every(id => d.getElementById(id).childElementCount), 'active masking controls')
+      await waitFor(() => ['findList', 'redactList', 'maskActList', 'shareList', 'maskTryList', 'discoveryList', 'signInOpenList'].every(id => d.getElementById(id).childElementCount), 'active masking controls')
       assert.ok(d.querySelector('#kgMaskSettings #privacyMore #skillCheckRow button'), 'advanced plugin and skill checks')
       assert.ok(d.querySelector('#kgMaskSettings #maskMasterRow button'), 'masking switch')
+      // The Providers page's notices and sign-in sheet link to these rows.
+      assert.ok(d.querySelector('#kgMaskSettings #discoveryList .row'), 'subscription accounts row embedded')
+      assert.ok(d.querySelector('#kgMaskSettings #signInOpenRow'), 'sign-in pages row embedded')
+      assert.ok(d.querySelector('#kgMaskSettings #hideRequestTextRow'), 'show request content row embedded')
     }
     // Exactly one page is visible, and the nav marks it.
     const visible = VIEWS.filter((id) => !d.querySelector('#view-' + id).hidden)
@@ -522,8 +535,20 @@ test('provider editor opens from a row and closes without leaving errors', async
   await waitFor(() => d.querySelector('#modal') && !d.querySelector('#modal').hidden && countRows('#modal input, #modal textarea, #modal select') > 5, 'provider editor modal')
   const title = (d.querySelector('#modal .dialog .ehead b, #modal .dialog h2')?.textContent || '').trim()
   assert.match(title, /Claude/)
-  // Escape closes the dialog.
-  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  // "Change in Settings" points at Settings › General, which is not part of
+  // the seven-page console; it must stay hidden rather than dead. It lives
+  // in the Model settings sheet inside the editor.
+  const modelSettings = [...d.querySelectorAll('#modal button')].find((b) => /Model settings|模型设置/.test(b.textContent))
+  assert.ok(modelSettings, 'upstream Model settings button exists in the editor')
+  modelSettings.click()
+  await waitFor(() => [...d.querySelectorAll('#modal button')].some((b) => /Change in Settings|在设置中修改/.test(b.textContent)), 'model settings sheet')
+  const change = [...d.querySelectorAll('#modal button')].find((b) => /Change in Settings|在设置中修改/.test(b.textContent))
+  assert.equal(change.hidden, true)
+  // Escape closes the Model settings sheet first, then the editor.
+  for (let i = 0; i < 2 && d.querySelector('#modal').hidden !== true; i++) {
+    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await wait(250)
+  }
   await waitFor(() => d.querySelector('#modal').hidden === true, 'modal close')
   assert.equal(d.querySelector('#status')?.textContent || '', '')
   assert.equal(errors.length, 0, errors.join('\n'))

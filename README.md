@@ -7,7 +7,7 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.6-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.6"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.7-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.7"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
@@ -245,15 +245,26 @@ print(resp.choices[0].message.content)
 
 ## 面板与设置
 
-**管理面板五个标签页**
+左侧边栏入口与会话侧边面板打开的是同一个**七页单文件控制台**（`plugin/sh.kettu/ui/index.html`，由 `ui/` 源码与 `upstream/magpie` 前端资源经 `scripts/ui-port.mjs` 生成，≤ 5,000,000 B）。Tier 1 页面只通过 `window.kettu` 与 Tier 2 通信，Tier 2 再经 JSON-RPC 转发到同进程内嵌的 Magpie GUI API 与 Go 网关。
 
-| 标签页 | 内容 |
+| 页面 | 主要能力 |
 | --- | --- |
-| 概览与接入 | 运行状态、请求数 / 错误数 / Token / 平均延迟统计、监听与局域网热切换、接入地址、Kettu 供应商同步、客户端环境变量示例 |
-| 上游与订阅 | API Key 上游增删改与测活、拉取模型、自定义抓取图标、从 Kettu 供应商导入草稿、订阅 OAuth 登录、本机 CLI 凭证扫描导入、账号池管理 |
-| 路由组与规则 | 新建 / 编辑路由组、成员与权重、5 种策略、会话粘性与冷却时间、条件规则、成员健康与冷却状态 |
-| 网关密钥 | 创建 / 启停 / 撤销密钥，配置允许模型、RPM 与每日 Token 限额，查看今日已用与最近使用时间 |
-| 日志与统计 | 最近 200 条实时路由日志（级别 / 类型 / 关键字筛选）、按模型 / 上游 / 密钥的用量明细 |
+| 供应商 Providers | 添加 / 编辑 / 移除 / 启停供应商，自定义 OpenAI/Anthropic/Gemini/System One 地址与密钥，拉取/测试模型、图标、高级路由项，从其他应用（Claude Code、Codex、Alma、OpenCode、CC Switch）导入草稿，按预设添加订阅或 API 厂商 |
+| 路由 Routing | 实时路由决策、请求追踪、路由组入口、账号打码、路由展开深度 |
+| 路由组 Groups | 新建 / 编辑路由组、成员与权重、策略选择、自动成组与模板、导入、智能创建、路由组市场（usemagpie.ai） |
+| 网关 Gateway | 状态与聊天页/重启网关、接入地址复制、端口切换、局域网共享、允许来源网页（CORS）、实例名称、隧道接入、本机访问也需密钥、不带供应商的模型 ID、模型与接入示例 |
+| 用量 Usage | 概览 / 请求 / 会话 / 上下文页签、时间范围、刷新周期、请求详情与请求存档下载、导出 CSV、年度回顾、清除用量 |
+| 脱敏 Masking | 打开 / 关闭脱敏、按请求/按值列表、脱敏词与永不打码词（导入/导出/复制/添加）、自定义脱敏规则、试一试、脱敏开关与本地模型、订阅账号与登录页设置 |
+| 插件 Plugins | 内置插件开关、发现（社区插件目录、npm/GitHub/本机路径安装、国内镜像）、已安装 |
+
+**Kettu 自定义页（沙箱）适配要点（0.2.7）**
+
+- Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词导出、请求存档下载、用量 CSV 导出、分享图片保存**改由网关写入系统「下载」目录，分享图片复制由网关写入剪贴板。
+- Tier 2 对 `ui.message` 立即返回、按 `reqId` 异步回包：Kettu 宿主会串行投递同一页面的消息并等待监听器 Promise，慢的网关 API（插件目录、市场、GitHub 检查）不再阻塞脱敏页加载和后续按钮点击。
+- 未迁移进七页控制台的 Settings 子页链接被隐藏而不是留在页面上失效：Routing 的「设置 ›」（原 Settings › Models）、Usage 的「设置 ›」（原 Settings › Allowances）、供应商编辑器的「在设置中修改」（原 Settings › General）、内置插件列表中指向 Models/Observability 的设置链接。Gateway 的「设置 › 网络与共享」与 Masking 的「设置 › 隐私与安全」仍直达页内嵌设置块（隐私块同时承接「订阅账号」与「登录页」行，供供应商页提示和登录弹窗跳转）。
+- 插件页的「选择本机文件夹」按钮被隐藏：Kettu 桥接的 `ChooseFolder` 无法打开原生选择器；仍可在安装输入框直接填写本机文件夹路径、npm 包名或 `github:owner/repo`。
+- 网关页「重启网关」由 `gateway/cmd/kettugw` 的 runner 停止并重新启动进程内网关，重启后仍由当前进程提供服务（不会出现「由另一个网关提供」或按钮消失）。
+- 聊天页、局域网共享、允许来源网页、端口切换、实例名称、脱敏与用量导出等均对接网关真实 API；社区插件「安装」会下载 Bun 并运行第三方插件代码，自动化测试未执行真实安装，但调用链与错误提示为上游真实实现。
 
 **插件设置**（Kettu「插件设置 → Kettu 网关」）
 
@@ -273,7 +284,7 @@ print(resp.choices[0].message.content)
 | `providers.register` | 把本机网关注册 / 更新为 Kettu 模型服务商 |
 | `network.custom` | 允许把 `providers.register` 的目标指向用户配置的本机网关地址 |
 | `system.open` | 在浏览器中打开 OAuth 授权页面 |
-| `system.clipboard` | 复制回环密钥、接入地址与 `kettu://provider/import` 链接 |
+| `system.clipboard` | 复制回环密钥、接入地址、`kettu://provider/import` 链接与页面复制按钮 |
 
 ## 目录结构
 
@@ -314,11 +325,14 @@ kettu-gateway/
 # 安装插件测试依赖（链接 packages/plugin-api）
 npm.cmd --prefix plugin ci
 
-# 运行插件测试（Tier 2 沙箱 + Tier 1 增量渲染回归，共 20 项）
-npm.cmd --prefix plugin test
+# 运行插件测试（Tier 2 沙箱 + Tier 1 jsdom 渲染 + 真实网关集成测试；共 90+ 项）
+node --test plugin/test/*.test.mjs
 
-# 运行 Go 网关测试
-cd gateway && "$LOCALAPPDATA/Programs/Go/bin/go.exe" test ./...
+# 运行 Go 网关测试（含 kettubridge）
+cd gateway && "$LOCALAPPDATA/Programs/Go/bin/go.exe" test -tags nogui ./...
+
+# 重建单文件控制台（≤ 5,000,000 B）
+node scripts/ui-port.mjs upstream/magpie
 
 # 只打包 Tier 2 脚本：plugin/src/* → plugin/sh.kettu/main.js（≤ 256 KiB）
 node plugin/src/build.mjs

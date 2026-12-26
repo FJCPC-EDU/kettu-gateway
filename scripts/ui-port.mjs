@@ -308,6 +308,16 @@ function patchAppJs(src) {
   if (!out.includes(raAnchor)) throw new Error('app.js renderAgents patch anchor missing')
   out = out.replace(raAnchor, 'function renderAgents() {\n  if ($("#view-agents").hidden) return; // Kettu: Agents page removed; hidden page gets no DOM writes\n  stateWhileFetching();')
 
+  // Kettu embeds only the Network (Gateway) and Privacy (Masking) settings;
+  // links to settings tabs and rows that are not part of the seven-page
+  // console are removed rather than left pointing at nothing.
+  const whereAnchor = '    where.hidden = gatewayMode; // Settings has no such row then'
+  if (!out.includes(whereAnchor)) throw new Error('app.js provider Change in Settings patch anchor missing')
+  out = out.replace(whereAnchor, '    where.hidden = true; // Kettu: Settings › General is not part of the console')
+  const featAnchor = 'if (tab && (f.on || !$(row)?.closest("[data-feature]"))) to.push('
+  if (!out.includes(featAnchor)) throw new Error('app.js featGo settings link patch anchor missing')
+  out = out.replace(featAnchor, 'if (tab && (tab === "network" || tab === "privacy") && (f.on || !$(row)?.closest("[data-feature]"))) to.push(')
+
   // Never draw the Providers page while another page is shown: remember it
   // is behind and show("providers") renders it on entry. (The function also
   // has a local `const view = $("#view-providers")`, so ask the DOM node
@@ -716,6 +726,8 @@ function patchModule(rel, src) {
     src = patchUI(rel, src, [
       ['hub.append(logo, el("b", "", "magpie"),', 'hub.append(logo, __kgLabel("Kettu Gateway", "b"),'],
       ['sHead.append(el("span", "label", t("Settings")));', 'sHead.append(__kgLabel("Settings", "span", "label"));'],
+      // Settings › Models is not embedded in Kettu; drop the dead link.
+      ['if (toSet) toSet.onclick = (e) => openSettingsAt(e, "models", "#routeList .row");', 'if (toSet) toSet.hidden = true; // Kettu: Settings › Models is not embedded'],
     ])
   }
   if (rel === 'context.js') {
@@ -735,6 +747,64 @@ function patchModule(rel, src) {
       if (!src.includes(anchor)) throw new Error(`importapps.js logo patch anchor missing: ${anchor}`)
       src = src.replace(anchor, replacement)
     }
+  }
+  if (rel === 'plugins/redact/settings.js') {
+    // Kettu pages are sandboxed (no downloads): Export writes the list into
+    // Downloads through the gateway, as the desktop app does.
+    const a = `  if (web) {
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([text + "\\n"], { type: "text/plain;charset=utf-8" }));
+    a.download = name + ".txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+    return;
+  }`
+    if (!src.includes(a)) throw new Error('redact/settings.js saveWords patch anchor missing')
+    src = src.replace(a, '  // Kettu: the gateway saves the list to Downloads; the sandboxed page cannot download.')
+  }
+  if (rel === 'plugins/usage/page.js') {
+    // Settings › Allowances is not embedded in Kettu; drop its dead link.
+    const toSet = '  if (toSet) toSet.onclick = (e) => openSettingsAt(e, "usage", "#quotaLeftRow");'
+    if (!src.includes(toSet)) throw new Error('usage/page.js #usageToSet patch anchor missing')
+    src = src.replace(toSet, '  if (toSet) toSet.hidden = true; // Kettu: Settings › Allowances is not embedded')
+    // Own-request detail links point at Settings › Models rows, which are
+    // not part of the console; keep the request kind name, drop the link.
+    const own = '  return a ? { name, where: [t("Settings"), t("Models"), ...a.slice(2).map((w) => t(w))], go: (e) => openSettingsAt(e, a[0], a[1]) } : { name, where: [] };'
+    if (!src.includes(own)) throw new Error('usage/page.js ownAsk patch anchor missing')
+    src = src.replace(own, '  return a ? { name, where: [] } : { name, where: [] }; // Kettu: Settings › Models is not embedded')
+    // Kettu pages are sandboxed (no downloads): the archive file and the
+    // request CSV are written into Downloads by the gateway's export routes.
+    const dl = `  if (web) {
+    const a = el("a");
+    a.href = "api/archive/file?" + q;
+    a.download = "";
+    a.click();
+    return;
+  }`
+    if (!src.includes(dl)) throw new Error('usage/page.js downloadArchive patch anchor missing')
+    src = src.replace(dl, '  // Kettu: the gateway writes the archived file to Downloads.')
+    const csv = `    if (web) {
+      const a = el("a");
+      a.href = "api/usage/requests.csv?" + ledParams();
+      a.download = "";
+      a.click();
+      return;
+    }`
+    if (!src.includes(csv)) throw new Error('usage/page.js ledExport patch anchor missing')
+    src = src.replace(csv, '    // Kettu: the gateway writes the CSV to Downloads.')
+  }
+  if (rel === 'plugins/routing/sharecard.js') {
+    // Kettu pages are sandboxed: share images go through the gateway's
+    // /api/image (save to Downloads, or copy the PNG to the clipboard).
+    const hand = `    if (web) {
+      await import("../../pageshare.js");
+      return pageShare("", save, { png, name });
+    }`
+    if (!src.includes(hand)) throw new Error('routing/sharecard.js hand patch anchor missing')
+    src = src.replace(hand, '    // Kettu: the gateway copies or saves the PNG.')
+    const auto = '    if (!web || (navigator.clipboard?.write && window.ClipboardItem)) doCopy();'
+    if (!src.includes(auto)) throw new Error('routing/sharecard.js auto-copy patch anchor missing')
+    src = src.replace(auto, '    doCopy(); // Kettu: the gateway copies the PNG; the page clipboard is sandboxed')
   }
   if (rel === 'plugins/usage/page.js') {
     // renderUsageEvery() rewrites #usageReload.title (and the Refresh-every

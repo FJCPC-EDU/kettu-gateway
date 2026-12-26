@@ -299,7 +299,13 @@ function init(kettuApi) {
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
     var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
-    return Promise.resolve()
+    // Kettu's custom-view host (PluginFrames.say) delivers a page's messages
+    // strictly one at a time and waits for this listener's returned promise
+    // before it passes the next one. Never return the RPC promise here: the
+    // page matches replies by reqId, so answer asynchronously through
+    // ui.postMessage and let the next click through at once. One slow gateway
+    // API call must not stall every later button of the console.
+    Promise.resolve()
       .then(function () {
         if (!method) {
           throw utils.makeRpcError(-32600, utils.t(locale, 'Missing RPC method', '缺少 RPC 方法名'))
@@ -322,6 +328,7 @@ function init(kettuApi) {
           error: utils.normalizeError(err, -32000),
         })
       })
+    return undefined
   })
 
   kettuApi.on('view.data', function (req) {

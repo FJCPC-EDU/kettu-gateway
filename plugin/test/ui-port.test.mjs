@@ -116,6 +116,19 @@ test('single self-contained page: no network resources, iframe, eval, XHR or Web
   }
 })
 
+test('sandboxed page has no browser downloads: copy, exports and share images use host/gateway', () => {
+  // A Kettu custom page runs in sandbox="allow-scripts": <a download>, Blob
+  // downloads, window.open and navigator.clipboard are blocked. The build
+  // must route those actions through the plugin host or the gateway.
+  assert.doesNotMatch(html, /\ba\.download\s*=/, 'no anchor download assignments remain')
+  assert.doesNotMatch(html, /pageshare\.js/, 'no browser share module import remains')
+  assert.doesNotMatch(html, /api\/archive\/file|usage\/requests\.csv/, 'no direct browser file URLs remain')
+  for (const route of ['masking/words/export', 'archive/export', 'usage/requests/export', 'image']) {
+    assert.ok(html.includes(route), `gateway export route ${route} is referenced`)
+  }
+  assert.match(html, /\.pm-browse\{display:none/, 'native folder picker button is hidden (bridge cannot open one)')
+})
+
 test('navigation guard: location calls neutralised, history pure no-op, guard before core scripts', () => {
   const open = html.indexOf('<script>')
   const close = html.lastIndexOf('</script>')

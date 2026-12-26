@@ -1022,3 +1022,8 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
   #view-plugins .pm-list .pm-row { flex-wrap: wrap; }
   #view-plugins .pm-list .pm-row .who { flex: 1 1 60%; }
 }
+
+/* Kettu's bridge has no native folder picker (ChooseFolder answers
+ * cancelled); hide the picker button. The field still accepts a typed
+ * folder path, npm package or GitHub repo. */
+.kg-port .pm-browse { display: none !important; }

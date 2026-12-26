@@ -100,6 +100,8 @@ function __kgEmbed() {
     renderRedact(s, prefsBase)
     __kgDep('skillcheckpref.js')
     renderSkillCheck(s, prefsBase)
+    __kgDep('accountdiscovery.js')
+    if (typeof window.renderDiscovery === 'function') window.renderDiscovery(s, prefsBase)
   } else return
   __kgDrawn.set(view, locale)
 }

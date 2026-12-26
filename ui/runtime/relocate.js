@@ -123,8 +123,10 @@
     var host = q('#view-masking')
     if (!page || !host) return
     var start = q('#maskMasterList')
-    var disc = q('#discoveryList')
-    var moved = sliceRange(page, start, disc && disc.previousElementSibling, q('#privacyMore'))
+    // Include the subscription-account and sign-in-page rows too: the
+    // Providers page links to both from its notices and sign-in sheet.
+    var end = q('#sessionReadsList')?.previousElementSibling || q('#discoveryList')?.previousElementSibling
+    var moved = sliceRange(page, start, end, q('#privacyMore'))
     if (!moved || !moved.length) return
     var sec = makeSection('kgMaskSettings', 'Masking settings')
     for (var i = 0; i < moved.length; i++) sec.appendChild(moved[i])

@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.6')
-  assert.equal(pkg.version, '0.2.6')
+  assert.equal(manifest.version, '0.2.7')
+  assert.equal(pkg.version, '0.2.7')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -672,6 +672,61 @@ test('http.request uses the longer HTTP timeout instead of the 45 s control time
   assert.equal(reply.message.ok, false)
   assert.equal(reply.message.error.code, -32000)
   assert.match(reply.message.error.message, /timeout/i)
+})
+
+test('ui.message answers at once and a slow RPC never blocks later page messages', async () => {
+  let releaseSlow
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve })
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': async (params) => {
+        if (params.path === '/api/plugins/github') {
+          await slowGate
+          return { status: 200, headers: {}, body: '{"slow":true}' }
+        }
+        return { status: 200, headers: {}, body: '{"fast":true}' }
+      },
+    }),
+  })
+  const slowEmit = harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'en',
+    frame: 'frame-slow',
+    message: { type: 'rpc', reqId: 'p-slow', method: 'http.request', params: { method: 'GET', path: '/api/plugins/github' } },
+  })
+  // Kettu's PluginFrames.say() serializes a page's ui.message calls and
+  // awaits the listener's returned promise before delivering the next one
+  // (up to 115 s each). The listener must hand back at once instead.
+  const returned = await Promise.race([
+    slowEmit.then(() => 'returned'),
+    new Promise((resolve) => setTimeout(() => resolve('blocked'), 50)),
+  ])
+  assert.equal(returned, 'returned', 'ui.message must not return the RPC promise')
+  await flushMicrotasks()
+  assert.equal(harness.posted.find((p) => p.message?.reqId === 'p-slow'), undefined, 'slow RPC is still pending')
+  // The next click (masking load, a settings save, ...) is served while the
+  // slow gateway call is still out.
+  await harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'en',
+    frame: 'frame-slow',
+    message: { type: 'rpc', reqId: 'p-fast', method: 'http.request', params: { method: 'GET', path: '/api/masking/summary' } },
+  })
+  await flushMicrotasks()
+  const fast = harness.posted.find((p) => p.message?.reqId === 'p-fast')
+  assert.ok(fast, 'later message must be answered while the slow RPC is pending')
+  assert.equal(fast.message.ok, true)
+  assert.equal(JSON.parse(fast.message.result.body).fast, true)
+  assert.equal(harness.posted.find((p) => p.message?.reqId === 'p-slow'), undefined, 'slow RPC reply waits for its own result')
+  releaseSlow()
+  await flushMicrotasks()
+  const slow = harness.posted.find((p) => p.message?.reqId === 'p-slow')
+  assert.ok(slow, 'slow RPC still answers through reqId when it resolves')
+  assert.equal(slow.message.ok, true)
+  assert.equal(JSON.parse(slow.message.result.body).slow, true)
 })
 
 test('native.exited rejects pending RPCs, marks stopped, badges, refreshes views and emits state', async () => {

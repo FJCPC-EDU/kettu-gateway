@@ -445,10 +445,29 @@ test('external links use kettu.openExternal (window.open neutralised, api/open b
   assert.deepEqual(plain(fb), { opened: true })
   assert.ok(host.received.some((m) => m.type === 'bridge' && m.method === 'openExternal' && m.params.url === 'https://example.com/fallback'))
 
-  // /api/copy uses the clipboard and answers {ok:true}.
+  // /api/copy goes through the plugin host's system clipboard (the sandboxed
+  // Kettu page has no clipboard permission), answered like the gateway's
+  // route: 204 when it took the text, 501 when it did not.
   const cr = await env.bridge.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: 'hello' }) })
-  assert.deepEqual(plain(await cr.json()), { ok: true })
-  assert.equal(copied, 'hello')
+  assert.equal(cr.status, 204)
+  const copyMsg = host.received.filter((m) => m.method === 'kettu.openExternal' && m.params.mode === 'copy').at(-1)
+  assert.deepEqual(plain(copyMsg.params), { url: 'hello', mode: 'copy' })
+  assert.equal(copied, null, 'page clipboard is never relied on')
+  // Copy text is not a URL: dangerous schemes are copied as plain text.
+  const jsCopy = await env.bridge.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: 'javascript:alert(1)' }) })
+  assert.equal(jsCopy.status, 204)
+  assert.equal(host.received.filter((m) => m.method === 'kettu.openExternal' && m.params.mode === 'copy').at(-1).params.url, 'javascript:alert(1)')
+  // Host refusal falls through as 501 so upstream copy() shows the text.
+  const failHost = fakeHost((msg, h) => {
+    if (msg.method === 'kettu.openExternal') { h.replyError(msg, 'no clipboard'); return }
+    h.replyError(msg, 'no clipboard')
+  })
+  const envFail = makeEnv({ host: failHost })
+  const failed = await envFail.bridge.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: 'nope' }) })
+  assert.equal(failed.status, 501)
+  // Empty text is rejected, not silently reported as copied.
+  const empty = await env.bridge.fetch('/api/copy', { method: 'POST', body: JSON.stringify({ text: '' }) })
+  assert.equal(empty.status, 400)
 })
 
 test('host events: coalesced, <=10/s, deferred while document.hidden, flushed on visible', async () => {

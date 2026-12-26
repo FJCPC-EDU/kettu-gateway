@@ -88,11 +88,20 @@ node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --no-minify
     `WeakSet` 永久跳过，避免每次状态刷新把动态标题清空或写回旧时间。
   - `plugins/usage/page.js`：`renderUsageEvery()` 在 `#view-usage` 隐藏时直接
     返回（读取完成晚于离开页面时不再写隐藏页；重新打开时 `open()` 会重绘）。
+  - `plugins/redact/settings.js`：`saveWords` 去掉 web Blob 下载，改用网关
+    `POST /api/masking/words/export` 写入用户 Downloads。
+  - `plugins/usage/page.js`：`downloadArchive` 与 `#ledExport` 去掉浏览器直链
+    下载，改用网关 `archive/export`、`usage/requests/export` 导出到 Downloads；
+    隐藏指向不存在设置页的 `#usageToSet`。
+  - `plugins/routing/client.js`：隐藏 `#rtToSet`（Settings › Models 已不存在）。
+  - `plugins/routing/sharecard.js`：`hand()` 去掉 `pageshare.js` 分支，保存走
+    网关 `POST /api/image` 写 Downloads、复制走宿主剪贴板。
 - **app.js 补丁**（`patchAppJs`）：图标改走 `__kgSetIcon` / `__kgMaskSpan`；
   `paintTheme` 在 `system` 时跟随 `window.__kgThemeMode`；去掉
   `modulepreload`；`show()` 先过 `__kgRedirectView`；`openSettingsAt` 打开
-  Gateway/Masking；移除 `location.href = SPONSOR_MAIL` 分支；以及隐藏页面
-  写入防护：
+  Gateway/Masking；移除 `location.href = SPONSOR_MAIL` 分支；隐藏已不存在的
+  Settings › Models / OTel 等深链（`featGo` 只保留 `network` / `privacy`）；
+  供应商编辑器「Change in Settings」按钮隐藏；以及隐藏页面写入防护：
   - `renderProviders` / `renderProvidersLoading`：`#view-providers` 隐藏时
     跳过（注意函数内有同名局部 `const view = $("#view-providers")`，防护
     直接查 DOM 节点）。
@@ -148,8 +157,9 @@ window.kettu = {
 
 ### `http.request` / `http.chunk`
 
-页面的 `fetch('/api/...')` 被 `bridge.js` 接管，`/api/copy`、`/api/open`、
-`/api/page-away` 本地处理，其余转为：
+页面的 `fetch('/api/...')` 被 `bridge.js` 接管，`/api/open`、`/api/page-away`
+本地处理；`/api/copy` 经 `kettu.openExternal`（`mode:'copy'`）写入宿主剪贴板
+（Kettu 沙箱无页面剪贴板权限），成功返回 204、失败 501。其余转为：
 
 ```json
 { "type":"rpc", "method":"http.request",
@@ -300,6 +310,7 @@ node --test test/ui-port.test.mjs     # 静态门禁：体积、单文件、无 
 node --test test/ui-bridge.test.mjs   # bridge 运行时（纯 vm + 假宿主，无需 jsdom；含 history 纯 no-op）
 node --test test/ui-guard.test.mjs    # guard.js 单元测试：Location 中和、a[href] 捕获拦截、控件不拦截
 node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、内嵌设置、隐藏写入、切页、URL 不变
+node --test test/ui-live.test.mjs     # 真实网关集成：临时数据目录启动网关，经 http.request 验证脱敏/供应商/组/用量导出/重启
 ```
 
 - **`ui-port.test.mjs`**：`plugin/sh.kettu/ui/**` 只有 `index.html` 且
@@ -368,11 +379,12 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
      之前（含 `#netMore`）的全部节点，按原顺序搬到 `#view-gateway` 的
      `#gwOwn`/`#gwOwnHead` 之后；保留原 id/class（`#portList`、`#lanList`、
      `#allowList`、`#mtlsList`、`#httpsList`、`#corsList`、`#netMore` 等）。
-   - Masking：从 `#setPage-privacy` 切出 `#maskMasterList` 起、
-     `#discoveryList` 前一项之前（含 `#privacyMore`）的全部节点，搬到
-     `#view-masking` 的 `#maskOne` 之后；保留原 id/class
-     （`#maskMasterList`、`#findList`、`#redactList`、`#maskActList`、
-     `#maskTryList`、`#shareList`、`#privacyMore` 等）。
+   - Masking：从 `#setPage-privacy` 切出 `#maskMasterList` 起、到
+     `#signInOpenList`（含 `#shareList`、`#discoveryList`、`#signInOpenList`、
+     `#privacyMore`）的全部节点，搬到 `#view-masking` 的 `#maskOne` 之后；
+     保留原 id/class（`#maskMasterList`、`#findList`、`#redactList`、
+     `#maskActList`、`#maskTryList` 等）。内嵌脱敏页时额外调用
+     `renderSkillCheck` 与 `renderDiscovery`，让订阅账号/登录页行显示真实控件。
    - 未搬走的设置内容仍在隐藏的 `#view-settings` 中，由上游原函数按 id
      继续更新（与搬走的节点仍共享上游 `renderSettings` 逻辑）。
 5. **图标**：上游 `<img src="icons/...">` / `api/icons/...` 与蒙版
