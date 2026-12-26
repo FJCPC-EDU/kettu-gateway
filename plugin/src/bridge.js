@@ -8,6 +8,10 @@ var ICON_TIMEOUT_MS = 15000
 var MAX_ICON_DATA_URL = 512 * 1024
 var MAX_ICON_CACHE = 64
 var MAX_ICON_CACHE_BYTES = 4 * 1024 * 1024
+// Tier 3 (0.3.0): the native folder picker and save/open dialogs may stay
+// open for minutes; the Go bridge caps a dialog at five minutes and answers
+// canceled when the caller's context goes away.
+var NATIVE_DIALOG_TIMEOUT_MS = 310000
 
 var MIME_BY_EXT = {
   svg: 'image/svg+xml',
@@ -388,6 +392,19 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
     return fetchIconByPath(path, locale)
   }
 
+  // Tier 3 native calls (0.3.0): forwarded to the Go bridge. Dialog calls
+  // (chooseFolder / saveDialog / openDialog) can wait for the user; their
+  // timeout is five minutes plus slack (the Go side caps the dialog at five
+  // minutes and answers canceled when the caller goes away).
+  function nativeDialog(name, params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call('bridge.' + name, p, reqId, NATIVE_DIALOG_TIMEOUT_MS)
+  }
+  function nativeControl(method, params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call(method, p, reqId)
+  }
+
   return {
     requestHttp: requestHttp,
     requestChunk: requestChunk,
@@ -397,6 +414,8 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
     uiStateSet: uiStateSet,
     migration: migration,
     icon: icon,
+    nativeDialog: nativeDialog,
+    nativeControl: nativeControl,
   }
 }
 
@@ -407,4 +426,5 @@ module.exports = {
   iconPathForName: iconPathForName,
   ICON_TIMEOUT_MS: ICON_TIMEOUT_MS,
   MAX_ICON_DATA_URL: MAX_ICON_DATA_URL,
+  NATIVE_DIALOG_TIMEOUT_MS: NATIVE_DIALOG_TIMEOUT_MS,
 }

@@ -7,7 +7,7 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.8-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.8"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.0-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.0"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
@@ -30,7 +30,7 @@
 Kettu 网关是一个运行在本机的 **多上游 AI 模型路由与协议转换网关**：它把 API Key 供应商和订阅账号（GitHub Copilot、ChatGPT / Codex、Google Gemini、Claude Code）统一接进一个 Go 单进程网关，对外暴露 Anthropic、OpenAI Chat、OpenAI Responses 与 Google Gemini 四种协议端点，并通过 Kettu 插件的一键同步能力直接注册为 Kettu 模型服务商——本机和局域网设备都可以用同一个 `/v1` 地址访问。
 
 - **一个面板管全部**：左侧边栏「Kettu 网关」入口（`sidebar.page`）与会话侧栏面板共享同一个管理台，覆盖概览接入、上游与订阅、路由组与规则、网关密钥、实时日志五块。
-- **零外部依赖**：Go 网关只用标准库，单个 Windows x64 精简二进制约 **8.6 MB**，空闲 Working Set **≈ 10 MB**；Tier 2 脚本在 QuickJS Wasm 沙箱内运行，不读文件、不调用 Shell。
+- **零外部依赖**：Go 网关只用标准库，单个 Windows x64 精简二进制约 **8.6 MB**，空闲 Working Set **≈ 10 MB**；Tier 2 脚本在 QuickJS Wasm 沙箱内运行，不读文件、不调用 Shell；Tier 3 原生宿主通过 Go 网关 stdio JSON-RPC 提供沙箱拿不到的能力（真实局域网 IP、原生文件夹/文件对话框与另存为）。
 - **数据留在本机**：配置与密钥只写入插件数据目录，日志与统计全程脱敏，不包含凭证与上游响应正文。
 
 ## 目录
@@ -138,7 +138,7 @@ flowchart LR
 ```bash
 # 需要 Node.js >= 22 与 Go 1.27+
 node scripts/build.mjs          # 打包 Tier 2 main.js，并构建当前平台的 Go 网关二进制
-# 跨平台构建时传入 --all（当前 manifest 仅声明 win32-x64）
+# 跨平台构建时传入 --all（构建 plugin.json native.programs 声明的全部平台：win32-x64、linux-x64/arm64、darwin-x64/arm64）
 ```
 
 然后在 Kettu 中安装插件：打开「市场 → 已安装 → 从文件夹安装」，选择本仓库的 `plugin/` 目录；也可以把 `plugin/` 目录复制到 Kettu 的插件目录后重启。安装后 Kettu 会自动启动后台网关进程，左侧边栏出现 **Kettu 网关** 入口。
@@ -265,9 +265,27 @@ print(resp.choices[0].message.content)
 - **密钥管理**：Gateway 页常驻显示，直接复用上游 `/api/caller-keys` 密钥库（`caller-keys.json`）：列出内置本机回环默认密钥 `kettu` 与已创建密钥；「新建密钥」填写名称/备注后由网关随机生成 key，明文仅在创建时显示一次（也可在行内点「显示密钥」按需查看），复制通过现有 `/api/copy` → Kettu 宿主剪贴板；支持行内重命名、启停、轮换与移除/吊销，新密钥可用于 `/v1` 鉴权，重启后列表保留。
 - **本地模型查找**：`kettugw` 启动时把旧配置中未显式开启的 `redactModel` 默认写为关闭（`redactModelOff`）；用户显式开启或关闭的值保留。掩码页的「用本地模型查找」初始为关闭，点击开启立即 POST `/api/privacy-model {do:"on"}` 触发真实下载流程。
 - **布局整理**：Gateway 顶部重复的「局域网共享」卡片移除，只保留页内嵌设置中的唯一开关；内嵌设置里空的允许列表 / mTLS / HTTPS 列表不再显示 2px 空边框线（原「3 条线」）；Usage › 概览的额度卡片按等高行排列（同一行等高、等宽，非挤压式瀑布流，窄屏自动减列），Usage › 上下文「为你调优」与「经网关」卡片按网格等高对齐。
-- 插件页的「选择本机文件夹」按钮被隐藏：Kettu 桥接的 `ChooseFolder` 无法打开原生选择器；仍可在安装输入框直接填写本机文件夹路径、npm 包名或 `github:owner/repo`。
 - 网关页「重启网关」由 `gateway/cmd/kettugw` 的 runner 停止并重新启动进程内网关，重启后仍由当前进程提供服务（不会出现「由另一个网关提供」或按钮消失）。
 - 聊天页、局域网共享、允许来源网页、端口切换、实例名称、脱敏与用量导出等均对接网关真实 API；社区插件「安装」会下载 Bun 并运行第三方插件代码，自动化测试未执行真实安装，但调用链与错误提示为上游真实实现。
+
+**Tier 3 原生宿主补齐（0.3.0）**
+
+原生 Go 网关二进制 `kettu-gateway-win32-x64.exe`（`native` 权限 + `plugin.json` `native` 块，`start: "demand"`、`headless: true`、`source` 为仓库地址）在原来的网关后端之外新增一组 `bridge.*` 方法，通过同一条 stdin/stdout JSON-RPC 行协议与 Tier 2 通信，专门补齐 0.2.7/0.2.8 因 Kettu 沙箱而隐藏或妥协的功能。所有原生对话框只由用户的点击触发，用户可随时取消，且只写入用户在原生「另存为」里选中的路径。
+
+| 原生方法 | 能力 | 补回/改进的旧妥协 | 安全边界 |
+| --- | --- | --- | --- |
+| `bridge.capabilities` | 报告 `tier:3`、平台与可用对话框（`powershell`/`osascript`/`zenity`/`kdialog`） | 页面按能力显示原生按钮，不再假设宿主一定有 | 只读、无参数 |
+| `bridge.lan` | 本机主机名、上线的非回环网卡（名称 + IPv4）、可用局域网 IPv4 列表（与 Magpie `/api/providers` 同一过滤：私网/共享/静态公网优先，代理 TUN、容器/VM 虚拟网桥排除），带 `http://<ip>:<端口>` 与类型（`local`/`internet`） | Gateway 页新增「本机局域网地址」行：即使局域网共享关闭也显示真实网卡 IP、所属网卡与主机名（旧版 `lanURLs` 只在共享开启时返回，关闭时只看到 127.0.0.1）；`gateway.status` 也带 `network` 字段 | 只读本机网络接口，不探测、不外发 |
+| `bridge.chooseFolder` | 原生文件夹选择对话框，回答 `{path, canceled}` | 插件页 `.pm-browse`「选择本机文件夹」按钮恢复显示并可用（`POST /api/plugins/choose` 也改走同一带上下文的原生选择器）；旧版 `ChooseFolder` 是空操作，只能手填路径 | 只回答用户选中的路径；请求的 `cancel` 帧或 5 分钟超时可关闭对话框；同一时间只允许一个对话框（并发 `-32001`） |
+| `bridge.saveDialog` | 原生「另存为」对话框，回答 `{path, canceled}` | 脱敏词「存为文件」、用量请求 CSV 导出、请求存档下载可用原生另存为；旧版固定写系统 Downloads | 取消则不写；默认文件名/起始目录只经环境变量传给对话框，不拼接脚本 |
+| `bridge.openDialog` | 原生「打开文件」对话框，回答 `{path, canceled}` | 脱敏词「导入 › 选择文件」等文件选择可用原生打开对话框 | 仅返回用户选中的路径 |
+| `bridge.saveFile` | `{path, text\|base64, overwrite}` 写文件，回答 `{ok, path, bytes, overwritten}` | 原生另存为的实际写盘；旧版页面无法下载 | 仅接受绝对文件路径；父目录必须存在（否则 `-32002`）；同名文件默认拒绝覆盖（`-32001`），只有对话框确认后的 `overwrite:true` 才替换；单次 ≤ 24 MiB 文本/二进制 |
+| `bridge.readFile` | `{path, as}` 读文件（UTF-8 文本或 base64） | 原生打开对话框选中的文件内容回传页面（如脱敏词导入、证书导入） | 仅绝对文件路径、≤ 8 MiB，不存在 `-32002`、目录 `-32602` |
+| `bridge.openPath` | 在系统文件管理器中定位已存在的文件/文件夹 | 导出完成后的「在文件夹中显示」 | 路径必须存在；空路径/相对路径 `-32602`、不存在 `-32002` |
+
+Tier 2 转发：`kettu.chooseFolder` / `kettu.saveDialog` / `kettu.openDialog` / `kettu.saveFile` / `kettu.readFile` / `kettu.openPath` / `kettu.lan` / `kettu.capabilities`（以及 `bridge.*`/裸名别名）→ 原生 `bridge.*`；对话框方法单独用 5 分钟 + 余量超时（`NATIVE_DIALOG_TIMEOUT_MS = 310000`），其余走默认 45 s。页面侧 `ui/runtime/bridge.js` 暴露 `__kgBridge.nativeFolder / nativeSavePath / nativeSaveFile / nativeReadFile / nativeOpenFile / nativeReveal / nativeLan / nativeCapabilities`；原生方法不可用（旧网关 `-32601`、宿主无对话框、取消或失败）时，调用方回退到 0.2.8 的旧路径（手填路径、网关写 Downloads），页面布局与 0.2.8 一致。
+
+Tier 2 原生生命周期健壮性（0.3.0）：`native.send` 在程序已退出但 `native.exited` 尚未到达时失败，Tier 2 会重置运行标记并 `native.start` 重试该调用一次；程序被 Kettu 连续 3 次后「保持停止」（`down`）时 `native.start` 被拒绝，调用得到 `-32000` 且不再继续发送。`bridge.saveDialog`/`bridge.chooseFolder` 期间发送 `{"jsonrpc":"2.0","method":"cancel","params":{"id":"<请求 id>"}}` 通知可取消该请求。Win32 后端使用 PowerShell `FolderBrowserDialog`/`SaveFileDialog`/`OpenFileDialog`（`-STA -NonInteractive -WindowStyle Hidden`，标题与路径仅经 `KG_DLG_TITLE`/`KG_DLG_DEFAULT`/`KG_DLG_DIR` 环境变量传入），macOS 用 `osascript`、Linux 用 `zenity`/`kdialog`；对话框程序的字面量在 Go 侧单测覆盖。
 
 **插件设置**（Kettu「插件设置 → Kettu 网关」）
 
@@ -281,7 +299,7 @@ print(resp.choices[0].message.content)
 
 | 权限 | 用途 |
 | --- | --- |
-| `native` | 启动 Go 网关二进制并通过 JSON-RPC stdio 通信 |
+| `native` | 启动 Go 网关二进制并通过 JSON-RPC stdio 通信；Tier 3 原生宿主方法（本机局域网接口、原生文件夹/文件对话框、另存为、读写用户选中的文件） |
 | `background` | 随 Kettu 启动并保持网关状态同步 |
 | `providers.read` | 读取已有 Kettu 模型供应商作为脱敏草稿 |
 | `providers.register` | 把本机网关注册 / 更新为 Kettu 模型服务商 |
@@ -328,7 +346,7 @@ kettu-gateway/
 # 安装插件测试依赖（链接 packages/plugin-api）
 npm.cmd --prefix plugin ci
 
-# 运行插件测试（Tier 2 沙箱 + Tier 1 jsdom 渲染 + 真实网关集成测试；共 90+ 项）
+# 运行插件测试（Tier 2 沙箱 + Tier 1 jsdom 渲染 + 真实网关集成测试；共 100+ 项）
 node --test plugin/test/*.test.mjs
 
 # 运行 Go 网关测试（含 kettubridge）

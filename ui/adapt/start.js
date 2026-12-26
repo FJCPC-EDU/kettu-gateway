@@ -61,6 +61,13 @@ function __kgStart() {
   if (typeof loadSettings === 'function') {
     loadSettings().catch(function () {})
   }
+  // Tier 3 native hooks: real LAN addresses on the Gateway page, native
+  // folder picker on the Plugins page, native export/import helpers.
+  try {
+    __kgNativeStart()
+  } catch (e) {
+    window.console && console.warn('[kettu-gateway] native hooks', e)
+  }
 }
 
 // Keep the original inputs, rows, add-sheet handlers and editor. The

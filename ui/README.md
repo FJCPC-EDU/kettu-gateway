@@ -88,10 +88,18 @@ node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --no-minify
     `WeakSet` 永久跳过，避免每次状态刷新把动态标题清空或写回旧时间。
   - `plugins/usage/page.js`：`renderUsageEvery()` 在 `#view-usage` 隐藏时直接
     返回（读取完成晚于离开页面时不再写隐藏页；重新打开时 `open()` 会重绘）。
-  - `plugins/redact/settings.js`：`saveWords` 去掉 web Blob 下载，改用网关
-    `POST /api/masking/words/export` 写入用户 Downloads。
+  - `plugins/redact/settings.js`：`saveWords` 去掉 web Blob 下载。Tier 3（0.3.0）
+    先弹原生「另存为」对话框（`__kgNativeSaveAs` → `kettu.saveDialog` +
+    `kettu.saveFile`）写到用户选中的路径，取消则不写；宿主没有原生对话框时回退到
+    网关 `POST /api/masking/words/export` 写入用户 Downloads。词表导入的
+    「Choose a file…」同样先走原生打开对话框（`__kgNativeOpenText` →
+    `kettu.openDialog` + `kettu.readFile`），不可用时回退上游隐藏 `<input type=file>`。
   - `plugins/usage/page.js`：`downloadArchive` 与 `#ledExport` 去掉浏览器直链
-    下载，改用网关 `archive/export`、`usage/requests/export` 导出到 Downloads；
+    下载。Tier 3（0.3.0）先弹原生「另存为」（`__kgNativeSavePath`），
+    存档经 `__kgNativeReadArchive`（`GET /api/archive/file` 的原始字节，
+    `nativeFileBase64`）写入选中的路径，CSV 经 `__kgNativeReadCsv`
+    （`GET /api/usage/requests.csv` 文本）写入；取消不写，没有原生对话框时回退
+    网关 `archive/export`、`usage/requests/export` 导出到 Downloads；
     `#usageToSet` 标记直接删除（Settings › Allowances 不存在）。`packUsage`
     改为按行分带（`grid-row` 自动高度、`/ auto / span 1`，`usagePlace` 返回
     列/行带/卡片高度），同一行的额度卡片等高、等宽；`shell.css` 把
@@ -237,6 +245,35 @@ window.kettu = {
 | `http.chunk` | `{transfer, seq}` | 见上 |
 | `kettu.openExternal` | `{url, mode:'open'\|'copy'}` | 任意；页面忽略结果 |
 | `kettu.exportInfo` | `{protocol}` | 经 `__kgBridge.exportInfo(protocol)` 调用方使用 |
+| `kettu.lan` | `{}` | 本机主机名、上线网卡（名称 + IPv4）、可用局域网 IPv4（带 `http://<ip>:<端口>`、`kind`、所属网卡）；Tier 2 转发到原生 `bridge.lan`（0.3.0） |
+| `kettu.capabilities` | `{}` | 原生宿主能力 `{tier:3, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs}`；旧网关 `-32601` |
+| `kettu.chooseFolder` | `{title?, defaultPath?}` | `{path, canceled}`，原生文件夹选择对话框（由用户点击触发，可取消） |
+| `kettu.saveDialog` | `{title?, defaultName?, defaultDir?}` | `{path, canceled}`，原生「另存为」对话框 |
+| `kettu.openDialog` | `{title?, defaultDir?}` | `{path, canceled}`，原生「打开文件」对话框 |
+| `kettu.saveFile` | `{path, text\|base64, overwrite?}` | `{ok, path, bytes, overwritten}`，只写用户在原生对话框里选中的路径 |
+| `kettu.readFile` | `{path, as?}` | `{ok, path, bytes, text?\|base64?}`，读原生打开对话框选中的文件 |
+| `kettu.openPath` | `{path, mode?}` | 在系统文件管理器中定位已存在的文件/文件夹 |
+
+以上 `kettu.*`（以及 `bridge.*`/裸名别名）在 Tier 2 转发为原生 `bridge.*`。原生调用不可用（旧网关 `-32601`、宿主无对话框、用户取消或失败）时，页面回退到 0.2.8 的路径（手填路径、网关导出到 Downloads）；原生对话框超时 5 分钟 + 余量（Tier 2 `NATIVE_DIALOG_TIMEOUT_MS = 310000`）。
+
+### Tier 3 原生宿主（0.3.0）
+
+页面通过 `window.__kgBridge` 上的原生辅助函数调用上述 RPC（均由用户点击触发）：
+
+- `__kgBridge.nativeFolder` / `nativeSavePath` / `nativeOpenFile`：对话框，返回路径、`''`（取消）或 `null`（原生对话框不可用）。
+- `__kgBridge.nativeSaveFile(path, data, overwrite)` / `nativeReadFile(path, as)` / `nativeReveal(path)`。
+- `__kgBridge.nativeLan()`：真实局域网接口列表（Gateway 页「本机局域网地址」行、局域网地址下拉）。
+- `__kgBridge.nativeCapabilities()`：宿主能力。
+- `__kgBridge.nativeFileBase64(path, query)` / `nativeReadCsv(query)`：原生导出读取网关响应原始字节/CSV 文本。
+
+`ui/runtime/app-helpers.js` 在 `__kgApp` 作用域内注入：
+`__kgNativeFolder`、`__kgNativeSavePath`、`__kgNativeSaveAs`、`__kgNativeSaveFile`、
+`__kgNativeOpenFiles`、`__kgNativeOpenText`、`__kgNativeReadArchive`、`__kgNativeReadCsv`；
+并包装 `renderLAN` 在 `#lanList` 上方绘制 `#kgNativeLanRow`（主机名、网卡数、
+每个可用 IPv4 + 所属网卡；共享关闭时也显示），把 `bridge.lan` 的地址并进
+`providers.gateway.lanURLs` / `prefs.lanURLs`，并在 Gateway 页面可见时最多每
+30 秒刷新一次。插件页 `.pm-browse` 在 `shell.css` 中恢复显示（原生网关经
+`POST /api/plugins/choose` 打开系统选择器）。
 
 ### 宿主事件
 
@@ -374,6 +411,18 @@ node --test test/ui-live.test.mjs     # 真实网关集成：临时数据目录�
   `bridge.js` 的 `history.replaceState/pushState` 包装体不调用真实方法；
   `ui-guard.test.mjs` 断言外链走 `openExternal`、`#`/其它 scheme 仅
   `preventDefault`、带自有 `onclick` 的链接不重复打开、控件不被拦截。
+- **Tier 3 原生宿主回归（0.3.0）**：`ui-pages.test.mjs` 用一个支持原生能力的
+  离线夹具（`offlineHost(data, 60, native)` 回答 `kettu.lan` / `chooseFolder` /
+  `saveDialog` / `saveFile` / `readFile`）验证：Gateway 页 `#kgNativeLanRow`
+  列出真实网卡地址（共享关闭时也显示）；插件页 `.pm-browse` 显示且点击后
+  `POST /api/plugins/choose` 返回的文件夹写入安装输入框；脱敏词「存为文件」先问
+  `kettu.saveDialog` 再经 `kettu.saveFile` 写入选中路径、不走网关 Downloads 导出。
+  没有原生能力的离线夹具对 `kettu.*` 回答 `-32601`，页面按 0.2.8 的回退路径
+  工作。`tier2.test.mjs` 覆盖原生方法名转发/别名、5 分钟对话框超时、旧网关
+  `-32601`、`native.send` 失败后重启一次重试、程序被「保持停止」时 `-32000`。
+  `ui-live.test.mjs` 对真实 exe 验证 `bridge.capabilities`、`bridge.lan` 真实
+  IPv4、`bridge.saveFile`/`readFile`/`openPath` 的错误边界，以及
+  `/api/plugins/choose` 打开后经 `cancel` 帧取消返回 `{"dir":""}`。
 
 ## 与上游 DOM 的差异
 

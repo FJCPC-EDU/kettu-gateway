@@ -152,6 +152,15 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 		}
 		path = path[:i]
 	}
+	// Tier 3 (0.3.0): the Plugins page's browse button POSTs
+	// /api/plugins/choose. The vendored route calls Windows.ChooseFolder with
+	// no caller context, so a "cancel" frame could not close the dialog; the
+	// bridge answers it here instead with the request's context and the same
+	// {dir} shape ("" when the user cancels). Other requests go to the
+	// in-process Magpie handler as before.
+	if method == http.MethodPost && path == "/api/plugins/choose" {
+		return b.pluginsChoose(ctx)
+	}
 	if len(p.Query) > 0 && string(p.Query) != "null" {
 		var qv any
 		if err := json.Unmarshal(p.Query, &qv); err != nil {

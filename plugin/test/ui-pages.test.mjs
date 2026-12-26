@@ -1033,3 +1033,97 @@ test('masking: local model lookup starts Off and turning it On triggers the API;
   }
   assert.equal(errors.length, 0, errors.join('\n'))
 })
+
+// Tier 3 (0.3.0): a native-capable bridge (the Go gateway with the new
+// bridge.lan / bridge.chooseFolder / bridge.save* methods) on a fresh page.
+test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugins, native saves and the masking import', async () => {
+  const data = fixture()
+  data.settings.lan = false
+  data.settings.lanURLs = []
+  data.providers.gateway.lan = false
+  data.providers.gateway.lanURLs = []
+  data['privacy-model'] = golden['privacy-model']
+  // The in-process gateway route the Plugins page's browse button posts to
+  // (the Go bridge answers POST /api/plugins/choose with the native picker).
+  data['plugins/choose'] = { dir: 'C:\\plugins\\demo-plugin' }
+  const saved = []
+  const savedPaths = []
+  const lanNet = {
+    hostname: 'kettu-pc', primary: '192.168.1.50', primaryUrl: 'http://192.168.1.50:18425', gatewayPort: 18425, lanEnabled: false,
+    interfaces: [{ name: 'Ethernet', addresses: ['192.168.1.50'] }, { name: 'Tailscale', addresses: ['100.64.0.9'] }],
+    addresses: [
+      { address: '192.168.1.50', url: 'http://192.168.1.50:18425', kind: 'local', interface: 'Ethernet' },
+      { address: '100.64.0.9', url: 'http://100.64.0.9:18425', kind: 'local', interface: 'Tailscale' },
+    ],
+  }
+  const native = {
+    'kettu.lan': () => lanNet,
+    'kettu.capabilities': () => ({ tier: 3, platform: 'win32', folderPicker: true, saveDialog: true, openFileDialog: true, saveFile: true, readFile: true }),
+    'kettu.chooseFolder': (p) => ({ path: p.defaultPath || 'C:\\plugins\\demo-plugin', canceled: false }),
+    'kettu.saveDialog': (p) => ({ path: 'C:\\Users\\me\\Downloads\\' + (p.defaultName || 'out.bin'), canceled: false }),
+    'kettu.saveFile': (p) => { saved.push(p); savedPaths.push(p.path); return { ok: true, path: p.path, bytes: (p.text || p.base64 || '').length, overwritten: false } },
+    'kettu.readFile': (p) => ({ ok: true, path: p.path, text: 'imported-word\n' }),
+    'kettu.openDialog': () => ({ path: 'C:\\in\\list.txt', canceled: false }),
+  }
+  const nhost = offlineHost(data, 60, native)
+  const ndom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+    beforeParse(win) { installPolyfills(win); win.kettu = nhost } })
+  try {
+    const nw = ndom.window, nd = nw.document
+    await waitFor(() => nd.querySelectorAll('#view-providers .row.provider').length >= 5 && nd.querySelector('#kgGatewaySettings'), 'native page boot')
+    await wait(500)
+    // --- Gateway: the native LAN row lists real addresses, even while LAN sharing is off.
+    nd.querySelector('#nav [data-view="gateway"]').click()
+    await waitFor(() => nd.querySelector('#lanList .segs'), 'gateway LAN row')
+    await waitFor(() => nd.querySelector('#kgNativeLanRow .kg-lan-addr'), 'native LAN row')
+    const lanRow = nd.querySelector('#kgNativeLanRow')
+    assert.match(lanRow.textContent, /192\.168\.1\.50/)
+    assert.match(lanRow.textContent, /100\.64\.0\.9/)
+    assert.match(lanRow.textContent, /以太网|Ethernet/)
+    assert.match(lanRow.textContent, /kettu-pc/)
+    assert.equal(lanRow.dataset.addresses, '2')
+    // The live URLs are merged into the gateway settings snapshot so the
+    // embedded LAN list can offer them (when sharing is on they fill the
+    // address picker; here sharing is off, so the stored snapshot keeps the
+    // live list).
+    assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.lan'), 'bridge.lan was called')
+
+    // --- Plugins: the upstream .pm-browse button is shown again and the
+    // native folder picker fills the install field with the returned path.
+    // /api/plugins reports picker:true (the native gateway has a picker).
+    data.plugins.picker = true
+    nd.querySelector('#nav [data-view="plugins"]').click()
+    await waitFor(() => countRows('#view-plugins .lib-tabs button', nd) === 3, 'plugin tabs')
+    nd.querySelectorAll('#view-plugins .lib-tabs button')[1].click()
+    await waitFor(() => nd.querySelector('#view-plugins .pm-manual .pm-browse') && countRows('#view-plugins .pm-card', nd) > 0, 'discovery + native browse button')
+    const browseBtn = nd.querySelector('#view-plugins .pm-browse')
+    assert.ok(!browseBtn.hidden, 'pm-browse present')
+    browseBtn.click()
+    await waitFor(() => nd.querySelector('#view-plugins .pm-minput')?.value === 'C:\\plugins\\demo-plugin', 'picked folder in install field')
+    assert.ok(nhost.requests.some((r) => r.path === '/api/plugins/choose' && r.http === 'POST'), 'browse button posts to /api/plugins/choose')
+
+    // --- Masking: Export › Save as a file now asks the native Save dialog and
+    // writes the words there through bridge.saveFile (not the gateway).
+    nd.querySelector('#nav [data-view="masking"]').click()
+    await waitFor(() => nd.querySelector('#view-masking #redactList .word-export, #view-masking .word-export'), 'masking word export')
+    const exp = nd.querySelector('#view-masking .word-export')
+    assert.ok(exp, 'masking word export button present')
+    exp.click()
+    await waitFor(() => nd.querySelector('.pop.proto-menu .pm-item'), 'export menu')
+    const menuText = nd.querySelector('.pop.proto-menu')?.textContent || ''
+    const saveAs = [...nd.querySelectorAll('.pop.proto-menu .pm-item')].find((b) => /存为文件|Save as a file/.test(b.textContent))
+    assert.ok(saveAs, 'Save as a file item present: ' + menuText.slice(0, 120))
+    const before = nhost.requests.length
+    saveAs.click()
+    await waitFor(() => nhost.nativeCalls.some((c) => c.method === 'kettu.saveFile'), 'native saveFile called')
+    const call = nhost.nativeCalls.find((c) => c.method === 'kettu.saveFile')
+    assert.equal(call.params.path, 'C:\\Users\\me\\Downloads\\magpie-masked-words.txt')
+    assert.ok(typeof call.params.text === 'string' && call.params.text.trim().length > 0, 'word list text written: ' + JSON.stringify(call.params.text))
+    assert.ok(call.params.text.endsWith('\n'), 'one word per line')
+    assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.saveDialog'), 'saveDialog asked first')
+    assert.ok(!nhost.requests.slice(before).some((r) => r.path === '/api/masking/words/export'), 'the gateway Downloads export is not used when the native dialog works')
+  } finally {
+    ndom.window.close()
+  }
+})
+

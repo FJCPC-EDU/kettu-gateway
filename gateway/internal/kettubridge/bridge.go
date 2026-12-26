@@ -22,6 +22,7 @@
 package kettubridge
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -57,6 +58,9 @@ type Options struct {
 	Version string
 	// StartedAt overrides the start time (tests); zero means now.
 	StartedAt time.Time
+	// Dialogs overrides the native folder picker (tests); nil uses
+	// FolderPicker (the process Windows{} host: the system dialog).
+	Dialogs Dialogs
 }
 
 // Bridge holds the bridge state for one kettugw process.
@@ -73,6 +77,12 @@ type Bridge struct {
 	emit      *eventEmitter
 	transfers *transferStore
 	icons     *iconCache
+
+	dialogs    Dialogs
+	revealPath func(string) error
+
+	reqMu      sync.Mutex
+	reqCancels map[string]context.CancelFunc
 
 	uiMu sync.Mutex
 
@@ -108,14 +118,16 @@ func New(opts Options) (*Bridge, error) {
 		started = time.Now()
 	}
 	b := &Bridge{
-		dataDir:   abs,
-		handler:   opts.Handler,
-		gw:        opts.Gateway,
-		version:   version,
-		startedAt: started,
-		emit:      newEventEmitter(),
-		transfers: newTransferStore(),
-		icons:     newIconCache(128),
+		dataDir:    abs,
+		handler:    opts.Handler,
+		gw:         opts.Gateway,
+		version:    version,
+		startedAt:  started,
+		emit:       newEventEmitter(),
+		transfers:  newTransferStore(),
+		icons:      newIconCache(128),
+		dialogs:    opts.Dialogs,
+		reqCancels: map[string]context.CancelFunc{},
 	}
 	return b, nil
 }
@@ -147,6 +159,10 @@ type GatewayState struct {
 	ModelCount   int      `json:"modelCount"`
 	Models       []string `json:"models"`
 	UptimeSec    int64    `json:"uptimeSec"`
+	// Network (0.3.0) is this computer's LAN interfaces and addresses,
+	// regardless of whether LAN sharing is on (LANAddresses/LANUrls are
+	// populated only while sharing is on, as Magpie reports them).
+	Network *LanNetwork `json:"network,omitempty"`
 }
 
 func (b *Bridge) handleGatewayStatus() GatewayState {
@@ -173,6 +189,7 @@ func (b *Bridge) snapshotState() GatewayState {
 	if st.LAN {
 		listenHost = "0.0.0.0"
 	}
+	net := buildLanNetwork()
 	return GatewayState{
 		Running:      b.gw != nil,
 		Version:      b.version,
@@ -186,6 +203,7 @@ func (b *Bridge) snapshotState() GatewayState {
 		ModelCount:   len(models),
 		Models:       models,
 		UptimeSec:    int64(now.Sub(b.startedAt).Seconds()),
+		Network:      &net,
 	}
 }
 

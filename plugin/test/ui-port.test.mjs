@@ -119,14 +119,26 @@ test('single self-contained page: no network resources, iframe, eval, XHR or Web
 test('sandboxed page has no browser downloads: copy, exports and share images use host/gateway', () => {
   // A Kettu custom page runs in sandbox="allow-scripts": <a download>, Blob
   // downloads, window.open and navigator.clipboard are blocked. The build
-  // must route those actions through the plugin host or the gateway.
+  // must route those actions through the plugin host, the native bridge
+  // (Tier 3, 0.3.0) or the gateway.
   assert.doesNotMatch(html, /\ba\.download\s*=/, 'no anchor download assignments remain')
   assert.doesNotMatch(html, /pageshare\.js/, 'no browser share module import remains')
-  assert.doesNotMatch(html, /api\/archive\/file|usage\/requests\.csv/, 'no direct browser file URLs remain')
+  // 0.3.0: the archive file and the usage CSV are fetched through the bridge's
+  // http.request (nativeFileBase64 / nativeReadCsv read the gateway's
+  // archive/file and usage/requests.csv responses) and written by the
+  // native save dialog; no <a download> or location navigation is left.
+  assert.doesNotMatch(html, /location\.href\s*=\s*["']api\/(?:archive|usage)/, 'no direct browser file navigation remains')
   for (const route of ['masking/words/export', 'archive/export', 'usage/requests/export', 'image']) {
     assert.ok(html.includes(route), `gateway export route ${route} is referenced`)
   }
-  assert.match(html, /\.pm-browse\{display:none/, 'native folder picker button is hidden (bridge cannot open one)')
+  // Tier 3 (0.3.0): native bridge capabilities are wired; the folder picker
+  // button is shown again (the native gateway opens the system picker). The
+  // method names are passed as strings to __kgBridge.nativeCall('kettu.'+m).
+  for (const marker of ['chooseFolder', 'saveDialog', 'openDialog', 'saveFile', 'readFile', 'nativeLan', 'nativeCapabilities', 'nativeFolder', 'nativeSavePath', 'api/usage/requests.csv', 'api/archive/file']) {
+    assert.ok(html.includes(marker), 'native bridge marker missing: ' + marker)
+  }
+  assert.doesNotMatch(html, /\.pm-browse\{display:\s*none/, 'native folder picker button is no longer hidden')
+  assert.match(html, /\.kg-port \.pm-browse\{display:inline-flex/, 'native folder picker button shown for the native picker')
 })
 
 test('navigation guard: location calls neutralised, history pure no-op, guard before core scripts', () => {

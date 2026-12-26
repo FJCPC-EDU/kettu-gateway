@@ -1023,10 +1023,25 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
   #view-plugins .pm-list .pm-row .who { flex: 1 1 60%; }
 }
 
-/* Kettu's bridge has no native folder picker (ChooseFolder answers
- * cancelled); hide the picker button. The field still accepts a typed
- * folder path, npm package or GitHub repo. */
-.kg-port .pm-browse { display: none !important; }
+/* Tier 3 (0.3.0): the native gateway opens the system folder picker for the
+ * Plugins page's browse button (POST /api/plugins/choose -> Windows
+ * FolderBrowserDialog / osascript / zenity), so the upstream .pm-browse
+ * button shows again. A host without a picker answers an error the page
+ * reports; the typed path field keeps working. */
+.kg-port .pm-browse { display: inline-flex; }
+.kg-port .pm-browse:hover:not(:disabled) { color: var(--fg); border-color: var(--faint); }
+
+/* Tier 3 (0.3.0): the Gateway page's live local network row (bridge.lan):
+ * host name, interface count, and one chip per usable LAN IPv4 with the
+ * interface it is on. Shown under Gateway settings even while LAN sharing is
+ * off; hidden when the host has no native network data. */
+#kgNativeLanRow { display: flex; align-items: flex-start; gap: 12px; }
+#kgNativeLanRow .val { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 0; }
+#view-gateway .kg-lan-addr { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--pill); font-size: var(--kg-tiny); line-height: 1.6; white-space: nowrap; }
+#view-gateway .kg-lan-addr.is-public { background: var(--amber-soft); }
+#view-gateway .kg-lan-iface { color: var(--muted); }
+.kg-native-toast { position: fixed; right: 14px; bottom: 14px; z-index: 60; max-width: min(360px, 70vw); padding: 8px 12px; border-radius: var(--kg-md, 10px); background: var(--card, #232327); color: var(--fg, #ededf1); border: 1px solid var(--line, #333339); font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .28); }
+.kg-native-toast.err { border-color: var(--red, #f28b82); }
 
 /* Gateway 0.2.8: empty embedded lists (allow list, mTLS, HTTPS) no longer
  * draw a pair of border lines under Local network; the embedded settings

@@ -93,6 +93,13 @@ function makeRpcError(code, message, data) {
   return err
 }
 
+// isRpcLikeError: an error object that already carries a JSON-RPC code, such
+// as one the Kettu host rejected a call with. Host errors are normally plain
+// Error objects, which normalizeError wraps with the fallback code.
+function isRpcLikeError(err) {
+  return !!err && typeof err === 'object' && typeof err.code === 'number' && typeof err.message === 'string'
+}
+
 function normalizeError(err, fallbackCode) {
   if (err && typeof err === 'object' && typeof err.code === 'number' && typeof err.message === 'string') {
     return makeRpcError(err.code, err.message, err.data)
@@ -148,6 +155,7 @@ module.exports = {
   isOwnPluginProvider: isOwnPluginProvider,
   formatStatusLine: formatStatusLine,
   makeRpcError: makeRpcError,
+  isRpcLikeError: isRpcLikeError,
   normalizeError: normalizeError,
   utf8ByteLength: utf8ByteLength,
   isPlainObject: isPlainObject,
@@ -736,6 +744,41 @@ function createRpcClient(kettuApi, options) {
     return startingPromise
   }
 
+  // A native.send that failed because the program stopped running between
+  // our start check and the send: forget the running flag and start it once
+  // more for this call (Kettu's `ended`/`stopped` can call native.start
+  // again; a program kept `down` after three crashes answers with the
+  // keep-down error and the caller still gets a clean -32000).
+  function sendFrame(method, frame, id, limit) {
+    function attempt(retried) {
+      return Promise.resolve()
+        .then(function () {
+          return kettuApi.call('native.send', frame)
+        })
+        .catch(function (err) {
+          if (!retried) {
+            running = false
+            startingPromise = null
+            return ensureStarted().then(function () {
+              return attempt(true)
+            })
+          }
+          throw err
+        })
+    }
+    return attempt(false).catch(function (err) {
+      if (pending[id]) {
+        clearTimeout(pending[id].timer)
+        delete pending[id]
+      }
+      var msg = err && err.message ? String(err.message) : String(err || 'native.send failed')
+      if (!utils.isRpcLikeError(err)) {
+        throw utils.makeRpcError(-32000, 'Native program unavailable: ' + msg, { method: method })
+      }
+      throw utils.normalizeError(err, -32000)
+    })
+  }
+
   function call(method, params, reqId, callTimeoutMs) {
     var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
@@ -786,17 +829,9 @@ function createRpcClient(kettuApi, options) {
           method: method,
         }
 
-        Promise.resolve()
-          .then(function () {
-            return kettuApi.call('native.send', frame)
-          })
-          .catch(function (err) {
-            if (pending[id]) {
-              clearTimeout(pending[id].timer)
-              delete pending[id]
-            }
-            reject(utils.normalizeError(err, -32000))
-          })
+        sendFrame(method, frame, id, limit).catch(function (err) {
+          reject(err)
+        })
       })
     })
   }
@@ -981,6 +1016,10 @@ var ICON_TIMEOUT_MS = 15000
 var MAX_ICON_DATA_URL = 512 * 1024
 var MAX_ICON_CACHE = 64
 var MAX_ICON_CACHE_BYTES = 4 * 1024 * 1024
+// Tier 3 (0.3.0): the native folder picker and save/open dialogs may stay
+// open for minutes; the Go bridge caps a dialog at five minutes and answers
+// canceled when the caller's context goes away.
+var NATIVE_DIALOG_TIMEOUT_MS = 310000
 
 var MIME_BY_EXT = {
   svg: 'image/svg+xml',
@@ -1361,6 +1400,19 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
     return fetchIconByPath(path, locale)
   }
 
+  // Tier 3 native calls (0.3.0): forwarded to the Go bridge. Dialog calls
+  // (chooseFolder / saveDialog / openDialog) can wait for the user; their
+  // timeout is five minutes plus slack (the Go side caps the dialog at five
+  // minutes and answers canceled when the caller goes away).
+  function nativeDialog(name, params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call('bridge.' + name, p, reqId, NATIVE_DIALOG_TIMEOUT_MS)
+  }
+  function nativeControl(method, params, reqId, locale) {
+    var p = ensureParams(params, locale)
+    return rpcClient.call(method, p, reqId)
+  }
+
   return {
     requestHttp: requestHttp,
     requestChunk: requestChunk,
@@ -1370,6 +1422,8 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
     uiStateSet: uiStateSet,
     migration: migration,
     icon: icon,
+    nativeDialog: nativeDialog,
+    nativeControl: nativeControl,
   }
 }
 
@@ -1380,6 +1434,7 @@ module.exports = {
   iconPathForName: iconPathForName,
   ICON_TIMEOUT_MS: ICON_TIMEOUT_MS,
   MAX_ICON_DATA_URL: MAX_ICON_DATA_URL,
+  NATIVE_DIALOG_TIMEOUT_MS: NATIVE_DIALOG_TIMEOUT_MS,
 }
   }
 
@@ -1858,6 +1913,33 @@ var FORWARDED_METHODS = {
   'bridge.migration': 'bridge.migration',
   migration: 'bridge.migration',
   'gateway.status': 'gateway.status',
+  // Tier 3 native host capabilities (0.3.0): forwarded to the Go bridge as
+  // bridge.<name>. The kettu.* names are what the console's runtime calls;
+  // the bridge.* names let a page send a bridge envelope too.
+  'kettu.chooseFolder': 'bridge.chooseFolder',
+  'bridge.chooseFolder': 'bridge.chooseFolder',
+  chooseFolder: 'bridge.chooseFolder',
+  'kettu.saveDialog': 'bridge.saveDialog',
+  'bridge.saveDialog': 'bridge.saveDialog',
+  saveDialog: 'bridge.saveDialog',
+  'kettu.openDialog': 'bridge.openDialog',
+  'bridge.openDialog': 'bridge.openDialog',
+  openDialog: 'bridge.openDialog',
+  'kettu.saveFile': 'bridge.saveFile',
+  'bridge.saveFile': 'bridge.saveFile',
+  saveFile: 'bridge.saveFile',
+  'kettu.readFile': 'bridge.readFile',
+  'bridge.readFile': 'bridge.readFile',
+  readFile: 'bridge.readFile',
+  'kettu.openPath': 'bridge.openPath',
+  'bridge.openPath': 'bridge.openPath',
+  openPath: 'bridge.openPath',
+  'kettu.lan': 'bridge.lan',
+  'bridge.lan': 'bridge.lan',
+  lan: 'bridge.lan',
+  'kettu.capabilities': 'bridge.capabilities',
+  'bridge.capabilities': 'bridge.capabilities',
+  capabilities: 'bridge.capabilities',
 }
 
 var LOCAL_METHODS = {
@@ -2025,6 +2107,21 @@ function init(kettuApi) {
     if (nativeMethod === 'bridge.uiState.set') return bridgeApi.uiStateSet(params, reqId, locale)
     if (nativeMethod === 'bridge.icon') return bridgeApi.icon(params, reqId, locale)
     if (nativeMethod === 'bridge.migration') return bridgeApi.migration(params, reqId, locale)
+    // Tier 3 native calls: the picker and dialogs may stay open for minutes
+    // (the page's own timeout is longer too); everything else uses the
+    // default control-plane timeout. Params must be an object.
+    if (nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+      return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
+    }
+    if (
+      nativeMethod === 'bridge.saveFile' ||
+      nativeMethod === 'bridge.readFile' ||
+      nativeMethod === 'bridge.openPath' ||
+      nativeMethod === 'bridge.lan' ||
+      nativeMethod === 'bridge.capabilities'
+    ) {
+      return bridgeApi.nativeControl(nativeMethod, params, reqId, locale)
+    }
     if (nativeMethod === 'gateway.status') {
       return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
         if (st && typeof st === 'object') {

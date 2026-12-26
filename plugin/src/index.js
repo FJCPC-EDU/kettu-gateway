@@ -40,6 +40,33 @@ var FORWARDED_METHODS = {
   'bridge.migration': 'bridge.migration',
   migration: 'bridge.migration',
   'gateway.status': 'gateway.status',
+  // Tier 3 native host capabilities (0.3.0): forwarded to the Go bridge as
+  // bridge.<name>. The kettu.* names are what the console's runtime calls;
+  // the bridge.* names let a page send a bridge envelope too.
+  'kettu.chooseFolder': 'bridge.chooseFolder',
+  'bridge.chooseFolder': 'bridge.chooseFolder',
+  chooseFolder: 'bridge.chooseFolder',
+  'kettu.saveDialog': 'bridge.saveDialog',
+  'bridge.saveDialog': 'bridge.saveDialog',
+  saveDialog: 'bridge.saveDialog',
+  'kettu.openDialog': 'bridge.openDialog',
+  'bridge.openDialog': 'bridge.openDialog',
+  openDialog: 'bridge.openDialog',
+  'kettu.saveFile': 'bridge.saveFile',
+  'bridge.saveFile': 'bridge.saveFile',
+  saveFile: 'bridge.saveFile',
+  'kettu.readFile': 'bridge.readFile',
+  'bridge.readFile': 'bridge.readFile',
+  readFile: 'bridge.readFile',
+  'kettu.openPath': 'bridge.openPath',
+  'bridge.openPath': 'bridge.openPath',
+  openPath: 'bridge.openPath',
+  'kettu.lan': 'bridge.lan',
+  'bridge.lan': 'bridge.lan',
+  lan: 'bridge.lan',
+  'kettu.capabilities': 'bridge.capabilities',
+  'bridge.capabilities': 'bridge.capabilities',
+  capabilities: 'bridge.capabilities',
 }
 
 var LOCAL_METHODS = {
@@ -207,6 +234,21 @@ function init(kettuApi) {
     if (nativeMethod === 'bridge.uiState.set') return bridgeApi.uiStateSet(params, reqId, locale)
     if (nativeMethod === 'bridge.icon') return bridgeApi.icon(params, reqId, locale)
     if (nativeMethod === 'bridge.migration') return bridgeApi.migration(params, reqId, locale)
+    // Tier 3 native calls: the picker and dialogs may stay open for minutes
+    // (the page's own timeout is longer too); everything else uses the
+    // default control-plane timeout. Params must be an object.
+    if (nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+      return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
+    }
+    if (
+      nativeMethod === 'bridge.saveFile' ||
+      nativeMethod === 'bridge.readFile' ||
+      nativeMethod === 'bridge.openPath' ||
+      nativeMethod === 'bridge.lan' ||
+      nativeMethod === 'bridge.capabilities'
+    ) {
+      return bridgeApi.nativeControl(nativeMethod, params, reqId, locale)
+    }
     if (nativeMethod === 'gateway.status') {
       return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
         if (st && typeof st === 'object') {

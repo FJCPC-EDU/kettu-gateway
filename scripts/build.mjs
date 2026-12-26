@@ -10,8 +10,16 @@ const pluginRoot = path.join(repoRoot, 'plugin')
 const gatewayRoot = path.join(repoRoot, 'gateway')
 const manifestPath = path.join(pluginRoot, 'plugin.json')
 
+// Native program targets (0.3.0 Tier 3): one program per platform/arch pair
+// declared in plugin/plugin.json native.programs. The Go code is portable
+// (Windows PowerShell dialogs, macOS osascript, Linux zenity/kdialog); the
+// default build builds the host target, --all cross-compiles all of them.
 const TARGETS = [
   { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-gateway-win32-x64.exe' },
+  { platform: 'linux', arch: 'x64', goos: 'linux', goarch: 'amd64', filename: 'kettu-gateway-linux-x64' },
+  { platform: 'linux', arch: 'arm64', goos: 'linux', goarch: 'arm64', filename: 'kettu-gateway-linux-arm64' },
+  { platform: 'darwin', arch: 'x64', goos: 'darwin', goarch: 'amd64', filename: 'kettu-gateway-darwin-x64' },
+  { platform: 'darwin', arch: 'arm64', goos: 'darwin', goarch: 'arm64', filename: 'kettu-gateway-darwin-arm64' },
 ]
 
 function resolveGoBinary() {

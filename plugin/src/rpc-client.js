@@ -69,6 +69,41 @@ function createRpcClient(kettuApi, options) {
     return startingPromise
   }
 
+  // A native.send that failed because the program stopped running between
+  // our start check and the send: forget the running flag and start it once
+  // more for this call (Kettu's `ended`/`stopped` can call native.start
+  // again; a program kept `down` after three crashes answers with the
+  // keep-down error and the caller still gets a clean -32000).
+  function sendFrame(method, frame, id, limit) {
+    function attempt(retried) {
+      return Promise.resolve()
+        .then(function () {
+          return kettuApi.call('native.send', frame)
+        })
+        .catch(function (err) {
+          if (!retried) {
+            running = false
+            startingPromise = null
+            return ensureStarted().then(function () {
+              return attempt(true)
+            })
+          }
+          throw err
+        })
+    }
+    return attempt(false).catch(function (err) {
+      if (pending[id]) {
+        clearTimeout(pending[id].timer)
+        delete pending[id]
+      }
+      var msg = err && err.message ? String(err.message) : String(err || 'native.send failed')
+      if (!utils.isRpcLikeError(err)) {
+        throw utils.makeRpcError(-32000, 'Native program unavailable: ' + msg, { method: method })
+      }
+      throw utils.normalizeError(err, -32000)
+    })
+  }
+
   function call(method, params, reqId, callTimeoutMs) {
     var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
@@ -119,17 +154,9 @@ function createRpcClient(kettuApi, options) {
           method: method,
         }
 
-        Promise.resolve()
-          .then(function () {
-            return kettuApi.call('native.send', frame)
-          })
-          .catch(function (err) {
-            if (pending[id]) {
-              clearTimeout(pending[id].timer)
-              delete pending[id]
-            }
-            reject(utils.normalizeError(err, -32000))
-          })
+        sendFrame(method, frame, id, limit).catch(function (err) {
+          reject(err)
+        })
       })
     })
   }

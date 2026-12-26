@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.8')
-  assert.equal(pkg.version, '0.2.8')
+  assert.equal(manifest.version, '0.3.0')
+  assert.equal(pkg.version, '0.3.0')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -249,14 +249,22 @@ test('manifest, version and bundle meet Kettu plugin constraints', () => {
     assert.ok(ext.permissions.includes(perm), `missing permission ${perm}`)
   }
 
-  // Native program declarations stay win32-x64 only
-  assert.deepEqual(ext.native.programs, [
-    {
-      platform: 'win32',
-      arch: 'x64',
-      path: './sh.kettu/bin/kettu-gateway-win32-x64.exe',
-    },
-  ])
+  // Native program declarations: one entry per platform/arch (0.3.0 Tier 3),
+  // each a local `path` under sh.kettu/bin (never URL-only: a local build has
+  // no release), and the host target (win32-x64) first.
+  assert.ok(Array.isArray(ext.native.programs) && ext.native.programs.length >= 1)
+  assert.equal(ext.native.source, 'https://github.com/FJCPC-EDU/kettu-gateway')
+  assert.equal(ext.native.start, 'demand')
+  assert.equal(ext.native.headless, true)
+  for (const p of ext.native.programs) {
+    assert.ok(['darwin', 'win32', 'linux'].includes(p.platform), 'platform: ' + p.platform)
+    assert.ok(['arm64', 'x64', 'universal'].includes(p.arch), 'arch: ' + p.arch)
+    assert.match(p.path, /^\.\/sh\.kettu\/bin\/kettu-gateway-[a-z0-9]+-[a-z0-9]+(?:\.exe)?$/, 'local program path: ' + p.path)
+    assert.equal(p.url, undefined, 'local builds use path, not url')
+  }
+  const targets = new Set(ext.native.programs.map((p) => `${p.platform}-${p.arch}`))
+  assert.ok(targets.has('win32-x64'), 'host target win32-x64 declared')
+  assert.equal(new Set([...targets]).size, ext.native.programs.length, 'no duplicate platform/arch pair')
 
   for (const locale of ['en', 'zh-CN']) {
     const about = manifest.locales?.[locale]?.about
@@ -1458,4 +1466,151 @@ test('plugin storage is not required and sandbox remains QuickJS-compatible (no 
   assert.equal(harness.exports.FORWARDED_METHODS['kettu.exportInfo'], 'bridge.exportInfo')
   assert.equal(harness.exports.FORWARDED_METHODS['bridge.exportInfo'], 'bridge.exportInfo')
   assert.equal(harness.exports.FORWARDED_METHODS['upstreams.list'], undefined)
+})
+
+// --- Tier 3 native host methods (0.3.0) ---
+
+test('Tier 3: kettu.* native methods forward to bridge.* with alias names and object params', async () => {
+  const seen = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'bridge.chooseFolder': (params, message) => { seen.push(['bridge.chooseFolder', params.method || message.method]); return { path: 'C:/picked', canceled: false } },
+      'bridge.saveDialog': (params) => { seen.push(['bridge.saveDialog', params.defaultName]); return { path: 'C:/out/usage.csv', canceled: false } },
+      'bridge.openDialog': () => ({ path: 'C:/in/words.txt', canceled: false }),
+      'bridge.saveFile': (params) => ({ ok: true, path: params.path, bytes: 5, overwritten: false }),
+      'bridge.readFile': () => ({ ok: true, path: 'C:/in/words.txt', text: 'a\nb\n', bytes: 4 }),
+      'bridge.openPath': () => ({ ok: true, path: 'C:/out', mode: 'reveal' }),
+      'bridge.lan': () => ({
+        hostname: 'pc', primary: '192.168.1.2', primaryUrl: 'http://192.168.1.2:18425', gatewayPort: 18425, lanEnabled: false,
+        interfaces: [{ name: 'Ethernet', addresses: ['192.168.1.2'] }],
+        addresses: [{ address: '192.168.1.2', url: 'http://192.168.1.2:18425', kind: 'local', interface: 'Ethernet' }],
+      }),
+      'bridge.capabilities': () => ({ tier: 3, platform: 'win32', folderPicker: true, saveDialog: true }),
+    }),
+  })
+  const cases = [
+    ['kettu.chooseFolder', { title: 't', defaultPath: 'd' }, 'C:/picked'],
+    ['chooseFolder', { title: 't' }, 'C:/picked'],
+    ['bridge.chooseFolder', { title: 't' }, 'C:/picked'],
+    ['kettu.saveDialog', { defaultName: 'usage.csv' }, 'C:/out/usage.csv'],
+    ['kettu.openDialog', { title: 'Open' }, 'C:/in/words.txt'],
+  ]
+  for (const [method, params, want] of cases) {
+    const reply = await pageCall(harness, { method, params })
+    assert.equal(reply.message.ok, true, method + ': ' + JSON.stringify(reply.message))
+    assert.equal(reply.message.result.path, want, method)
+  }
+  for (const [method, params] of [
+    ['kettu.saveFile', { path: 'C:/out/a.txt', text: 'hi' }],
+    ['kettu.readFile', { path: 'C:/in/words.txt' }],
+    ['kettu.openPath', { path: 'C:/out' }],
+    ['kettu.lan', {}],
+    ['kettu.capabilities', {}],
+  ]) {
+    const reply = await pageCall(harness, { method, params })
+    assert.equal(reply.message.ok, true, method + ': ' + JSON.stringify(reply.message))
+  }
+  const caps = await pageCall(harness, { method: 'kettu.capabilities', params: {} })
+  assert.equal(caps.message.result.tier, 3)
+  const lan = await pageCall(harness, { method: 'kettu.lan', params: {} })
+  assert.equal(lan.message.result.primary, '192.168.1.2')
+  // Non-object params are refused before native.send.
+  const bad = await pageCall(harness, { method: 'kettu.saveFile', params: 'not-an-object' })
+  assert.equal(bad.message.ok, false)
+  assert.equal(bad.message.error.code, -32602)
+  // Messages reach native with the bridge.* method names.
+  assert.ok(harness.native.sent.some((m) => m.method === 'bridge.chooseFolder'))
+  assert.ok(harness.native.sent.some((m) => m.method === 'bridge.capabilities'))
+})
+
+test('Tier 3: native dialog timeout is 5 minutes + slack, not the 45 s control timeout', async () => {
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({ 'bridge.chooseFolder': () => ({ __noReply: true }) }),
+  })
+  const emitPromise = harness.emit('ui.message', {
+    view: 'console',
+    params: {},
+    locale: 'en',
+    frame: 'frame-dlg',
+    message: { type: 'rpc', reqId: 'p-dlg', method: 'kettu.chooseFolder', params: {} },
+  })
+  await flushMicrotasks()
+  await harness.advance(60000)
+  await flushMicrotasks()
+  assert.equal(harness.posted.filter((p) => p.message?.reqId === 'p-dlg').length, 0, 'picker outlives the 45 s control timeout')
+  await harness.advance(260000)
+  await emitPromise
+  await flushMicrotasks()
+  const reply = harness.posted.find((p) => p.message?.reqId === 'p-dlg')
+  assert.ok(reply)
+  assert.equal(reply.message.ok, false)
+  assert.equal(reply.message.error.code, -32000)
+  assert.match(reply.message.error.message, /timeout/i)
+})
+
+test('Tier 3: an older gateway without native methods answers -32601 so the page falls back', async () => {
+  // The default fake gateway has no bridge.chooseFolder etc.: -32601.
+  const harness = await load({ locale: 'en', nativeSend: createFakeGateway() })
+  for (const method of ['kettu.chooseFolder', 'kettu.saveDialog', 'kettu.lan', 'kettu.capabilities']) {
+    const reply = await pageCall(harness, { method, params: {} })
+    assert.equal(reply.message.ok, false)
+    assert.equal(reply.message.error.code, -32601, method)
+  }
+})
+
+test('Tier 3: native.send failure re-starts the program once and succeeds; a kept-down program answers -32000', async () => {
+  // The program ended between Tier 2's start check and its send: Kettu's
+  // native.send throws "The program does not run; start it with native.start"
+  // before any native.exited reaches the script. Tier 2 forgets the running
+  // flag, starts the program again and retries this call once.
+  let capSends = 0
+  const harness = await load({
+    locale: 'en',
+    nativeSend: async (message, native) => {
+      if (message.method === 'bridge.capabilities') {
+        capSends++
+        if (capSends === 1) {
+          // The program is gone, but the exit notice has not arrived here yet.
+          native.running = false
+          throw new Error('The program does not run; start it with native.start')
+        }
+      }
+      await native.say({ jsonrpc: '2.0', id: message.id, result: message.method === 'bridge.capabilities' ? { tier: 3 } : { path: '', canceled: true } })
+    },
+  })
+  const startsBefore = harness.native.starts
+  const reply = await pageCall(harness, { method: 'kettu.capabilities', params: {}, reqId: 'p-restart' })
+  assert.equal(reply.message.ok, true, JSON.stringify(reply.message))
+  assert.equal(reply.message.result.tier, 3)
+  assert.ok(harness.native.starts >= startsBefore + 1, 'program was started again for the retry')
+  assert.equal(harness.native.running, true)
+  assert.equal(capSends, 2, 'the failed send was retried exactly once')
+})
+
+test('Tier 3: a program Kettu keeps down makes native.start fail and the call answers -32000', async () => {
+  let capSends = 0
+  const harness = await load({
+    locale: 'en',
+    nativeStart: (native) => {
+      // After the load start the program is kept down: any later start is refused.
+      if (native.starts > 1) throw new Error("Kettu keeps the program down after three ends in a minute; start it on the plugin's page")
+    },
+    nativeSend: async (message, native) => {
+      if (message.method === 'bridge.capabilities') {
+        capSends++
+        // The program ended by itself before the send: no exit event reached
+        // this script, and native.start is now refused (kept down).
+        native.running = false
+        throw new Error('The program does not run; start it with native.start')
+      }
+      await native.say({ jsonrpc: '2.0', id: message.id, result: {} })
+    },
+  })
+  const reply = await pageCall(harness, { method: 'kettu.capabilities', params: {}, reqId: 'p-down' })
+  assert.equal(reply.message.ok, false)
+  assert.equal(reply.message.error.code, -32000)
+  assert.match(reply.message.error.message, /program|native|down|unavailable/i)
+  assert.equal(capSends, 1, 'no further send after the refused restart')
 })

@@ -497,6 +497,143 @@
     }
   }
 
+  // Tier 3 native helpers (0.3.0): the console's own page calls these; they
+  // reach the Go bridge through Tier 2's rpc envelope, same as window.kettu
+  // messages, and never go through the sandboxed browser APIs the page lacks
+  // (no <a download>, no Page Clipboard, no folder picker, no file input).
+  // A native dialog can stay open for minutes, so its timeout is longer.
+  // Every helper answers a plain result or rejects; callers fall back to the
+  // pre-0.3.0 gateway route / typed path on any failure.
+  function nativeCall(method, params, timeout) {
+    return rpc('kettu.' + method, params || {}, { timeout: timeout || 90000 })
+  }
+  // Native dialog helpers answer:
+  //   string  — the picked path (or the picked folder)
+  //   ''      — the user cancelled the dialog
+  //   null    — the native dialog is unavailable (method not found, or the
+  //             host cannot show one), so callers fall back to the gateway
+  //             route / typed path they used before 0.3.0.
+  function dialogCall(method, params) {
+    return nativeCall(method, params, 300000).then(
+      (r) => (r && typeof r.path === 'string' ? r.path : ''),
+      (e) => {
+        // -32001 conflict: another system dialog is open — treat like a
+        // cancelled pick (no fallback write happens behind the user's back).
+        if (e && e.code === -32001) return ''
+        return null
+      },
+    )
+  }
+  function nativeFolder(defaultPath) {
+    return dialogCall('chooseFolder', { title: 'Choose a folder', defaultPath: defaultPath || '' })
+  }
+  function nativeSavePath(defaultName, title, defaultDir) {
+    return dialogCall('saveDialog', { title: title || 'Save file', defaultName: defaultName || '', defaultDir: defaultDir || '' })
+  }
+  function nativeOpenFile(title, defaultDir) {
+    return dialogCall('openDialog', { title: title || 'Open file', defaultDir: defaultDir || '' })
+  }
+  function nativeSaveFile(path, data, overwrite) {
+    const p = { path: path, overwrite: !!overwrite }
+    if (data && data.base64 !== undefined) p.base64 = String(data.base64)
+    else p.text = data == null ? '' : String(data.text != null ? data.text : data)
+    return nativeCall('saveFile', p, 60000)
+  }
+  function nativeReadFile(path, as) {
+    return nativeCall('readFile', { path: path, as: as || '' }, 30000)
+  }
+  function nativeReveal(path) {
+    return nativeCall('openPath', { path: path, mode: 'reveal' }, 15000)
+  }
+  function nativeLan() {
+    return nativeCall('lan', {}, 8000)
+  }
+  function nativeCapabilities() {
+    return nativeCall('capabilities', {}, 5000).catch(() => null)
+  }
+  // User-facing notices: the page's own status line when it exists (it runs
+  // inside the app scope), else a short transient element in the corner.
+  function notify(text, tone) {
+    text = String(text == null ? '' : text)
+    if (!text) return
+    try {
+      const box = D.createElement('div')
+      box.className = 'kg-native-toast' + (tone ? ' ' + tone : '')
+      box.setAttribute('role', 'status')
+      box.textContent = text
+      D.body.appendChild(box)
+      W.setTimeout(() => box.remove(), 3200)
+    } catch { /* ignore */ }
+  }
+
+  // Native export support (0.3.0): the raw bytes of an HTTP response the
+  // native dialog's chosen path will receive (GET /api/archive/file): bodyBase64
+  // as the Go bridge sends it, or base64url-decoded/re-encoded chunks.
+  // Answers {base64} or null.
+  async function nativeFileBase64(path, query) {
+    const params = { method: 'GET', path }
+    if (query) params.query = query
+    const res = await rpc('http.request', params, { timeout: HTTP_TIMEOUT })
+    if (!res || typeof res !== 'object') return null
+    if (typeof res.bodyBase64 === 'string' && res.bodyBase64) return { base64: res.bodyBase64 }
+    if (res.chunked) {
+      const chunks = Number(res.chunks) || 0
+      const parts = new Array(chunks)
+      for (let i = 0; i < chunks; i++) {
+        const c = await rpc('http.chunk', { transfer: res.transfer, seq: i }, { timeout: HTTP_TIMEOUT })
+        const data = typeof c === 'string' ? c : c?.data ?? ''
+        if (typeof data !== 'string') return null
+        parts[i] = data
+      }
+      if (isBinaryContentType(contentTypeOfRaw(res.headers))) {
+        // Each chunk's data is base64 of raw bytes: decode, join and re-encode
+        // so no base64 group crosses a chunk boundary.
+        let total = 0
+        const decoded = parts.map((p) => { const b = W.atob(p); total += b.length; return b })
+        const out = new Uint8Array(total)
+        let off = 0
+        for (const b of decoded) for (let i = 0; i < b.length; i++) out[off++] = b.charCodeAt(i)
+        return { base64: bytesToBase64(out) }
+      }
+      return { base64: bytesToBase64(utf8Encode(parts.join(''))) }
+    }
+    if (typeof res.body === 'string') return { base64: bytesToBase64(utf8Encode(res.body)) }
+    return null
+  }
+  // The gateway's usage CSV as text (GET /api/usage/requests.csv), for the
+  // native save path: text responses stay plain strings (no base64 round trip).
+  async function nativeReadCsv(query) {
+    const res = await rpc('http.request', { method: 'GET', path: '/api/usage/requests.csv', query }, { timeout: HTTP_TIMEOUT })
+    if (!res || typeof res !== 'object') return null
+    if (res.chunked) {
+      const chunks = Number(res.chunks) || 0
+      const parts = new Array(chunks)
+      for (let i = 0; i < chunks; i++) {
+        const c = await rpc('http.chunk', { transfer: res.transfer, seq: i }, { timeout: HTTP_TIMEOUT })
+        const data = typeof c === 'string' ? c : c?.data ?? ''
+        if (typeof data !== 'string') return null
+        parts[i] = data
+      }
+      return parts.join('')
+    }
+    return typeof res.body === 'string' ? res.body : null
+  }
+  function isBinaryContentType(ct) {
+    ct = String(ct || '').toLowerCase()
+    return !!ct && !/^text\/|json|\+xml|javascript|image\/svg\+xml|xml/.test(ct)
+  }
+  function contentTypeOfRaw(headers) {
+    if (!headers || typeof headers !== 'object') return ''
+    for (const k of Object.keys(headers)) if (k.toLowerCase() === 'content-type') return String(headers[k] || '')
+    return ''
+  }
+  function bytesToBase64(bytes) {
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+    return W.btoa(bin)
+  }
+  function utf8Encode(text) { return new W.TextEncoder().encode(String(text == null ? '' : text)) }
+
   W.open = function (url) {
     openExternal(url, 'open').catch(() => {})
     return null
@@ -537,6 +674,8 @@
     exportInfo: protocol => rpc('kettu.exportInfo', { protocol: protocol || 'anthropic' }, { timeout: 15000 }),
     loopbackKey: () => bridgeSend('loopbackKey', {}, 5000),
     migration: () => bridgeSend('migration', {}, 5000),
+    nativeCall, nativeFolder, nativeSavePath, nativeOpenFile, nativeSaveFile, nativeReadFile, nativeReveal, nativeLan, nativeCapabilities, notify,
+    nativeFileBase64, nativeReadCsv, bytesToBase64, utf8Encode,
     storage, isWhitelisted, emitEvent: handleHostEvent,
     stats: () => ({ sent: sent.map(s => s.at), sentTotal, queued: queue.length, dropped: droppedTotal }),
     __onHostMessage: onHostMessage, RATE_MAX_PER_WINDOW, CHUNK_LIMIT,

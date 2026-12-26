@@ -77,6 +77,13 @@ function makeRpcError(code, message, data) {
   return err
 }
 
+// isRpcLikeError: an error object that already carries a JSON-RPC code, such
+// as one the Kettu host rejected a call with. Host errors are normally plain
+// Error objects, which normalizeError wraps with the fallback code.
+function isRpcLikeError(err) {
+  return !!err && typeof err === 'object' && typeof err.code === 'number' && typeof err.message === 'string'
+}
+
 function normalizeError(err, fallbackCode) {
   if (err && typeof err === 'object' && typeof err.code === 'number' && typeof err.message === 'string') {
     return makeRpcError(err.code, err.message, err.data)
@@ -132,6 +139,7 @@ module.exports = {
   isOwnPluginProvider: isOwnPluginProvider,
   formatStatusLine: formatStatusLine,
   makeRpcError: makeRpcError,
+  isRpcLikeError: isRpcLikeError,
   normalizeError: normalizeError,
   utf8ByteLength: utf8ByteLength,
   isPlainObject: isPlainObject,

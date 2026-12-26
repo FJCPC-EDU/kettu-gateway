@@ -797,8 +797,10 @@ function patchModule(rel, src) {
     }
   }
   if (rel === 'plugins/redact/settings.js') {
-    // Kettu pages are sandboxed (no downloads): Export writes the list into
-    // Downloads through the gateway, as the desktop app does.
+    // Kettu pages are sandboxed (no browser download). Tier 3 (0.3.0): ask
+    // the system's "Save as" dialog (native bridge) and write the list to the
+    // folder the user picked; cancelling the dialog writes nothing. Hosts
+    // without the native dialog fall back to the gateway's Downloads export.
     const a = `  if (web) {
     const a = el("a");
     a.href = URL.createObjectURL(new Blob([text + "\\n"], { type: "text/plain;charset=utf-8" }));
@@ -808,7 +810,32 @@ function patchModule(rel, src) {
     return;
   }`
     if (!src.includes(a)) throw new Error('redact/settings.js saveWords patch anchor missing')
-    src = src.replace(a, '  // Kettu: the gateway saves the list to Downloads; the sandboxed page cannot download.')
+    src = src.replace(a, `  // Kettu (0.3.0): native Save as dialog first; gateway Downloads export as fallback.
+  {
+    const r = await __kgNativeSaveAs(name + ".txt", t("Export"), { text: text + "\\n" });
+    if (r.ok) { status(t("Saved to {path}", { path: r.path }), "ok"); return; }
+    if (r.canceled) return;
+    // native dialogs unavailable: fall through to the gateway's Downloads export
+  }`)
+    // Tier 3 (0.3.0): "Choose a file…" opens the native open dialog when the
+    // bridge has one (files.read through bridge.openDialog + bridge.readFile);
+    // otherwise the upstream hidden <input type=file> click stays as before.
+    // The chosen text is added to the import box exactly like a file picked
+    // through the input (one word a line, appended to what is typed).
+    const pickClick = `  pick.onclick = () => file.click();`
+    if (!src.includes(pickClick)) throw new Error('redact/settings.js word-import-file patch anchor missing')
+    src = src.replace(pickClick, `  pick.onclick = async () => {
+    // Kettu (0.3.0): the native open dialog reads the file through the bridge.
+    const r = await __kgNativeOpenText(WORDS_FILE_MAX);
+    if (r === null) return file.click(); // native dialog unavailable: upstream input
+    if (!r) return; // cancelled
+    if (r.tooBig) return void status(t("{name} is too big for a list of words", { name: r.name }), "err");
+    const had = area.value.replace(/\\s+$/, "");
+    area.value = had ? had + "\\n" + r.text : r.text;
+    wordImport = { key, text: area.value };
+    counted();
+    area.focus(NO_SCROLL);
+  };`)
   }
   if (rel === 'plugins/usage/page.js') {
     // Settings › Allowances is not embedded in Kettu; drop its dead link.
@@ -873,8 +900,10 @@ function patchModule(rel, src) {
     const own = '  return a ? { name, where: [t("Settings"), t("Models"), ...a.slice(2).map((w) => t(w))], go: (e) => openSettingsAt(e, a[0], a[1]) } : { name, where: [] };'
     if (!src.includes(own)) throw new Error('usage/page.js ownAsk patch anchor missing')
     src = src.replace(own, '  return a ? { name, where: [] } : { name, where: [] }; // Kettu: Settings › Models is not embedded')
-    // Kettu pages are sandboxed (no downloads): the archive file and the
-    // request CSV are written into Downloads by the gateway's export routes.
+    // Kettu pages are sandboxed (no browser download). Tier 3 (0.3.0):
+    // downloadArchive / #ledExport ask the native "Save as" dialog and write
+    // the file to the path the user picked (cancel writes nothing); hosts
+    // without the native dialog fall back to the gateway's Downloads export.
     const dl = `  if (web) {
     const a = el("a");
     a.href = "api/archive/file?" + q;
@@ -883,7 +912,19 @@ function patchModule(rel, src) {
     return;
   }`
     if (!src.includes(dl)) throw new Error('usage/page.js downloadArchive patch anchor missing')
-    src = src.replace(dl, '  // Kettu: the gateway writes the archived file to Downloads.')
+    src = src.replace(dl, `  // Kettu (0.3.0): the native Save as dialog writes the archive file to the folder the user picked.
+  {
+    const path = await __kgNativeSavePath("magpie-request-" + String(aid || "call").replace(/[^\\w.-]+/g, "-") + ".json", t("Download"), "");
+    if (path !== null) {
+      const data = await __kgNativeReadArchive(q);
+      if (data && data.base64) {
+        const r = await __kgNativeSaveFile(path, data, true);
+        status(t("Saved to {path}", { path: r.path || path }), "ok");
+      } else if (typeof status === "function") status(t("Couldn't read the archive"), "err");
+      return;
+    }
+    // native dialog unavailable: fall through to the gateway's Downloads export
+  }`)
     const csv = `    if (web) {
       const a = el("a");
       a.href = "api/usage/requests.csv?" + ledParams();
@@ -892,7 +933,19 @@ function patchModule(rel, src) {
       return;
     }`
     if (!src.includes(csv)) throw new Error('usage/page.js ledExport patch anchor missing')
-    src = src.replace(csv, '    // Kettu: the gateway writes the CSV to Downloads.')
+    src = src.replace(csv, `    // Kettu (0.3.0): native Save as dialog first; the gateway's CSV text (GET /api/usage/requests.csv) is written to the chosen path.
+    try {
+      const path = await __kgNativeSavePath("kettu-gateway-requests.csv", t("Export CSV"), "");
+      if (path !== null) {
+        if (!path) return;
+        const csvOut = await __kgNativeReadCsv(String(ledParams()));
+        if (csvOut === null) return;
+        const r = await __kgNativeSaveFile(path, { text: csvOut });
+        status(t("Saved to {path}", { path: r.path || path }), "ok");
+        return;
+      }
+      // native dialog unavailable: fall through to the gateway's Downloads export
+    } catch (e) { /* native save failed: fall through to the gateway's Downloads export */ }`)
   }
   if (rel === 'plugins/routing/sharecard.js') {
     // Kettu pages are sandboxed: share images go through the gateway's

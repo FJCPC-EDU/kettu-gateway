@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -659,7 +660,26 @@ func TestWindowsImpl(t *testing.T) {
 		t.Fatalf("tint should be false in headless mode")
 	}
 	w.SetTextSize(110)
-	if dir, err := w.ChooseFolder("pick"); dir != "" || err != nil {
-		t.Fatalf("ChooseFolder should report cancel: %q %v", dir, err)
+	// 0.3.0: ChooseFolder opens the system picker (the platform dialog). Its
+	// process runner is swapped here so no real dialog opens; the picked
+	// folder comes from the dialog's stdout.
+	was := runDialogCmd
+	t.Cleanup(func() { runDialogCmd = was })
+	runDialogCmd = func(cmd *exec.Cmd) ([]byte, error) { return []byte("C:/picked/folder\r\n"), nil }
+	if dir, err := w.ChooseFolder("pick"); err != nil || dir != "C:/picked/folder" {
+		t.Fatalf("ChooseFolder = %q %v", dir, err)
+	}
+	// The bridge's own picker goes through the injectable Dialogs interface.
+	b := newNativeTestBridge(t, &fakeDialogs{folder: "C:/from/fake"})
+	res, rpcErr := rpcCall(t, b, "bridge.chooseFolder", map[string]any{})
+	if rpcErr != nil {
+		t.Fatalf("bridge.chooseFolder: %+v", rpcErr)
+	}
+	var out struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(res, &out)
+	if out.Path != "C:/from/fake" {
+		t.Fatalf("bridge picker path = %q", out.Path)
 	}
 }

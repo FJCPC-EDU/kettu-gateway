@@ -8,7 +8,7 @@
 把多模型供应商登录、路由组编排与局域网 `/v1` 共享网关带进 Kettu。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.2.8-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.8">
+  <img src="https://img.shields.io/badge/version-0.3.0-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.0">
   <img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License">
   <img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin">
 </p>
@@ -73,22 +73,28 @@ Size and timeout limits enforced by Tier 2:
 - Default control-plane timeout is 45 s; `http.request` / `http.chunk` use 120 s. Timeouts answer `-32000` (`Gateway RPC timeout for <method>`); native JSON-RPC errors keep their `code` / `message` / `data`; `native.exited` rejects all pending calls with `-32000` (`Gateway exited (<outcome>)`) and updates status/views/badge.
 - `settings.changed` for `loopbackKey` / `gatewayOrigin` (and turning `autoSyncProvider` on) retries the silent provider sync; `loopbackKey` changes also emit the page's `host.settings` event with the secret masked.
 
-## Kettu page adaptation (0.2.8)
+## Kettu page adaptation (0.3.0, Tier 3 native host)
 
-- The console is a sandboxed Kettu custom view (`sandbox="allow-scripts"`, strict CSP, no downloads, no page clipboard, no native folder picker). Copy buttons use the Kettu host clipboard (`kettu.openExternal` with `mode:"copy"` -> `system.clipboard.write`); masking word export, usage CSV export, request archive download and share image save use the gateway's downloads routes; share image copy uses the gateway's clipboard route.
+- The console is a sandboxed Kettu custom view (`sandbox="allow-scripts"`, strict CSP, no downloads, no page clipboard, no native folder picker). Copy buttons use the Kettu host clipboard (`kettu.openExternal` with `mode:"copy"` -> `system.clipboard.write`).
+- **Tier 3 native host bridge (0.3.0)**: the Go gateway binary now answers native host methods over the same stdin/stdout JSON-RPC line protocol. Tier 2 forwards `kettu.chooseFolder` / `kettu.saveDialog` / `kettu.openDialog` / `kettu.saveFile` / `kettu.readFile` / `kettu.openPath` / `kettu.lan` / `kettu.capabilities` (and `bridge.*` / bare aliases) to `bridge.*`. Dialog calls use a 5-minute + slack timeout (`NATIVE_DIALOG_TIMEOUT_MS = 310000`); a `{"jsonrpc":"2.0","method":"cancel","params":{"id":"<request id>"}}` notification cancels a pending request. The native program lifecycle is hardened: a `native.send` that fails because the program ended between Tier 2's start check and the send re-starts the program once and retries the call; a program Kettu keeps down answers `-32000` and nothing more is sent.
+- **Restored / improved capabilities** (each falls back to the 0.2.8 route on a host without the native bridge):
+  - Plugins page `.pm-browse` "choose a local folder" button is shown again: `POST /api/plugins/choose` is answered by the bridge's context-bound native picker (PowerShell FolderBrowserDialog on Windows, osascript on macOS, zenity/kdialog on Linux); the path goes into the install field. Cancelling leaves the field as typed.
+  - Gateway page shows the real LAN interfaces: `bridge.lan` lists the host name, up non-loopback interfaces with their IPv4, and the usable LAN addresses (same filter as Magpie's `/api/providers`: private/shared/static-public first, proxy TUNs and container/VM host-only bridges left out) with `http://<ip>:<port>` and kind (`local`/`internet`). A "本机局域网地址" row appears under the embedded LAN settings even while LAN sharing is off (the gateway's `lanUrls` only lists addresses while sharing is on); `gateway.status` also carries the same `network` block.
+  - Native "Save as": masking words export (`Save as a file`), usage requests CSV export, and request-archive download ask the system save dialog (`bridge.saveDialog`) and write to the chosen path (`bridge.saveFile`); cancelling writes nothing. Without the native bridge the gateway's Downloads export paths remain as the fallback.
+  - Native "Open file": masking words import (`Choose a file…`) reads the chosen file through `bridge.openDialog` + `bridge.readFile`; otherwise a plain `<input type=file>` fallback is used.
+  - `bridge.capabilities` reports `{tier:3, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs}` so the page can show or hide native buttons per host.
 - Tier 2 handles `ui.message` asynchronously and returns at once. Kettu's `PluginFrames.say()` serializes a page's messages and waits for the listener promise, so one slow gateway call (plugin catalogue/GitHub/market) must never hold up masking or other buttons.
 - All dead Settings entries are gone: Routing/Usage Settings buttons are removed from markup, built-in plugin rows link only to real pages, Gateway's dead "Port, allowed addresses and model ids › Settings › Network and sharing" row is deleted (the real controls stay embedded), and Masking's "Settings › Privacy & Security" links (card header, off/none cards, rules button, request detail, context text) are removed or point at the embedded Masking settings without Settings breadcrumbs. Gateway's Network and Privacy settings are embedded in the Gateway and Masking pages; the embedded privacy block also carries the Subscription accounts and Sign-in pages rows. The third-party statistics recipient fold on Masking is deleted.
 - Gateway has a standing **Key management** section over `/api/caller-keys` (`caller-keys.json`): lists the built-in loopback default key `kettu` plus created gateway keys; create (name/remark, random key, plaintext shown once), explicit Show/Hide, copy through the host clipboard (`/api/copy`), inline rename, enable/disable, rotate, remove/revoke; new keys work for `/v1` auth and persist across restarts.
 - Local model lookup defaults off: `kettugw` persists `redactModelOff` for configs that never explicitly enabled it (explicit on/off kept). The Masking toggle starts Off; switching it On POSTs `/api/privacy-model {do:"on"}` and starts the real download flow.
 - Gateway shows one LAN sharing switch (the duplicate top card is gone); empty embedded allow/mTLS/HTTPS lists no longer draw border lines; Usage › Overview allowance cards sit in equal-height rows (equal width and height within each row, columns drop on narrow screens) and Usage › Context cards align to equal height.
-- The plugin folder browse button is hidden because the bridge cannot open a native folder picker; a folder path, npm package or `github:owner/repo` can still be typed into the install field.
 - The Gateway page's Restart button restarts the process-embedded gateway through `gateway/cmd/kettugw` and keeps it as this process's gateway (`mine:true`, Restart stays available).
 
 ## Permissions
 
 | Permission | Purpose |
 |---|---|
-| `native` | Launch and talk to the local Go gateway binary over JSON-RPC stdio (bridge contract v1) |
+| `native` | Launch and talk to the local Go gateway binary over JSON-RPC stdio (bridge contract v1); Tier 3 native host methods (local LAN interfaces, native folder/file dialogs, Save as, reading/writing files the user picked) |
 | `background` | Start with Kettu and keep gateway status synchronized |
 | `providers.read` | Import existing Kettu model providers as sanitized drafts (no secrets) |
 | `providers.register` | Register and update the local gateway as a Kettu model provider |
@@ -115,7 +121,7 @@ npm --prefix plugin test
 node scripts/build.mjs
 ```
 
-On the Go rebuilt branch, `node scripts/build.mjs` runs from the repository root and builds `./cmd/kettugw` (vendored Magpie + in-process Kettu bridge) as `plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe`. The Tier 2 bundle is produced by `plugin/src/build.mjs`, a small zero-dependency concatenating CommonJS bundler (no esbuild required in this branch).
+On the Go rebuilt branch, `node scripts/build.mjs` runs from the repository root and builds `./cmd/kettugw` (vendored Magpie + in-process Kettu bridge) as `plugin/sh.kettu/bin/kettu-gateway-<platform>-<arch>[.exe]` for the host target; `--all` cross-compiles every target declared in `plugin/plugin.json` `native.programs` (win32-x64, linux-x64/arm64, darwin-x64/arm64). The Tier 2 bundle is produced by `plugin/src/build.mjs`, a small zero-dependency concatenating CommonJS bundler (no esbuild required in this branch).
 
 ## Known bridge gaps (to align with the Go track)
 
@@ -125,6 +131,8 @@ On the Go rebuilt branch, `node scripts/build.mjs` runs from the repository root
 - `bridge.loopbackKey` is not present in the current Go branch (`gateway/internal/kettubridge`); Tier 2 probes it and falls back to `bridge.exportInfo`.
 - `bridge.uiState.set` with `value: null` stores JSON `null` in the Go bridge instead of deleting the key; the page treats `null` as absent so behavior matches, but the state document keeps null entries.
 - `bridge.migration` returns `{report}` in Go while the page expects `{values}`; Tier 2 maps the shape and passes the report through. Data migration UX is left to the separate legacyimport track.
+- 0.3.0 native host methods (`bridge.lan`, `bridge.chooseFolder`, `bridge.saveDialog`, `bridge.openDialog`, `bridge.saveFile`, `bridge.readFile`, `bridge.openPath`, `bridge.capabilities`) answer `-32601` on an older gateway; Tier 2 forwards them unchanged and the page falls back to its pre-0.3.0 paths. `bridge.chooseFolder`/`bridge.saveDialog`/`bridge.openDialog` can wait up to 5 minutes (cancel with a `cancel` notification naming the request id); a second concurrent dialog answers `-32001`.
+- Windows dialogs use PowerShell's `FolderBrowserDialog` / `SaveFileDialog` / `OpenFileDialog` (built into Windows; `-STA -NonInteractive -WindowStyle Hidden`); a host with neither PowerShell nor the macOS/Linux dialog programs has `capabilities.folderPicker=false` and the page keeps the typed-path fallback.
 
 ## Credits / 参考与致谢
 

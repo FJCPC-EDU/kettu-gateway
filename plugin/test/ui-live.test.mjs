@@ -93,6 +93,7 @@ async function startGateway(opts = {}) {
   let stderr = ''
   let seq = 0
   const pending = new Map()
+  const rawWaiters = new Map()
   child.stdout.setEncoding('utf8')
   child.stdout.on('data', (chunk) => {
     buf += chunk
@@ -108,9 +109,21 @@ async function startGateway(opts = {}) {
         pending.delete(String(msg.id))
         if (msg.error) p.reject(new Error('native error: ' + JSON.stringify(msg.error)))
         else p.resolve(msg.result)
+      } else if (msg.id !== undefined && rawWaiters.has(String(msg.id))) {
+        const done = rawWaiters.get(String(msg.id))
+        rawWaiters.delete(String(msg.id))
+        done(msg)
       }
     }
   })
+  // send raw frame; onResponse(id, cb) resolves when a response with that id
+  // arrives (for requests the test cancels instead of waiting for a user).
+  function send(frame) {
+    child.stdin.write(JSON.stringify(frame) + '\n')
+  }
+  function onResponse(id, cb) {
+    rawWaiters.set(String(id), cb)
+  }
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (d) => { stderr += d })
   function rpc(method, params = {}, timeout = 30000) {
@@ -159,7 +172,7 @@ async function startGateway(opts = {}) {
       try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
     }
   }
-  return { port, dataDir, tmp, home, downloads, http: httpCall, rpc, stop, stderr: () => stderr }
+  return { port, dataDir, tmp, home, downloads, http: httpCall, rpc, send, onResponse, stop, stderr: () => stderr }
 }
 
 test('real gateway: masking, providers, groups, live redaction, exports, settings and restart', { skip, timeout: 90000 }, async (t) => {
@@ -426,14 +439,111 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok(Array.isArray(list.json) && list.json.length >= 10)
       const target = list.json.find((b) => b.id === 'otel') || list.json[0]
       assert.ok(target && target.on)
-      const off = await gw.http('POST', '/api/plugins/builtin', { id: target.id, on: false })
+      const off = await gw.http('POST', '/api/plugins/builtin', { id: 'otel', on: false })
       assert.equal(off.status, 200, off.body)
       const offList = Array.isArray(off.json) ? off.json : await gw.http('GET', '/api/plugins/builtin').then((r) => r.json)
-      assert.equal(offList.find((b) => b.id === target.id).on, false)
-      const on = await gw.http('POST', '/api/plugins/builtin', { id: target.id, on: true })
+      assert.equal(offList.find((b) => b.id === 'otel').on, false)
+      const on = await gw.http('POST', '/api/plugins/builtin', { id: 'otel', on: true })
       assert.equal(on.status, 200, on.body)
       const onList = Array.isArray(on.json) ? on.json : await gw.http('GET', '/api/plugins/builtin').then((r) => r.json)
-      assert.equal(onList.find((b) => b.id === target.id).on, true)
+      assert.equal(onList.find((b) => b.id === 'otel').on, true)
+    })
+
+    await t.test('Tier 3 native bridge: capabilities, real LAN interfaces, saveFile/readFile, openPath and the folder picker route', async () => {
+      // bridge.capabilities reports the Tier 3 host features.
+      const caps = await gw.rpc('bridge.capabilities', {})
+      assert.equal(caps.tier, 3)
+      assert.equal(caps.platform, 'windows')
+      assert.equal(caps.saveFile, true)
+      assert.equal(caps.readFile, true)
+      assert.equal(caps.revealPath, true)
+      assert.equal(caps.lanInfo, true)
+      assert.ok(Array.isArray(caps.dialogs) && caps.dialogs.includes('powershell'), 'Windows picker backend listed: ' + JSON.stringify(caps.dialogs))
+
+      // bridge.lan lists the real interfaces and addresses on the gateway port.
+      const lan = await gw.rpc('bridge.lan', {})
+      assert.equal(typeof lan.hostname, 'string')
+      assert.ok(Array.isArray(lan.interfaces))
+      assert.ok(Array.isArray(lan.addresses))
+      assert.ok(lan.addresses.length >= 1, 'this machine has at least one LAN IPv4: ' + JSON.stringify(lan.addresses))
+      assert.equal(lan.gatewayPort, gw.port)
+      assert.equal(lan.primary, lan.addresses[0].address)
+      assert.equal(lan.primaryUrl, `http://${lan.addresses[0].address}:${gw.port}`)
+      assert.equal(lan.lanEnabled, true, 'the earlier settings subtest turned LAN sharing on')
+      // gateway.status carries the same network block.
+      const st = await gw.rpc('gateway.status', {})
+      assert.ok(st.network && st.network.primary === lan.primary, 'gateway.status.network = ' + JSON.stringify(st.network))
+      assert.ok(st.network.addresses.some((a) => a.address === lan.primary && a.kind === 'local'))
+      assert.equal(st.lanEnabled, true)
+      // exportInfo keeps its 0.2.x contract: LAN URLs while sharing is on.
+      const expOn = await gw.rpc('bridge.exportInfo', { protocol: 'anthropic' })
+      assert.ok(Array.isArray(expOn.lanUrls) && expOn.lanUrls.length >= 1, 'lanUrls while LAN is on: ' + JSON.stringify(expOn.lanUrls))
+      assert.ok(expOn.lanUrls.every((u) => u.startsWith('http://') && u.endsWith(':' + gw.port)))
+
+      // bridge.saveFile: writes text and base64 to the chosen path, refuses
+      // overwrite without overwrite:true, refuses a missing folder.
+      const outDir = path.join(gw.tmp, 'native-out')
+      fs.mkdirSync(outDir, { recursive: true })
+      const txt = path.join(outDir, 'words.txt')
+      const saved = await gw.rpc('bridge.saveFile', { path: txt, text: 'alpha\nbeta\n' })
+      assert.equal(saved.ok, true)
+      assert.equal(saved.bytes, 11)
+      assert.equal(saved.overwritten, false)
+      assert.equal(fs.readFileSync(txt, 'utf8'), 'alpha\nbeta\n')
+      let conflict = null
+      try { await gw.rpc('bridge.saveFile', { path: txt, text: 'x' }) } catch (e) { conflict = e }
+      assert.ok(conflict && /-32001|exists/.test(String(conflict.message)), 'second save refused: ' + (conflict && conflict.message))
+      const over = await gw.rpc('bridge.saveFile', { path: txt, text: 'x', overwrite: true })
+      assert.equal(over.overwritten, true)
+      assert.equal(fs.readFileSync(txt, 'utf8'), 'x')
+      const png = Buffer.from('89504e470d0a1a0a00ff', 'hex')
+      const bin = path.join(outDir, 'card.png')
+      await gw.rpc('bridge.saveFile', { path: bin, base64: png.toString('base64') })
+      assert.deepEqual(fs.readFileSync(bin), png)
+      let missing = null
+      try { await gw.rpc('bridge.saveFile', { path: path.join(outDir, 'no-such', 'a.txt'), text: 'x' }) } catch (e) { missing = e }
+      assert.ok(missing && /-32002|does not exist/.test(String(missing.message)), 'missing folder refused: ' + (missing && missing.message))
+
+      // bridge.readFile reads back text / base64; a folder or missing file errors.
+      const rd = await gw.rpc('bridge.readFile', { path: txt })
+      assert.equal(rd.ok, true)
+      assert.equal(rd.text, 'x')
+      const rb = await gw.rpc('bridge.readFile', { path: bin, as: 'base64' })
+      assert.equal(Buffer.from(rb.base64, 'base64').toString('hex'), png.toString('hex'))
+
+      // bridge.openPath checks the path exists (the shell reveal is not run in
+      // the test host: a missing path is refused before any process starts).
+      let noPath = null
+      try { await gw.rpc('bridge.openPath', { path: path.join(outDir, 'nope') }) } catch (e) { noPath = e }
+      assert.ok(noPath && /-32002|does not exist/.test(String(noPath.message)), 'openPath missing: ' + (noPath && noPath.message))
+      let emptyPath = null
+      try { await gw.rpc('bridge.openPath', { path: '' }) } catch (e) { emptyPath = e }
+      assert.ok(emptyPath && /-32602|required/.test(String(emptyPath.message)), 'openPath empty: ' + (emptyPath && emptyPath.message))
+    })
+
+    await t.test('Tier 3 folder picker: the real /api/plugins/choose route opens and can be cancelled', async () => {
+      // The Plugins page's browse button posts /api/plugins/choose, which runs
+      // Windows.ChooseFolder (the system FolderBrowserDialog). Here the request
+      // is started with its own id and a "cancel" notification closes the
+      // dialog at once, so no user click is needed in the test.
+      const id = 'live-choose'
+      const choose = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('folder picker route did not answer')), 20000)
+        gw.onResponse(id, (msg) => {
+          clearTimeout(timer)
+          if (msg.error) reject(new Error(JSON.stringify(msg.error)))
+          else resolve(msg.result)
+        })
+        gw.send({ jsonrpc: '2.0', id, method: 'http.request', params: { method: 'POST', path: '/api/plugins/choose', body: '{}' } })
+        setTimeout(() => gw.send({ jsonrpc: '2.0', method: 'cancel', params: { id } }), 1500)
+      })
+      const res = await choose
+      assert.ok(res && res.status === 200, 'choose route answered: ' + JSON.stringify(res && { status: res.status, body: res.body && res.body.slice(0, 200) }))
+      const body = JSON.parse(res.body)
+      assert.equal(body.dir, '', 'cancelled picker answers the empty folder')
+      // The bridge is still alive and the picker usable afterwards.
+      const caps = await gw.rpc('bridge.capabilities', {})
+      assert.equal(caps.tier, 3)
     })
   } finally {
     await new Promise((r) => upstream.server.close(r))

@@ -180,7 +180,12 @@ func (b *Bridge) handleLine(ctx context.Context, line []byte) *rpcResponse {
 		params = json.RawMessage("{}")
 	}
 
-	result, rpcErr := b.dispatch(ctx, req.Method, params)
+	// Bound the request to its own cancel frame: a "cancel" notification
+	// naming this request's id cancels it (long-running pickers answer
+	// canceled at once).
+	reqCtx, release := b.trackRequest(ctx, string(bytes.TrimSpace(req.ID)))
+	result, rpcErr := b.dispatch(reqCtx, req.Method, params)
+	release()
 	if isNotification {
 		return nil
 	}
@@ -199,6 +204,15 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 		res any
 		err error
 	)
+	// A long dialog (bridge.chooseFolder: the user may leave it open) still
+	// closes when the caller sends {"method":"cancel","params":{"id":<the
+	// request's id>}}: the request's context is cancelled and it answers
+	// {path:"", canceled:true} at once. The cancel frame itself has no
+	// response.
+	if method == "cancel" {
+		b.cancelRequest(params)
+		return nil, nil
+	}
 	switch method {
 	case "http.request":
 		res, err = b.handleHTTPRequest(ctx, params)
@@ -216,6 +230,22 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 		res, err = b.handleMigration(ctx, params)
 	case "gateway.status":
 		res, err = b.handleGatewayStatus(), nil
+	case "bridge.lan":
+		res, err = b.handleLan(params)
+	case "bridge.capabilities":
+		res, err = b.handleCapabilities(params)
+	case "bridge.chooseFolder":
+		res, err = b.handleChooseFolder(ctx, params)
+	case "bridge.saveDialog":
+		res, err = b.handleSaveDialog(ctx, params)
+	case "bridge.openDialog":
+		res, err = b.handleOpenDialog(ctx, params)
+	case "bridge.saveFile":
+		res, err = b.handleSaveFile(params)
+	case "bridge.readFile":
+		res, err = b.handleReadFile(params)
+	case "bridge.openPath":
+		res, err = b.handleOpenPath(params)
 	default:
 		return nil, rpcError(CodeMethodNotFound, "method not found: "+method, nil)
 	}
@@ -251,4 +281,42 @@ func (b *Bridge) writeJSON(v any) error {
 
 func (b *Bridge) emitNotification(method string, params any) error {
 	return b.writeJSON(rpcNotification{JSONRPC: "2.0", Method: method, Params: params})
+}
+
+// trackRequest registers a cancellable context for one incoming request id
+// so a later {"method":"cancel","params":{"id":id}} notification can stop
+// it. Requests without an id share the parent context.
+func (b *Bridge) trackRequest(parent context.Context, id string) (context.Context, func()) {
+	if id == "" || id == "null" {
+		return parent, func() {}
+	}
+	ctx, cancel := context.WithCancel(parent)
+	b.reqMu.Lock()
+	b.reqCancels[id] = cancel
+	b.reqMu.Unlock()
+	return ctx, func() {
+		b.reqMu.Lock()
+		delete(b.reqCancels, id)
+		b.reqMu.Unlock()
+		cancel()
+	}
+}
+
+func (b *Bridge) cancelRequest(raw json.RawMessage) {
+	var p struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	id := string(bytes.TrimSpace(p.ID))
+	if id == "" || id == "null" {
+		return
+	}
+	b.reqMu.Lock()
+	cancel := b.reqCancels[id]
+	b.reqMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
