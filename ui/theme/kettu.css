@@ -1,83 +1,79 @@
-/* Kettu theme bridge.
- *
- * The page gets Kettu's CSS custom properties on :root (--bg-app,
- * --bg-surface, --text-primary, --primary-from, …) and never loads Kettu's
- * own stylesheet. Map Magpie's palette variables to them; when a token is
- * absent (a plain browser, the mock preview), fall back to Magpie's own
- * light/dark values.
- */
-:root,
-:root[data-theme="light"] {
-  --bg: var(--bg-app, #f4f4f6);
-  --card: var(--bg-surface, #ffffff);
-  --card-2: var(--bg-surface-2, var(--bg-elevated, #f9f9fb));
-  --pill: var(--bg-elevated, var(--bg-surface-2, #f1f1f4));
-  --pill-hover: var(--bg-hover, #e9e9ee);
-  --seg-track: var(--bg-elevated, #e6e6eb);
-  --seg-thumb: var(--bg-surface, var(--card));
-  --line: var(--border-color, var(--border, #e3e3e8));
-  --line-2: var(--border-subtle, #ececf0);
-  --fg: var(--text-primary, #1c1c21);
-  --fg-2: var(--text-secondary, #4b4b53);
-  --muted: var(--text-muted, var(--text-secondary, #68686f));
-  --faint: var(--text-tertiary, var(--text-muted, #6e6e76));
-  --ctl-fg: var(--text-secondary, #63636b);
-  --accent: var(--primary-from, #4f46e5);
-  --accent-soft: var(--primary-soft, #eeedfd);
-  --accent-fg: var(--text-on-primary, #ffffff);
-  --sel: var(--primary-soft, #ecebfb);
-  --green: var(--success, #189a58);
-  --red: var(--danger, #c13232);
-  --amber: var(--warning, #b45309);
-  --pop-bg: var(--bg-surface, rgba(255, 255, 255, 0.94));
+/* Custom pages receive tokens, not the host's stylesheet. Resolve the
+ * upstream component variables against those tokens, including during boot.
+ * light-dark supplies local preview defaults, not a second theme setting. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+:root:root {
+  --bg: var(--bg-app, light-dark(#fafafa, #191a1c));
+  --card: var(--bg-surface, light-dark(#fff, #222326));
+  --card-2: var(--bg-subtle, light-dark(#f4f5f6, #292a2e));
+  --pop-bg: var(--bg-raised, var(--card));
+  --pill: var(--card-2);
+  --pill-hover: var(--bg-hover, light-dark(#ebeced, #313238));
+  --line: var(--border-default, light-dark(#dcdee2, #3e4045));
+  --line-2: var(--border-subtle, light-dark(#ebebed, #323438));
+  --kg-edge: var(--border-strong, light-dark(#babdc4, #575a61));
+  --fg: var(--text-primary, light-dark(#222428, #eeeff2));
+  --fg-2: var(--text-secondary, light-dark(#50535b, #c6c8cc));
+  --muted: var(--text-tertiary, light-dark(#696d75, #a4a7ae));
+  --faint: var(--muted);
+  --ctl-fg: var(--fg-2);
+  --accent: var(--primary-from, light-dark(#26282c, #edeef0));
+  --accent-fg: var(--primary-foreground, light-dark(#fff, #1a1b1e));
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, var(--card));
+  --sel: var(--accent-soft);
+  --mark: var(--fg);
+  --kg-hover: var(--primary-hover-from, color-mix(in srgb, var(--accent) 88%, var(--accent-fg)));
+  --kg-ring: var(--focus, var(--accent));
+  --green: var(--success, light-dark(#15744f, #7cd6ab));
+  --red: var(--danger, light-dark(#b42e36, #ff9696));
+  --amber: var(--warning, light-dark(#915719, #eac18e));
+  --green-soft: var(--success-tint, color-mix(in srgb, var(--green) 10%, var(--card)));
+  --red-soft: var(--danger-tint, color-mix(in srgb, var(--red) 10%, var(--card)));
+  --amber-soft: var(--warning-tint, color-mix(in srgb, var(--amber) 11%, var(--card)));
+  --drift: var(--red);
+  --drift-soft: var(--red-soft);
+  --confirm-fill: var(--red);
+  --confirm-fg: light-dark(white, #18181b);
+  --seg-track: var(--card-2);
+  --seg-thumb: var(--card);
+  --seg-edge: 0 0 0 1px var(--line);
+  --shadow: 0 3px 12px rgb(0 0 0 / 10%);
+  --kg-scrim: light-dark(rgb(22 24 29 / 24%), rgb(0 0 0 / 45%));
+  --font: var(--font-sans, system-ui, 'Segoe UI', 'Microsoft YaHei UI', sans-serif);
+  --code: var(--font-mono, ui-monospace, 'Cascadia Mono', Consolas, monospace);
+  --ui-font: var(--font);
+  --code-font: var(--code);
+  --kg-sm: var(--radius-sm, 5px);
+  --kg-md: var(--radius-md, 7px);
+  --kg-lg: var(--radius-lg, 11px);
+  --kg-tiny: calc(11px * var(--ui-scale, 1));
+  --kg-note: calc(12px * var(--ui-scale, 1));
+  --kg-body: calc(13px * var(--ui-scale, 1));
+  --kg-name: calc(14px * var(--ui-scale, 1));
+  --kg-heading: calc(17px * var(--ui-scale, 1));
+  --kg-control: max(31px, calc(2.25 * var(--kg-body)));
+  --kg-head: max(53px, calc(3.5 * var(--kg-body)));
+  --kg-gutter: clamp(12px, 2.2vw, 28px);
+  --kg-inset: max(var(--kg-gutter), 50% - 590px);
+  --find-gap: 14px;
+  /* plugin/assets/icon.png → Pillow: resize((56, 56), Image.Resampling.LANCZOS),
+   * save('icon.webp', quality=94, method=6), then base64-encode its bytes. */
+  --kg-fox: url('data:image/webp;base64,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');
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: var(--bg-app, #1a1a1e);
-    --card: var(--bg-surface, #232327);
-    --card-2: var(--bg-surface-2, var(--bg-elevated, #1f1f23));
-    --pill: var(--bg-elevated, var(--bg-surface-2, #2d2d33));
-    --pill-hover: var(--bg-hover, #36363d);
-    --seg-track: var(--bg-elevated, rgba(255, 255, 255, 0.035));
-    --seg-thumb: var(--bg-surface, rgba(255, 255, 255, 0.15));
-    --line: var(--border-color, var(--border, #333339));
-    --line-2: var(--border-subtle, #2c2c32);
-    --fg: var(--text-primary, #ededf1);
-    --fg-2: var(--text-secondary, #b9b9c1);
-    --muted: var(--text-muted, var(--text-secondary, #9c9ca6));
-    --faint: var(--text-tertiary, var(--text-muted, #90909a));
-    --ctl-fg: var(--text-secondary, #a1a1aa);
-    --accent: var(--primary-from, #a5b4fc);
-    --accent-soft: var(--primary-soft, #2b2c47);
-    --accent-fg: var(--text-on-primary, #14142a);
-    --sel: var(--primary-soft, #33345a);
-    --green: var(--success, #6fd99b);
-    --red: var(--danger, #f28b82);
-    --amber: var(--warning, #f2b544);
-    --pop-bg: var(--bg-surface, rgba(38, 38, 43, 0.96));
-  }
+html, body { background: var(--bg-app, var(--bg)); color: var(--text-primary, var(--fg)); }
+body.kg-port, .kg-loading, .kg-boot-error {
+  font: 400 var(--kg-body)/1.5 var(--font);
+  letter-spacing: normal;
 }
-:root[data-theme="dark"] {
-  --bg: var(--bg-app, #1a1a1e);
-  --card: var(--bg-surface, #232327);
-  --card-2: var(--bg-surface-2, var(--bg-elevated, #1f1f23));
-  --pill: var(--bg-elevated, var(--bg-surface-2, #2d2d33));
-  --pill-hover: var(--bg-hover, #36363d);
-  --seg-track: var(--bg-elevated, rgba(255, 255, 255, 0.035));
-  --seg-thumb: var(--bg-surface, rgba(255, 255, 255, 0.15));
-  --line: var(--border-color, var(--border, #333339));
-  --line-2: var(--border-subtle, #2c2c32);
-  --fg: var(--text-primary, #ededf1);
-  --fg-2: var(--text-secondary, #b9b9c1);
-  --muted: var(--text-muted, var(--text-secondary, #9c9ca6));
-  --faint: var(--text-tertiary, var(--text-muted, #90909a));
-  --ctl-fg: var(--text-secondary, #a1a1aa);
-  --accent: var(--primary-from, #a5b4fc);
-  --accent-soft: var(--primary-soft, #2b2c47);
-  --accent-fg: var(--text-on-primary, #14142a);
-  --sel: var(--primary-soft, #33345a);
-  --green: var(--success, #6fd99b);
-  --red: var(--danger, #f28b82);
-  --amber: var(--warning, #f2b544);
-  --pop-bg: var(--bg-surface, rgba(38, 38, 43, 0.96));
+body.kg-port { --ground: var(--bg); }
+.kg-port :is(code, kbd, pre, .mono) { font-family: var(--code); }
+.kg-port :is(button, input, textarea, summary, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--kg-ring);
+  outline-offset: 1px;
+}
+.kg-port :is(input, textarea)::placeholder { color: var(--text-placeholder, var(--muted)); opacity: 1; }
+.kg-port :is(input, textarea, button, .row, p, code)::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+@media (pointer: coarse) {
+  :root:root { --kg-control: max(38px, calc(2.5 * var(--kg-body))); }
 }

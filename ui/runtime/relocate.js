@@ -19,6 +19,52 @@
   function q(sel) {
     return D.querySelector(sel)
   }
+  // The script runs before uiState hydration. Never paint the upstream
+  // application chrome, even when opening the bridge takes a while.
+  function isChinese() {
+    return /^zh/i.test(W.__kgLocale || W.kettu?.locale || D.documentElement.lang)
+  }
+  const loading = D.createElement('div')
+  loading.className = 'kg-loading'
+  loading.setAttribute('role', 'status')
+  loading.textContent = isChinese() ? '正在连接网关…' : 'Connecting to the gateway…'
+  D.body.appendChild(loading)
+  W.bootPrefs.noBird = true
+  if (W.kettu?.locale) W.bootPrefs.lang = isChinese() ? 'zh' : 'en'
+  else if (W.__kgBridge.isMock) W.bootPrefs.lang = W.__KG_GOLDEN.settings?.lang || 'zh'
+
+  const title = q('#pageTitle')
+  title.classList.remove('sr-only')
+  const heading = D.createElement('div')
+  heading.className = 'kg-heading'
+  title.before(heading)
+  const menu = D.createElement('button')
+  menu.type = 'button'
+  menu.id = 'kgPages'
+  menu.setAttribute('popovertarget', 'side')
+  menu.setAttribute('aria-expanded', 'false')
+  menu.setAttribute('aria-controls', 'side')
+  menu.setAttribute('aria-labelledby', 'pageTitle kgSwitch')
+  const hint = D.createElement('span')
+  hint.id = 'kgSwitch'
+  hint.className = 'sr-only'
+  hint.dataset.t = ''
+  hint.textContent = 'Switch page'
+  menu.append(hint)
+  heading.append(title, menu)
+
+  const credits = D.createElement('details')
+  credits.className = 'kg-credit'
+  const summary = D.createElement('summary')
+  summary.dataset.t = ''
+  summary.textContent = 'Open source'
+  const link = D.createElement('button')
+  link.type = 'button'
+  link.textContent = 'yetone/magpie · MIT ↗'
+  link.onclick = () => W.__kgBridge.openExternal('https://github.com/yetone/magpie/blob/4a359a7a6e7172ebfb11b539c80377bd4b443ba8/LICENSE', 'open')
+  credits.append(summary, link, '© 2026 yetone')
+  q('.side-foot').append(credits)
+
   function makeSection(id, title) {
     var sec = D.createElement('section')
     sec.className = 'kg-embed'
@@ -77,6 +123,14 @@
     if (!moved || !moved.length) return
     var sec = makeSection('kgMaskSettings', 'Masking settings')
     for (var i = 0; i < moved.length; i++) sec.appendChild(moved[i])
+    // Keep the actual third-party destination with the sharing controls.
+    const receiver = D.createElement('details')
+    receiver.className = 'kg-source'
+    const title = D.createElement('summary')
+    title.dataset.t = ''
+    title.textContent = 'Statistics recipient (third party)'
+    receiver.append(title, 'usemagpie.ai')
+    sec.querySelector('#shareList')?.after(receiver)
     var one = q('#maskOne')
     if (one && one.parentNode === host) host.insertBefore(sec, one.nextSibling)
     else host.appendChild(sec)
@@ -105,7 +159,12 @@
         box.setAttribute('role', 'alert')
         D.body.appendChild(box)
       }
-      box.textContent = 'Kettu Gateway UI failed to start: ' + String((e && e.message) || e)
+      loading.remove()
+      const title = D.createElement('strong')
+      title.textContent = isChinese() ? '网关控制台未能启动' : 'Gateway console failed to start'
+      const help = D.createElement('p')
+      help.textContent = isChinese() ? '请检查网关状态，然后重新打开此面板。' : 'Check the gateway status, then reopen this panel.'
+      box.replaceChildren(title, help, String((e && e.message) || e))
     } catch (_) {
       /* ignore */
     }
@@ -115,11 +174,6 @@
     relocateGatewaySettings()
     relocateMaskSettings()
     hideRemovedViews()
-    // Translate the new section headings and anything that moved.
-    try {
-      if (typeof W.setLocale === 'function') W.setLocale(D.documentElement.lang || 'zh')
-    } catch (_) {
-      /* ignore */
-    }
+    loading.remove()
   }
 })()

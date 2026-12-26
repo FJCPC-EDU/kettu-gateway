@@ -1,14 +1,11 @@
-# Kettu 网关 UI — Magpie 上游前端 1:1 移植
+# Kettu 网关控制台
 
-`plugin/sh.kettu/ui/index.html` 是 yetone/magpie 前端（commit
-`4a359a7a6e7172ebfb11b539c80377bd4b443ba8`）的 **1:1 单文件移植**：保留上游的
-DOM 结构、class 名、样式、文案与交互语义，只替换运输层（`kettu.postMessage`
-↔ Tier 2）、存储、图标、外链、主题与导航外壳。页面本身没有网络、没有
-iframe、没有 `localStorage`/`cookie` 原生访问、没有 `eval`/`new Function`、没有
-外链导航。
-
-上游只作为构建时输入（临时 checkout，不入库）；本目录是全部移植源码与
-构建产物。
+`plugin/sh.kettu/ui/index.html` 由仓库内 `upstream/magpie`（yetone/magpie，MIT，
+`4a359a7a6e7172ebfb11b539c80377bd4b443ba8`）与本目录的适配层构建。七页复用
+上游组件、操作与协议，使用网关插件的狐狸标识、Kettu 主题和响应式导航。
+修改 `ui/` 或构建期适配后重新生成单文件，不手改产物或上游副本。
+页面通过 `kettu.postMessage` 连接 Tier 2，没有直接网络访问、iframe、原生
+`localStorage`/`cookie` 访问、`eval`/`new Function` 或外链导航。
 
 ## 目录
 
@@ -17,13 +14,13 @@ iframe、没有 `localStorage`/`cookie` 原生访问、没有 `eval`/`new Functi
 | `ui/port.config.mjs` | 移植清单：上游 commit、核心脚本/懒模块入口、导航三组七页、排除列表、样式与 runtime 文件、5 MB 上限 |
 | `ui/runtime/guard.js` | 导航守卫（最先执行）：`window.__kgNoop`、运行时中和 `Location.reload/replace/assign`、捕获阶段拦截 `a[href]` 点击 |
 | `ui/runtime/bridge.js` | 页面运行时：`window.kettu` 桥、`fetch` shim（`http.request` + `http.chunk`）、限流队列、host 事件节流/隐藏页延迟、`localStorage` 内存 shim + uiState 白名单、图标、外链、主题/语言、Trusted Types、mock host 与 golden 夹具；`history.replaceState/pushState` 为纯 no-op |
-| `ui/runtime/relocate.js` | 把 Settings 的网关网络设置与脱敏隐私设置搬进 Gateway / Masking 页面（`#kgGatewaySettings` / `#kgMaskSettings`），隐藏被移除的页面 |
-| `ui/runtime/boot.js` | 启动顺序：`bridge.ready()`（uiState 水合）→ `__kgApp()` → `__kgRelocate()` → 导出 `window.*` → 上游 `start.js` |
-| `ui/runtime/app-helpers.js` | 注入 `__kgApp` 的辅助函数：图标走 bridge、`__kgRedirectView` 把已移除页面重定向到嵌入宿主 |
-| `ui/adapt/start.js` | 替换上游 `start.js`：打开七页之一、默认 Providers、映射 `?view=`/`magpie.lastView`、不打开移除页面 |
-| `ui/adapt/extra-i18n.js` | 追加三条中文标题（网关设置 / 脱敏设置 / Kettu 网关） |
-| `ui/theme/kettu.css` | Kettu 宿主 CSS 变量 → Magpie 变量的桥接（不引用宿主样式表） |
-| `ui/theme/shell.css` | 七页外壳与被移除页面/导航的隐藏规则 |
+| `ui/runtime/relocate.js` | 启动与错误态、窄屏菜单和开源许可；把网络和隐私设置搬进 Gateway / Masking 页面（`#kgGatewaySettings` / `#kgMaskSettings`） |
+| `ui/runtime/boot.js` | 启动顺序：`bridge.ready()`（uiState 水合）→ `__kgApp()` → `__kgRelocate()` → 导出 `window.*` → `ui/adapt/start.js` |
+| `ui/runtime/app-helpers.js` | 注入 `__kgApp`：响应式导航、标题、图标、插件来源、脱敏演示及已移除页面重定向 |
+| `ui/adapt/start.js` | 首屏、语言切换、供应商选择器与错误重试、按需展开的用量明细 |
+| `ui/adapt/extra-i18n.js` | 所有内置插件词典加载后、`app.js` 首次 `setLocale` 前应用中英界面文案；不扫描用户数据 |
+| `ui/theme/kettu.css` | Kettu 宿主色彩、字体、缩放、圆角令牌与插件图标（不引用宿主样式表） |
+| `ui/theme/shell.css` | 三种导航布局、控件、七页内容及弹窗的适配样式 |
 | `ui/mock/golden.json` | 从真实 `/api` 录制的 golden 响应（Go 网关/宿主未就绪时供 mock host 使用） |
 | `scripts/ui-port.mjs` | 构建脚本：读取上游 checkout → 改写/装配/压缩 → 5,000,000 B 门禁 → 写出 `plugin/sh.kettu/ui/index.html` |
 
@@ -46,26 +43,22 @@ Settings 不作为独立页面。
 ## 构建
 
 ```bash
-# 1) 依赖（esbuild / terser / jsdom 为 plugin devDependencies）
-npm --prefix plugin install
+# 在仓库根目录执行。build.mjs 构建宿主脚本和网关，不生成控制台。
+npm --prefix plugin ci
+node scripts/ui-port.mjs upstream/magpie
+node scripts/build.mjs
+node --test plugin/test/*.test.mjs
 
-# 2) 取上游源码（仅构建时需要；不要提交）
-git clone https://github.com/yetone/magpie.git /tmp/magpie-upstream
-git -C /tmp/magpie-upstream checkout 4a359a7a6e7172ebfb11b539c80377bd4b443ba8
-
-# 3) 生成单文件页面
-node scripts/ui-port.mjs /tmp/magpie-upstream
-
-# 可选：
-node scripts/ui-port.mjs /tmp/magpie-upstream --out /tmp/kg-out --minify esbuild
-node scripts/ui-port.mjs /tmp/magpie-upstream --out /tmp/kg-out --no-minify   # 调试，>5MB 会以退出码 3 结束
+# 可选：快速预览或调试，调试版本超过 5 MB 时以退出码 3 结束。
+node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --minify esbuild
+node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --no-minify
 ```
 
 构建脚本要求 `<upstream>` 下存在 `internal/gui/assets`。输出
 `plugin/sh.kettu/ui/index.html`（单文件：一个 `<style>` + 一个内联
 `<script>`，无 `<link>`/`<script src>`/外部字体图片）。文件/目录总大小超过
-**5,000,000 B** 时以退出码 `3` 失败（输出仍会写出，便于排查）。默认压缩器为
-terser（约 4.26 MB，余量约 737 KB）；`--minify esbuild` 也可用（约 4.70 MB）。
+**5,000,000 B** 时以退出码 `3` 失败（输出仍会写出，便于排查）。正式产物使用
+默认的 terser；可用 `--minify esbuild` 加快本地预览。
 
 ### 构建期改写摘要
 
@@ -347,8 +340,10 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
 
 ## 与上游 DOM 的差异
 
-除下列各点外，七个页面的 DOM 结构、class、id、文案与交互与上游一致（上游
-品牌名 magpie 也原样保留）：
+保留上游的页面 ID、业务操作和桥接协议。主题和布局由 `ui/theme` 覆盖；
+`--kg-fox` 是 `plugin/assets/icon.png` 的 56 × 56 WebP 缩略图，顶栏、侧栏、
+路由和脱敏图共用。界面文案与用户数据、安装目标分开处理：保留原包名、
+作者、外链和开源声明；本机回环连接示例使用任意占位值 `kettu`，不改实际网关密钥。
 
 1. **外壳**：HTML 标题改为「Kettu 网关」；`<html lang="zh-CN"
    data-theme="dark">`；上游外链的样式/脚本合并为一个内联 `<style>` +
@@ -357,8 +352,9 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
 2. **`#nav`**：只保留三组 `.nav-gl[data-gl]`（`models`/`insights`/`extend`）
    与七个 `button[data-view]`（`providers`、`routing`、`groups`、`gateway`、
    `usage`、`masking`、`plugins`），按钮内部图标/span 标记原样；其余上游
-   导航按钮、子导航项全部移除。顶栏布局（无侧栏）下 `groups` 沿用上游
-   `markNav` 规则高亮「路由」；侧栏布局下高亮「路由组」自身。
+   导航按钮、子导航项全部移除。`#nav` 仅有一份：宽屏侧栏（可收起）、
+   704–1023 px 横排标签、更窄时由标题打开的菜单。三种可见导航都能直接
+   选中「路由组」。用量和插件的子标签留在内容区。
 3. **被移除页面的宿主**：`#view-agents`、`#view-settings` 等仍留在 DOM（上游
    脚本按 id 绑定），统一加 `hidden` 且永不显示；`body` 增加 `kg-port`
    类；`show()` 把 `settings` 重定向到 `gateway`，`agents`/`sessions`/
@@ -390,28 +386,17 @@ node --test test/ui-pages.test.mjs    # jsdom 假 DOM 冒烟：七页渲染、�
    `api("open")`（不触发导航）；`location.reload/replace/assign` 统一改写成
    `window.__kgNoop(...)`，`history.replaceState/pushState` 为纯 no-op。
 7. **状态/错误呈现**：无 `window.kettu` 时为 mock 模式；有宿主时失败请求以
-   HTTP 502 进入上游错误处理；启动失败时 `#kgBootError` 显示
-   `Kettu Gateway UI failed to start: ...`（仅在 boot 抛错时出现，正常启动不
-   存在）。`#usageReload` 等动态标题在 `data-en-title` 不再被空值覆盖。
+   HTTP 502 进入上游错误处理。启动异常时 `#kgBootError` 显示本地化提示；
+   首次读取供应商失败时可原地重试。`#usageReload` 等动态标题不会再被空值覆盖。
 8. **被排除的插件页面**（Library / Sessions / OTel / Skydive / Search）不
    注册、不渲染；上游依赖它们的函数点用 no-op 桩替代；Markdown 代码块的
    mermaid/math 渲染不加载（原始代码块保留）。
 
 ## 体积报告
 
-最近一次生产构建（terser，上游 `4a359a7`）：
-
-```text
-output plugin/sh.kettu/ui/index.html   4,263,740 bytes
-  shell html   56,076 B
-  css         655,320 B (7 files)
-  js        3,552,029 B (28 core scripts, 191 lazy modules, 20 excluded)
-  dir total  4,263,740 B / limit 5,000,000 B   (736,260 B headroom)
-```
-
-（精确数值以 `node scripts/ui-port.mjs <upstream>` 末尾输出与
-`plugin/test/ui-port.test.mjs` 的实测为准；esbuild 压缩约 4.70 MB，仍有约
-303 KB 余量。）
+以 `node scripts/ui-port.mjs upstream/magpie` 末尾输出与
+`plugin/test/ui-port.test.mjs` 的实测为准。门禁按整个 `plugin/sh.kettu/ui/`
+目录的字节数计算，图标也包含在单文件中。
 
 ## 未决问题 / 对接假设
 
@@ -422,18 +407,15 @@ output plugin/sh.kettu/ui/index.html   4,263,740 bytes
   `bridge openExternal`）、`kettu.exportInfo`/`loopbackKey`（如页面调用）、
   host 事件 `state` / `usage` / `plugin.install`。页面 TXT 白名单等
   `ui/runtime/bridge.js` 是实现基线。
-- **旧 Tier 2 静态断言**：`plugin/test/tier2.test.mjs`（另一轨道，本轨按约束
-  不改）包含针对旧版控制台 `index.html` 的断言（如不得出现 `.innerHTML=`、
-  `fetch(`、≥80 个 `P('` 预设、旧 UI 文案等），在新单文件构建下会失败；需
-  Tier 2 轨道更新其 UI 断言。`tier2` 非 UI 测试不受影响。
 - **mock 图标**：mock host 只生成字母占位 SVG，不包含上游真实品牌图标；真实
   图标需 Tier 2 `bridge.icon` 返回 `data:`/`blob:` URL。
 - **mock `/api` 覆盖**：已录制七页主要响应与 Usage 的 context/tune/sessions
   空态默认值；其它未录制的接口返回 `{}`，可能在对应交互中只显示空态。真实
   环境由网关/宿主响应决定。
-- **动态设置行翻译时序**：mock 中 `loadSettings` 与 `load` 的响应顺序可能与
-  真实宿主不同，jsdom 测试里部分动态设置行可能暂时保留英文（不影响结构、
-  id、功能；真实浏览器（headless Edge 冒烟）中为中文）。
+- **布局验收**：`ui-pages.test.mjs` 检查加载后控件样式、脱敏演示、插件
+  安装目标和语言切换；jsdom 不做排版。改字号、表头或面板布局时还要用
+  浏览器在窄屏与 `--ui-scale: 1.5` 下确认 `.mo-cap` 在两列 `.mo-col`
+  下方，`.pm-manual` 不覆盖 `.pm-card`，且整页无横向溢出。
 - **跨页并发刷新**：已为 `renderArchive`、`redrawNoNames`、`redrawSuffix`、
   `markUpstream`、`renderProviders(Loading)`、`renderAgents`、
   `renderUsageEvery` 加隐藏页防护；若 Tier 2 接了新的高频事件或其它上游页

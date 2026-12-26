@@ -399,3 +399,128 @@ test('provider editor opens from a row and closes without leaving errors', async
   assert.equal(d.querySelector('#status')?.textContent || '', '')
   assert.equal(errors.length, 0, errors.join('\n'))
 })
+
+test('provider actions and add dialog keep their own focus and release the background', async () => {
+  const escape = () => d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  if (d.querySelector('#view-providers').hidden) d.querySelector('#nav [data-view="providers"]').click()
+  await waitFor(() => d.querySelector('#providers .kg-more'), 'provider actions')
+  d.querySelector('#providers .kg-more').click()
+  await waitFor(() => d.querySelector('.row-menu [role="menuitem"]'), 'provider menu')
+  escape()
+  d.querySelector('#addProvider').click()
+  const sheet = d.querySelector('#addSheet')
+  await waitFor(() => !sheet.hidden && sheet.getAttribute('role') === 'dialog', 'add dialog')
+  assert.equal(d.querySelector('#side').inert, true)
+  assert.ok(sheet.querySelector('.find').getAttribute('aria-label'))
+  const custom = [...sheet.querySelectorAll('.add-tools button')].find((b) => /自定义|Custom/.test(b.textContent))
+  custom.click()
+  await waitFor(() => !d.querySelector('#modal').hidden, 'custom provider editor')
+  escape()
+  await waitFor(() => d.querySelector('#modal').hidden, 'back to add dialog')
+  assert.equal(sheet.hidden, false)
+  assert.equal(d.querySelector('#side').inert, true)
+  d.querySelector('#pvBack').click()
+  await waitFor(() => sheet.hidden && !d.querySelector('#side').inert && !d.querySelector('.top').inert, 'interactive shell')
+  assert.equal(d.activeElement, d.querySelector('#addProvider'))
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+// jsdom cannot measure line boxes. Check the sizing/positioning contract on
+// the real, populated elements; verify collisions at large text in Chromium.
+test('scaled text: masking rows size their flow and the install form follows the cards', async () => {
+  d.documentElement.style.setProperty('--ui-scale', '1.5')
+  d.querySelector('#nav [data-view="masking"]').click()
+  await waitFor(() => countRows('#maskCard .mo-node') > 1, 'masking flow')
+  const flow = d.querySelector('#maskCard .mo-flow')
+  assert.equal(w.getComputedStyle(flow).minHeight, 'min-content')
+  assert.notEqual(w.getComputedStyle(d.querySelector('#maskDemo .md-sub')).whiteSpace, 'nowrap')
+  // A throttled webview may not deliver its first intersection or animation
+  // frame. Opening and seeking must still show the text without a video.
+  d.querySelector('#mdRow').click()
+  const demo = d.querySelector('#maskDemo .kg-demo')
+  const seek = demo.querySelector('input[type="range"]')
+  assert.equal(seek.max, '7')
+  assert.match(demo.textContent, /1 \/ 8/)
+  for (let i = 1; i <= 7; i++) {
+    seek.value = i
+    seek.dispatchEvent(new w.Event('input'))
+    assert.equal(demo.querySelector('span').textContent, `${i + 1} / 8`)
+    assert.doesNotMatch(demo.textContent, /magpie|小鹊|喜鹊/i)
+  }
+  d.querySelector('#mdRow').click()
+  d.querySelector('#nav [data-view="plugins"]').click()
+  await waitFor(() => countRows('#view-plugins .lib-tabs button') === 3, 'plugin tabs')
+  d.querySelectorAll('#view-plugins .lib-tabs button')[1].click()
+  await waitFor(() => d.querySelector('#view-plugins .pm-manual') && countRows('.pm-card') > 0, 'discovery and manual install')
+  const form = d.querySelector('#view-plugins .pm-manual')
+  assert.equal(w.getComputedStyle(form).position, 'static')
+  assert.ok(form.querySelector('input.pm-minput') && form.querySelector('button[type="submit"]'))
+  d.documentElement.style.removeProperty('--ui-scale')
+})
+
+test('Kettu identity covers chrome, gateway examples, masking and plugin discovery without renaming packages', async () => {
+  const unbranded = (...selectors) => {
+    for (const sel of selectors) {
+      const nodes = [...d.querySelectorAll(sel)]
+      assert.ok(nodes.length, sel)
+      for (const el of nodes) {
+        assert.doesNotMatch([el.textContent, el.title, el.placeholder, el.getAttribute('aria-label')].join(' '), /magpie|小鹊|喜鹊/i, sel)
+      }
+    }
+  }
+  assert.equal(d.title, 'Kettu 网关')
+  assert.equal(d.querySelector('.brand').textContent, d.title)
+  assert.match(d.querySelector('.kg-credit').textContent, /MIT/)
+  assert.equal(d.querySelector('.kg-credit').open, false)
+  unbranded('#nav', '#shareList .sub', '#portList .sub')
+  d.querySelector('#nav [data-view="gateway"]').click()
+  await waitFor(() => d.querySelector('#connectNote .cn-key'), 'local connection summary')
+  unbranded('#connectNote', '.instance-name')
+  const example = d.querySelector('#connectNote .cn-key').textContent
+  d.querySelector('#foldConnect').click()
+  await waitFor(() => !d.querySelector('#connect').hidden && d.querySelector('#connect .snip'), 'connection snippets')
+  unbranded('#connect')
+  assert.ok(example && d.querySelector('#connect .snip').textContent.includes(example))
+  d.querySelector('#nav [data-view="plugins"]').click()
+  await waitFor(() => countRows('#view-plugins .lib-tabs button') === 3, 'plugin tabs')
+  const tabs = d.querySelectorAll('#view-plugins .lib-tabs button')
+  tabs[1].click()
+  await waitFor(() => countRows('#view-plugins .pm-card') > 0, 'plugin cards')
+  unbranded('.pm-card', '.pm-card [title]')
+  assert.ok(d.querySelector('.pm-card[data-pkg^="@magpie-community/"]'), 'retain canonical install target')
+  tabs[2].click()
+  await waitFor(() => countRows('#view-plugins .pm-row') > 0, 'installed plugins')
+  unbranded('.pm-row', '.pm-row [title]')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
+test('a host language change updates cached usage, embedded settings and navigation in place', async () => {
+  const go = (page) => d.querySelector(`#nav [data-view="${page}"]`).click()
+  const locale = (lang) => {
+    w.__kgLocale = lang
+    w.__kgAppEvents.locale(lang)
+  }
+  const url = w.location.href
+  go('usage')
+  await waitFor(() => d.querySelector('.kg-timeline summary')?.textContent.includes('Token 趋势'), 'Chinese overview')
+  const timeline = d.querySelector('.kg-timeline')
+  timeline.open = true
+  await waitFor(() => countRows('.kg-timeline tbody tr') > 0, 'per-period token counts')
+  assert.equal(countRows('.kg-timeline tbody tr'), countRows('#chart .bar'))
+  locale('en')
+  assert.equal(d.title, 'Kettu Gateway')
+  assert.equal(d.querySelector('#nav').getAttribute('aria-label'), 'Gateway navigation')
+  assert.match(timeline.textContent, /Token activity/)
+  assert.match(timeline.textContent, /Input tokens/)
+  go('gateway')
+  await waitFor(() => d.querySelector('#portList .name')?.textContent === 'Gateway port' && d.querySelector('#gateway')?.textContent.includes('Gateway'), 'English gateway and port row')
+  go('plugins')
+  await waitFor(() => d.querySelector('#view-plugins .lib-tabs')?.textContent.includes('Discover'), 'English plugin tabs')
+  go('masking')
+  await waitFor(() => d.querySelector('#shareList')?.textContent.includes('Hide accounts'), 'English masking settings')
+  locale('zh')
+  assert.match(d.querySelector('#shareList').textContent, /账号打码/)
+  assert.equal(d.title, 'Kettu 网关')
+  assert.equal(w.location.href, url)
+  assert.equal(errors.length, 0, errors.join('\n'))
+})

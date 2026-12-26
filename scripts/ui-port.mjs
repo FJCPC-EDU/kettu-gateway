@@ -330,8 +330,36 @@ function patchAppJs(src) {
   return out
 }
 
-// Usage page module patches (lazy module, read by wrapModule).
+// Display literals in the component closures, outside the translation tables.
+// Adapt them here, not by observing / rewriting the live page after every draw.
+function patchUI(rel, src, replacements) {
+  for (const [anchor, replacement] of replacements) {
+    if (!src.includes(anchor)) throw new Error(`${rel}: missing console UI anchor: ${anchor}`)
+    src = src.replaceAll(anchor, replacement)
+  }
+  return src
+}
+
 function patchModule(rel, src) {
+  if (rel === 'instancename.js') {
+    src = patchUI(rel, src, [['s.nameEnv || "magpie"', 's.nameEnv || t("Kettu Gateway")']])
+  }
+  if (rel === 'plugins.js') {
+    src = patchUI(rel, src, [
+      ['author || l.package)', 'author === "magpie-community" ? t("Community publisher") : author || l.package)'],
+      ['const main = el("div", "pm-dbody");', '$&\n    __kgPluginSource(l, by, main);'],
+      ['const key = tab + (query ? ":q" : "");', 'const key = locale + ":" + tab + (query ? ":q" : "");'],
+    ])
+  }
+  if (rel === 'plugins/routing/client.js') {
+    src = patchUI(rel, src, [
+      ['hub.append(logo, el("b", "", "magpie"),', 'hub.append(logo, __kgLabel("Kettu Gateway", "b"),'],
+      ['sHead.append(el("span", "label", t("Settings")));', 'sHead.append(__kgLabel("Settings", "span", "label"));'],
+    ])
+  }
+  if (rel === 'context.js') {
+    src = patchUI(rel, src, [['const json = JSON.stringify([data, (state.clients', 'const json = JSON.stringify([locale, data, (state.clients']])
+  }
   if (rel === 'plugins/usage/page.js') {
     // renderUsageEvery() rewrites #usageReload.title (and the Refresh-every
     // button) every time a read finishes. A read can finish after the reader
@@ -388,7 +416,10 @@ function buildShellHtml(upstreamHtml) {
   // replace the nav contents with the Kettu three-group / seven-page nav
   const navHtml = buildNavHtml(upstreamHtml)
   body = body.replace(/(<nav class="seg" id="nav"[^>]*>)[\s\S]*?(<\/nav>)/, (_, open, close) => `${open}\n${navHtml}\n  ${close}`)
-  // sidebar brand stays magpie's (1:1 shell); nothing else to rewrite here
+  // Drop the old wordmark and its embedded mascot paths before first paint.
+  const brand = /<div class="brand">[\s\S]*?<\/div>/
+  if (!brand.test(body)) throw new Error('index.html: brand element missing')
+  body = body.replace(brand, '<div class="brand"><span data-t>Kettu Gateway</span></div>')
   return body.trim()
 }
 
@@ -409,13 +440,32 @@ function patchCore(rel, src) {
     const a = 'let hidRead = prefs ? !!prefs.requestTextHidden : null;'
     if (!src.includes(a)) throw new Error('gateway/client.js prefs patch anchor missing')
     src = src.replace(a, 'let hidRead = window.prefs ? !!window.prefs.requestTextHidden : null;')
+    // Only the arbitrary loopback example changes. Use the same example in
+    // the folded summary, copy buttons, guide and snippets. Never substitute
+    // a selected gateway key or decide whether to show it by its value.
+    src = patchUI(rel, src, [
+      ['remote ? "" : "magpie";', 'remote ? "" : "kettu";'],
+      ['if (secret === "magpie") note.append', 'if (!remote && !key) note.append'],
+      ['(b, m, k = "magpie")', '(b, m, k = "kettu")'],
+      ['copyBtn("magpie", t("Key"))', 'copyBtn("kettu", t("Key"))'],
+      ['k.append(el("code", "", "magpie"))', 'k.append(el("code", "", "kettu"))'],
+      ['"guide-gw-v guide-gw-key", "magpie"', '"guide-gw-v guide-gw-key", "kettu"'],
+    ])
   }
   // The Library plugin is not part of the port, so #view-library never exists;
   // its sidebar sub-item observer would get null.
   if (rel === 'app.js') {
     const a = '  library: () => $("#view-library .lib-tabs"),\n'
     if (!src.includes(a)) throw new Error('app.js NAV_SUBS library patch anchor missing')
-    src = src.replace(a, '')
+    src = patchUI(rel, src.replace(a, ''), [
+      // The wrapper sets the localized document title once, after setLocale.
+      ['const named = s.name || s.nameEnv;\n  if (web) document.title = named ? named + " · magpie" : "magpie";', ''],
+      ['magpie.call(v, "open")', '__kgLocalizeSettings(v);\n  $&'],
+      // Webviews can suspend the animation clock. Don't leave a dialog
+      // transparent or retain a backdrop until the next compositor tick.
+      ['  m.animate([{ ...veilOff(), offset: 0 }]', '  if (calm()) return;\n$&'],
+      ['const moves = [\n    m.animate([veilOff()]', 'const moves = calm() ? [] : [\n    m.animate([veilOff()]'],
+    ])
   }
   // translateStatic snapshots each [data-tt] title on its first run. Some
   // controls (#usageReload, the Refresh-every pick) get their title later
@@ -526,7 +576,8 @@ function __kgImport(name) {
 ${stubCode}
 ${moduleDefsCode}
 ${CORE_SCRIPTS.map((rel) => {
-  if (rel === 'i18n.js') return coreSources.get(rel) + '\n' + readRepo(ADAPT_FILES.extraI18n)
+  // Install console labels after every plugin dictionary, before first setLocale.
+  if (rel === 'app.js') return readRepo(ADAPT_FILES.extraI18n) + ';\n' + coreSources.get(rel)
   return coreSources.get(rel)
 }).join(';\n')};
 window.__kgAppEvents = {
