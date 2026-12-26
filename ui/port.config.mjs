@@ -99,6 +99,7 @@ export const STUB_FUNCTIONS = [
 export const RUNTIME_FILES = {
   guard: 'ui/runtime/guard.js',
   bridge: 'ui/runtime/bridge.js',
+  perf: 'ui/runtime/perf.js',
   relocate: 'ui/runtime/relocate.js',
   appHelpers: 'ui/runtime/app-helpers.js',
   boot: 'ui/runtime/boot.js',
@@ -110,4 +111,3 @@ export const ADAPT_FILES = {
 }
 
 export const THEME_FILES = ['ui/theme/kettu.css', 'ui/theme/shell.css']
-export const GOLDEN_FILE = 'ui/mock/golden.json'

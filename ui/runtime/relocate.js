@@ -31,7 +31,6 @@
   D.body.appendChild(loading)
   W.bootPrefs.noBird = true
   if (W.kettu?.locale) W.bootPrefs.lang = isChinese() ? 'zh' : 'en'
-  else if (W.__kgBridge.isMock) W.bootPrefs.lang = W.__KG_GOLDEN.settings?.lang || 'zh'
 
   const title = q('#pageTitle')
   title.classList.remove('sr-only')

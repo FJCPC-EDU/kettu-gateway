@@ -29,7 +29,6 @@ import {
   RUNTIME_FILES,
   ADAPT_FILES,
   THEME_FILES,
-  GOLDEN_FILE,
 } from '../ui/port.config.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -340,7 +339,369 @@ function patchUI(rel, src, replacements) {
   return src
 }
 
+function patchPerformance(rel, src) {
+  const change = (from, to) => {
+    const i = src.indexOf(from)
+    if (i < 0) throw new Error(`${rel}: missing performance anchor: ${from.slice(0, 85)}`)
+    src = src.slice(0, i) + to + src.slice(i + from.length)
+  }
+  if (rel === 'app.js') {
+    // The port has no Agents view, and show() already asks for the initial
+    // provider snapshot. Do not race cached Agent rows or load it twice.
+    change('async function load(again) {', 'async function load(again, refresh) {')
+    change('  if (!load.done) renderAgentsLoading();', '  const initial = !load.done;')
+    change('    let next = await asked;', '    let next = await asked;\n    if (refresh?.next) return;')
+    change('    if (!load.done) {\n      const last = await Promise.race',
+      '    if (initial && mode === "panel") {\n      const last = await Promise.race')
+    change('    loadCLIs(); // after the rows, never holding them up\n    loadInstalls();',
+      '    if (view === "agents") { loadCLIs(); loadInstalls(); }')
+    change('if ((view === "providers" || providersPage(view)) && !(editing || adding)) await loadProviders();',
+      'if (!initial && (view === "providers" || providersPage(view)) && !(editing || adding)) await loadProviders(refresh);')
+    // Only a replaceable back/focus read has a successor. Never suppress a
+    // control's own load or the one that first fills an empty list.
+    change('flight.done = load(true).finally', 'flight.done = load(true, flight).finally')
+    change('function loadProviders() {', 'function loadProviders(refresh) {')
+    change('const first = !providers, p = loadProvidersNow();', 'const first = !providers, p = loadProvidersNow(refresh);')
+    change('async function loadProvidersNow() {', 'async function loadProvidersNow(refresh) {')
+    change('kept = await Promise.race([fresh.then(() => null, () => null), api("providers?last=1").catch(() => null)]);',
+      'kept = await __kgLastProviders(fresh);')
+    change('  const was = providers;\n  const next = await fresh;', `  const was = providers, wasBusy = editing || adding;
+  const next = await fresh;
+  if (was && !was.last && refresh?.next) return;
+  if (was && !wasBusy && view === "providers" && (editing || adding)) { providersBehind = true; return; }`)
+    change('  if (view === "providers") loadUpstream();\n  discoverLocalProviders();',
+      '  if (view === "providers") { loadUpstream(); discoverLocalProviders(); }')
+    change('function loadBack() {\n  const f = loadBack.flight;\n  if (f && performance.now() - f.at < 1000)',
+      `function loadBack(changed) {
+  if (document.hidden) return;
+  clearTimeout(__kgUsageTimer);
+  __kgUsageTimer = 0;
+  const f = loadBack.flight;
+  if (f && !changed && performance.now() - f.at < 1000)`)
+    // Static translations run once after relocation, not on every state event
+    // (which would also touch newly mounted controls on other pages).
+    change('  setLocale(s.lang);', `  if (!("lang" in applyPrefs) || applyPrefs.lang !== s.lang) {
+    applyPrefs.lang = s.lang;
+    setLocale(s.lang);
+  }`)
+    change('  if (fontList === null && !fontListError) loadFonts();',
+      '  if (view === "settings" && fontList === null && !fontListError) loadFonts();')
+    // Only the leaving and entering views need a visibility mutation. Several
+    // plugins observe hidden to start/stop timers or to measure their layouts.
+    change('  const toAgents = v === "agents" && v !== view;', '  __kgOpening?.(false);\n  const toAgents = v === "agents" && v !== view;')
+    change('for (const id of ["agents", "providers", "plugins", "settings", ...magpie.pages()]) $("#view-" + id).hidden = v !== id;',
+      `for (const id of ["agents", "providers", "plugins", "settings", ...magpie.pages()]) {
+    const page = $("#view-" + id);
+    if (page.hidden !== (v !== id)) page.hidden = v !== id;
+  }`)
+    change('  magpie.call(v, "open")?.then?.(back);',
+      `  const opening = __kgFirstPaint(v);
+  if (opening && !await opening) return false;
+  magpie.call(v, "open")?.then?.(back);`)
+    change('  if (v === "settings") (settingsLoad = loadSettings()).then(back, settingsUnread);',
+      `  if (v === "gateway" || v === "masking") {
+    if (prefs) __kgEmbed();
+    else if (load.done) loadSettings().then(back, settingsUnread);
+  }
+  if (v === "settings") (settingsLoad = loadSettings()).then(back, settingsUnread);`)
+
+    // Reuse the original provider editor's settings, including plugin check-ins
+    // and per-account controls, without populating every hidden Settings tab.
+    const from = src.indexOf('  homeProvPrefRows();\n  // A ChatGPT account')
+    const to = src.indexOf('  renderTrayUsage(s, keep);', from)
+    if (from < 0 || to < 0) throw new Error('app.js: provider preferences block moved')
+    const rows = src.slice(from, to)
+    change(rows, '  __kgProviderPrefs(s, keep);\n')
+    change('function renderSettings() {\n  setPreload(); queueMicrotask(setShow);',
+      `function __kgProviderPrefs(s, keep, agent) {
+${rows}  if (agent === "claude") renderReplies(s, keep);
+}
+function renderSettings() {
+  if (view !== "settings") {
+    if (!prefs) return;
+    prefsBase = prefsKeep(prefs);
+    __kgDrawn.clear();
+    if (provPrefMount) __kgProviderPrefs(prefs, prefsBase, provPrefMount.agent);
+    return __kgEmbed();
+  }
+  setPreload(); queueMicrotask(setShow);`)
+    change(`  if (prefs) mountProvPrefs(slots, agent), opened?.();
+  else loadSettings().then(() => slots[0].isConnected && (mountProvPrefs(slots, agent), opened?.()), () => {});`,
+      `  const mount = () => {
+    __kgProviderPrefs(prefs, prefsKeep(prefs), agent);
+    mountProvPrefs(slots, agent);
+    opened?.();
+  };
+  if (prefs) mount();
+  else loadSettings().then(() => slots[0].isConnected && mount(), () => {});`)
+    // Balance data is shared; the Usage page's curves and controls are not.
+    change('      loadQuotaHist();', '      if (view === "usage") loadQuotaHist();')
+    change('function renderQuotas(lazy) {', 'function renderQuotas(lazy) {\n  if (view !== "usage" && mode !== "panel") return;')
+    change('setInterval(() => {\n  for (const s of document.querySelectorAll(".quota-ago[data-ago]"))',
+      '__kgWhileShown("#view-usage", () => {\n  for (const s of document.querySelectorAll(".quota-ago[data-ago]"))')
+    change('setInterval(async () => {\n  if (document.hidden || !state?.agents',
+      '__kgWhileShown("#modal", async () => {\n  if (document.hidden || !state?.agents')
+    change('setInterval(renderUpdateBadge, 15 * 60 * 1000);', 'if (!web) setInterval(renderUpdateBadge, 15 * 60 * 1000);')
+    change('  renderUpdateBadge();\n  cliBehindOnce();', '  if (!again || !updateLast) renderUpdateBadge();\n  cliBehindOnce();')
+
+    // Preserve the upstream subscription/sign-in, plugin, sponsored, removed
+    // and no-results paths. Only the long regular preset grids are windowed.
+    change('  adding = true;\n  reEdit(null);\n  readerScrolls(200);', `  const isolated = providers && !adding && !editing && !importing && !importingApps && $("#modal").hidden;
+  adding = true;
+  if (isolated) {
+    // The list stays mounted and is already hidden by .pv-adding.
+    draft = null;
+    view.classList.add("pv-adding");
+    $("#pvHead").hidden = true;
+    markNewPartners();
+    closeProtoMenu();
+    renderAdd(true);
+    navSubs();
+  } else reEdit(null);
+  readerScrolls(200);`)
+    change('function renderAdd() {', 'function renderAdd(opening) {\n  renderAdd.close?.(); renderAdd.close = null;')
+    change('  drawTiles();\n  if (hadFocus', '  if (opening) catalog.open(drawTiles); else drawTiles();\n  if (hadFocus')
+    change('q.oninput = () => { presetQuery = q.value; drawTiles(); };',
+      '__kgSearch(q, () => { if (presetQuery !== q.value) { presetQuery = q.value; if (view === "providers") drawTiles(); else providersBehind = true; } });')
+    change('  q.onkeydown = (e) => {\n    if (e.key !== "Escape") return;',
+      '  q.onkeydown = (e) => {\n    if (e.isComposing || e.keyCode === 229 || e.key !== "Escape") return;')
+    change(`  const tiles = el("div", "tiles");
+  sheet.append(tiles);
+  const drawTiles = () => {
+    tiles.replaceChildren();`, `  const root = el("div", "tiles");
+  sheet.append(root);
+  const catalog = __kgCatalog(root);
+  renderAdd.close = catalog.close;
+  const drawTiles = () => {
+    const tiles = document.createDocumentFragment(), grids = [];`)
+    change(`      const rows = providers.presets.filter((p) => p.kind === kind && !globalOf(p))
+        .map((p) => [p, chinaOf(p)]).filter(([p, cn]) => hit(p) || (cn && hit(cn)));
+      if (!rows.length) continue;
+      any = true;
+      const grid = section(title, hint);
+      for (const [pr, cn] of rows) grid.append(cn ? pairTile(pr, cn) : tile(pr));`,
+    `      grids.push(...catalog.section(kind, () => section(title, hint), f));
+      if (grids.length) any = true;`)
+    change('      tiles.append(none);\n    }\n  };', `      tiles.append(none);
+    }
+    replaceKeeping(root, [...tiles.childNodes, ...grids]);
+    catalog.update();
+  };`)
+    // Plain preset slots can be rebound while scrolling. tile() is still
+    // responsible for every title and for the click's real preset ID.
+    change(`function tile(pr) {
+  const b = pickRow(pr.icon || "generic", pr.short || pr.name, editing?.preset === pr.id ? " on" : "");`,
+      `function tile(pr, slot) {
+  const ic = pr.icon || "generic", name = pr.short || pr.name;
+  const b = slot || pickRow(ic, name, editing?.preset === pr.id ? " on" : "");
+  if (slot) {
+    if (slot.firstElementChild.dataset.icon !== ic) slot.firstElementChild.replaceWith(icon(ic));
+    slot.dataset.pick = name;
+    slot.querySelector(".n").textContent = name;
+  }`)
+    change('q.oninput = () => { pvQuery = q.value.trim().toLowerCase(); findProviders(); };',
+      '__kgSearch(q, () => { const value = q.value.trim().toLowerCase(); if (value !== pvQuery) { pvQuery = value; if (view === "providers") findProviders(); else providersBehind = true; } });')
+    change('if (e.key !== "Escape" || !q.value) return;', 'if (e.isComposing || e.keyCode === 229 || e.key !== "Escape" || !q.value) return;')
+    change('    row.hidden = !hit;\n    if (hit) n++;', '    if (row.hidden === !!hit) row.hidden = !hit;\n    if (hit) n++;')
+
+    // getAnimations() after each thumb width write forces a layout per
+    // switch (especially on Masking). Read/cancel first, then place together.
+    change(`  for (const [th, p] of list) {
+    for (const a of th.getAnimations()) if (a.id === "thumb") a.cancel();`,
+      `  for (const [th] of list) if (thumbPlaced.has(th)) for (const a of th.getAnimations()) if (a.id === "thumb") a.cancel();
+  for (const [th, p] of list) {`)
+    change('function thumbPut(th, p) { thumbsPut([[th, p]]); }', '')
+    change('function thumbRefit(box) {', 'function thumbRefit(box, moves) {')
+    change('  thumbPut(th, to);', '  moves.push([th, to]);')
+    change(`  for (const { target: box } of es) box.isConnected ? thumbRefit(box) : thumbFit.unobserve(box);
+});
+addEventListener("resize", () => document.querySelectorAll(".segs").forEach(thumbRefit));`,
+      `  const moves = [];
+  for (const { target: box } of es) box.isConnected ? thumbRefit(box, moves) : thumbFit.unobserve(box);
+  thumbsPut(moves);
+});
+addEventListener("resize", () => {
+  const moves = [];
+  for (const box of document.querySelectorAll(".segs")) thumbRefit(box, moves);
+  thumbsPut(moves);
+});`)
+
+    // Mask *all* changed roots before paint. Walk ancestors rather than doing
+    // an N² contains() scan and rebuilding the same matcher for every tile.
+    change('function mask(root = view) {\n      const all = finder(), reOf =',
+      'function mask(root = view, all = finder()) {\n      const reOf =')
+    change('for (const e of roots) if (![...roots].some((o) => o !== e && o.contains(e))) mask(e);',
+    `const matcher = roots.size && finder();
+      outer: for (const e of roots) {
+        for (let p = e.parentElement; p; p = p.parentElement) if (roots.has(p)) continue outer;
+        mask(e, matcher);
+      }`)
+    // The full matcher contains every lean candidate as well. Reject plain
+    // labels before running the expensive chain of closest() selectors.
+    change('        if (!n.data || SKIP.has(n.parentElement?.tagName) || n.parentElement?.closest',
+      '        all.lastIndex = 0;\n        if (!n.data || SKIP.has(n.parentElement?.tagName) || !all.test(n.data) || n.parentElement?.closest')
+    change('    sameReads.set(path, { tag, data });', `    sameReads.delete(path);
+    sameReads.set(path, { tag, data });
+    if (sameReads.size > 4) sameReads.delete(sameReads.keys().next().value);`)
+    // The sidebar can also request a mask directly. Keep it on the same
+    // bridge, and bound the secondary cache/shelf for monochrome data URLs.
+    change('function maskSpan(src, failed) {', `function maskSpan(src, failed) {
+  if (src.startsWith("icons/")) return __kgMaskSpan(src.slice(6), failed);`)
+    change('      if (!ok) return;\n      if (!maskShelf)', '      if (!ok || document.hidden) return;\n      if (!maskShelf)')
+    change('      maskShelf.append(k);', `      maskShelf.append(k);
+      if (maskShelf.childElementCount > 128) maskShelf.firstElementChild.remove();`)
+    change('    maskLoads.set(src, load);', `    maskLoads.set(src, load);
+    if (maskLoads.size > 128) maskLoads.delete(maskLoads.keys().next().value);`)
+    change('      oneTone.set(img.src, one);', `      oneTone.set(img.src, one);
+      if (oneTone.size > 128) oneTone.delete(oneTone.keys().next().value);`)
+    change('modDrawing = Promise.all([modDrawing, p]);', 'modDrawing = Promise.all([modDrawing, p]).then(() => {});')
+  }
+  if (rel === 'plugins/gateway/client.js') {
+    // Search retains matching model rows (and their controls); non-search
+    // draws still replace them after a data, permission or selection change.
+    change('function renderGatewayModels() {\n  const list = $("#gwModels");\n  list.replaceChildren();',
+      `function renderGatewayModels(typed) {
+  const list = $("#gwModels");
+  const keptRows = typed ? new Map([...list.children].map(row => [row.modelId, row])) : null;
+  if (!typed) list.replaceChildren();`)
+    change('    q.oninput = () => { modelQuery = q.value; renderGatewayModels(); };',
+      '    __kgSearch(q, () => { modelQuery = q.value; if (view === "gateway") renderGatewayModels(true); });')
+    change('if (e.key === "Escape" && q.value) { q.value = modelQuery = "";',
+      'if (!e.isComposing && e.keyCode !== 229 && e.key === "Escape" && q.value) { q.value = modelQuery = "";')
+    change('  const inGroups = canOff(all.filter((m) => !m.group && all.some((g) => g.group && !g.decides && g.members.includes(m.id))));',
+      `  const grouped = new Set(all.filter(m => m.group && !m.decides).flatMap(g => g.members));
+  const inGroups = canOff(all.filter(m => !m.group && grouped.has(m.id)));`)
+    change('  if (!all.length && !media.length) {', '  if (!models.length) list.replaceChildren();\n  if (!all.length && !media.length) {')
+    change('  for (const m of models) {\n    const off = !m.group && offs.has(m.id);',
+      `  const nextRows = [];
+  for (const m of models) {
+    const kept = keptRows?.get(m.id);
+    if (kept) { keptRows.delete(m.id); nextRows.push(kept); continue; }
+    const off = !m.group && offs.has(m.id);`)
+    change('    list.append(row);\n  }\n}\n\n// A recent call\'s bodies',
+      `    row.modelId = m.id;
+    nextRows.push(row);
+  }
+  replaceKeeping(list, nextRows);
+}
+
+// A recent call's bodies`)
+  }
+  if (rel === 'plugins/gateway/settings.js') {
+    // Web-page and remote controls are outside the relocated block.
+    change('  renderWebPage(); // Browser access, the section under this one\n  renderRemote(); // Another magpie, under that',
+      '  if (view === "settings") { renderWebPage(); renderRemote(); }')
+  }
+  if (rel === 'plugins/usage/client.js') {
+    change('leave() { if (usageTab === "requests") ledLeave(true); },',
+      'leave() { clearTimeout(__kgUsageTimer); __kgUsageTimer = 0; if (usageTab === "requests") ledLeave(true); },')
+  }
+  if (rel === 'plugins/usage/page.js') {
+    change('function markBalances() {', 'function markBalances() {\n  if (view !== "providers") return;')
+    change('function renderQuotaOff() {', 'function renderQuotaOff() {\n  if (view !== "usage") return;')
+  }
+  if (rel === 'plugins/redact/page.js') {
+    change('setInterval(() => {\n  if (view !== "masking" || document.hidden) return;',
+      '__kgWhileShown("#view-masking", () => {\n  if (view !== "masking" || document.hidden) return;')
+    for (const fn of ['drawMaskCard', 'drawMaskList', 'drawMaskOne']) {
+      change(`function ${fn}() {`, `function ${fn}() {\n  if (view !== "masking" || document.hidden) return;`)
+    }
+  }
+  if (rel === 'plugins/routing/client.js') {
+    // Register the page markup at boot (translation, navigation and slot IDs
+    // rely on it). Instantiate the large routing stage on first use only. The
+    // provider editor, usage details and gallery also have direct entry points.
+    change(`      const ready = document.readyState === "loading" ? new Promise((go) => document.addEventListener("DOMContentLoaded", go, { once: true })) : Promise.resolve();
+      return ready.then(() => routingPage(this));`,
+      `      let started = false;
+      const start = () => {
+        if (started) return;
+        started = true;
+        routingPage(this);
+      };
+      this.open = magpie.page("groups").open = start;
+      for (const name of ["routeOf", "routeDeciding", "openRoute", "kindName", "purposeOf", "purposeOptions", "swapWhy", "routedWhy", "routingOpenGroup", "newGroupWith", "routingGroupsFor", "routingAddMember", "routingGalleryOpen"]) {
+        window[name] = function lazyRoute(...args) {
+          start();
+          if (window[name] === lazyRoute) throw new Error("Routing did not register " + name);
+          return window[name](...args);
+        };
+      }
+      if (params.has("newgroup") || params.has("shared")) start();`)
+    change('  gQ.oninput = (e) => { if (gAway()) window.scrollOnPurpose?.(e, 400); renderGroups(true); gQToList(); };',
+      '  __kgSearch(gQ, e => { if (gsec.closest(".view")?.hidden) { gOwed = true; return; } if (gAway()) window.scrollOnPurpose?.(e, 400); renderGroups(true); gQToList(); });')
+    change('if (e.key === "Escape" && gQ.value)', 'if (!e.isComposing && e.keyCode !== 229 && e.key === "Escape" && gQ.value)')
+    change('  function galHeadMeasure() {\n    const v = galView();\n    if (!v) return;',
+      '  function galHeadMeasure() {\n    const v = galView();\n    if (!v || v.hidden || document.hidden) return;')
+    change('  setInterval(refreshSessionNames, 15000);', '  __kgWhileShown("#view-routing", refreshSessionNames, 15000);')
+    change('      if (heard && !inSight()) {', '      if (!inSight()) {')
+    change('        heard = true;', '        if (!inSight()) continue;')
+    change('  let heard = false, sightWait = null,', '  let sightWait = null,')
+    change('i < 30 && !state.agents.length;', 'i < 30 && !load.done && inSight();')
+    change('  else loadGroups();', '  else if (shown() || gShown()) loadGroups();')
+    change('    if (gHeld()) { gOwed = true; return false; }',
+      '    if (__kgOpening || gHeld() || gsec.closest(".view")?.hidden) { gOwed = true; return false; }')
+    change('  part.dirty = groupDirty;', `  part.dirty = groupDirty;
+  magpie.page("groups").open = () => { if (gOwed) drawGroupsFree(); };`)
+  }
+  if (rel === 'sidebars.js') {
+    change('    bar.hidden = !ch || sh <= ch + 1;', '    const hidden = !ch || sh <= ch + 1;\n    if (bar.hidden !== hidden) bar.hidden = hidden;')
+  }
+  if (rel === 'pluginglide.js') {
+    change('  const hold = (measure) => {', '  const hold = (measure) => {\n    if (page.hidden || document.hidden) return;')
+  }
+  if (rel === 'plugingrid.js') {
+    change('  const VMORE = 700;', '  const VMORE = 320;')
+    // A virtual card scrolled out of the window used to live in made forever.
+    // The upstream focus keeper puts the focused card in nodes too.
+    change('      replaceKeeping(g, nodes);', `      replaceKeeping(g, nodes);
+      for (const [i, node] of v.made) if (node.parentNode !== g) v.made.delete(i);`)
+    change('    for (const v of vgrids) v.g.isConnected ? vlayout(v) : vgrids.delete(v);',
+      '    for (const v of vgrids) { if (!v.g.isConnected) vgrids.delete(v); else if (!page.hidden && !document.hidden) vlayout(v); }')
+  }
+  if (rel === 'plugins.js') {
+    // The only other reader was Library. Plugin detail already awaits mdLoad.
+    change("  mdLoad(); // the Library's skill files read through it too", '')
+    change('  q.oninput = () => {\n    query = q.value;', `  q.addEventListener("compositionstart", () => clearTimeout(searchTimer));
+  const typing = __kgSearch(q, () => {
+    query = q.value;`)
+    change('    if (q.value !== query) q.value = query;', '    if (!typing() && q.value !== query) q.value = query;')
+    change(`    drawBody();
+  };
+  q.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Escape" && q.value)`,
+    `    drawBody(true);
+  });
+  q.onkeydown = (ev) => { ev.stopPropagation(); if (!ev.isComposing && ev.keyCode !== 229 && ev.key === "Escape" && q.value)`)
+    // A longer query often leaves exactly the same matching cards. Keep them
+    // and the plugin grid's virtual scroll state; still issue the final npm read.
+    change('      searchShown();\n      drawBody();', `      searchShown();
+      if (id === "discover" && shown !== id && !query && firstShelf && listings?.length >= 48) {
+        firstShelf = false;
+        body.replaceChildren(skeleton(2));
+        cancelShelf = __kgAfterPaint(drawBody);
+      } else drawBody();`)
+    change('  function drawBody() {\n    if (!body) return;', `  let previousSearch, firstShelf = true, cancelShelf;
+  function drawBody(typed) {
+    cancelShelf?.(); cancelShelf = null;
+    if (!body || page.hidden || document.hidden) { shown = null; previousSearch = null; return; }
+    const previous = typed === true && previousSearch;
+    previousSearch = null;`)
+    change('    const all = catalog.filter(match);', `    const all = catalog.filter(match);
+    if (f && hits?.loading && !providers?.pluginPartners?.length) {
+      previousSearch = all;
+      if (previous && all.length === previous.length && all.every((l, i) => l === previous[i])) return;
+    }`)
+    change('  function draw() {\n    vload();', '  function draw() {\n    if (page.hidden || document.hidden) { shown = null; return; }\n    vload();')
+    change('    if (u && npmTries++ < 4) setTimeout(() => askNPM(true), 15000);',
+      '    if (u && npmTries++ < 4) setTimeout(() => { if (!page.hidden) askNPM(true); }, 15000);')
+  }
+  return src
+}
+
+
+// Usage page module patches (lazy module, read by wrapModule).
 function patchModule(rel, src) {
+  src = patchPerformance(rel, src)
   if (rel === 'instancename.js') {
     src = patchUI(rel, src, [['s.nameEnv || "magpie"', 's.nameEnv || t("Kettu Gateway")']])
   }
@@ -547,6 +908,7 @@ const moduleDefsCode = [...moduleSources.entries()]
   .join('\n')
 
 const appBody = `
+${readRepo(RUNTIME_FILES.perf)}
 ${appHelpers}
 var __kgModDefs = Object.create(null);
 var __kgModCache = Object.create(null);
@@ -581,8 +943,8 @@ ${CORE_SCRIPTS.map((rel) => {
   return coreSources.get(rel)
 }).join(';\n')};
 window.__kgAppEvents = {
-  state: function () { try { load(true); } catch (e) {} },
-  usage: function () { try { if (view === "usage" && window.magpie) magpie.call("usage", "refresh", true); } catch (e) {} },
+  state: function () { loadBack(true); },
+  usage: __kgUsageChanged,
   "plugin.install": function () { try { if (view === "plugins" && typeof window.loadPlugins === "function") window.loadPlugins(); } catch (e) {} },
   theme: function () { try { paintTheme(typeof themePicked !== "undefined" ? themePicked : undefined); } catch (e) {} },
   locale: function (loc) { try { setLocale(loc); } catch (e) {} }
@@ -599,9 +961,8 @@ const guardCode = readRepo(RUNTIME_FILES.guard)
 const bridgeCode = readRepo(RUNTIME_FILES.bridge)
 const relocateCode = readRepo(RUNTIME_FILES.relocate)
 const bootCode = readRepo(RUNTIME_FILES.boot)
-const goldenRaw = fs.existsSync(path.join(repoRoot, GOLDEN_FILE)) ? readRepo(GOLDEN_FILE) : '{}'
 
-const rawJs = `${guardCode};\nwindow.__KG_GOLDEN = ${goldenRaw};\n${bridgeCode};\n${relocateCode};\nwindow.__kgApp = function () {\n${appBody}\n};\n${bootCode};\nwindow.__kgBoot();\n`
+const rawJs = `${guardCode};\n${bridgeCode};\n${relocateCode};\nwindow.__kgApp = function () {\n${appBody}\n};\n${bootCode};\nwindow.__kgBoot();\n`
 
 // CSS
 let cssRaw = STYLE_FILES.map((f) => patchCss(readText(f))).join('\n')
@@ -636,7 +997,7 @@ jsOut = jsOut.replace(/<\/script/gi, '<\\/script')
 
 const bodyHtml = buildShellHtml(readText('index.html'))
 const title = 'Kettu 网关'
-const html = `<!doctype html>
+let html = `<!doctype html>
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
@@ -651,6 +1012,14 @@ ${bodyHtml}
 </body>
 </html>
 `
+
+// The optional native styling pass sees the complete, already bundled page.
+const nativeBuild = new URL('../ui/adapt/native-build.mjs', import.meta.url)
+if (fs.existsSync(nativeBuild)) {
+  const { transformNativeHtml } = await import(nativeBuild.href)
+  html = transformNativeHtml(html)
+  if (typeof html !== 'string') throw new Error('transformNativeHtml must return HTML synchronously')
+}
 
 fs.mkdirSync(outDir, { recursive: true })
 const outFile = path.join(outDir, 'index.html')
