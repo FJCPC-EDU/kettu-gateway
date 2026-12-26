@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/gateway"
 )
@@ -46,6 +47,7 @@ type httpInlineResponse struct {
 	StatusText string            `json:"statusText,omitempty"`
 	Headers    map[string]string `json:"headers"`
 	Body       string            `json:"body"`
+	BodyBase64 string            `json:"bodyBase64,omitempty"`
 }
 
 type httpChunkedResponse struct {
@@ -252,7 +254,14 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 		Status:     rec.statusCode(),
 		StatusText: http.StatusText(rec.statusCode()),
 		Headers:    flattenHeaders(rec.header),
-		Body:       string(body),
+	}
+	if isBinaryHTTPBody(rec.header.Get("Content-Type"), body) {
+		// JSON strings cannot carry arbitrary bytes (invalid UTF-8 becomes
+		// U+FFFD). Binary responses (built-in PNG/JPEG/WebP icons, ...) go as
+		// base64 so the Tier 2 bridge can rebuild the exact bytes.
+		inline.BodyBase64 = base64.StdEncoding.EncodeToString(body)
+	} else {
+		inline.Body = string(body)
 	}
 	encoded, err := json.Marshal(inline)
 	if err != nil {
@@ -308,6 +317,27 @@ func (b *Bridge) handleHTTPChunk(raw json.RawMessage) (any, error) {
 		Chunks:   chunks,
 		Bytes:    len(body),
 	}, nil
+}
+
+// isBinaryHTTPBody reports whether a response body must travel as base64:
+// a non-textual Content-Type (images, archives, ...) or bytes that are not
+// valid UTF-8. JSON, HTML, JavaScript, XML, SVG and other text stay strings.
+func isBinaryHTTPBody(contentType string, body []byte) bool {
+	ct := normalizeContentType(contentType)
+	switch {
+	case ct == "":
+		return !utf8.Valid(body)
+	case strings.HasPrefix(ct, "text/"),
+		strings.HasSuffix(ct, "+json"),
+		strings.HasSuffix(ct, "+xml"):
+		return false
+	}
+	switch ct {
+	case "application/json", "application/javascript", "application/x-javascript",
+		"application/xml", "application/x-www-form-urlencoded", "image/svg+xml":
+		return false
+	}
+	return true
 }
 
 func validHTTPMethod(m string) bool {

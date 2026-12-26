@@ -721,6 +721,21 @@ function patchModule(rel, src) {
   if (rel === 'context.js') {
     src = patchUI(rel, src, [['const json = JSON.stringify([data, (state.clients', 'const json = JSON.stringify([locale, data, (state.clients']])
   }
+  if (rel === 'importapps.js') {
+    // The import dialog's source logos are static icons/ assets in upstream;
+    // the single-file console has no icons/ folder, so resolve them through
+    // the Kettu bridge like every other icon.
+    const iconFn = 'const appIcon = (id) => "icons/" + ({ "claude-code": "claudecode-color.svg", codex: "codex-color.svg", opencode: "opencode.svg", agy: "antigravity-color.svg" }[id] || `app-${id}.png`);'
+    if (!src.includes(iconFn)) throw new Error('importapps.js appIcon patch anchor missing')
+    src = src.replace(iconFn, 'const appIcon = (id) => ({ "claude-code": "claudecode-color.svg", codex: "codex-color.svg", opencode: "opencode.svg", agy: "antigravity-color.svg" }[id] || `app-${id}.png`);')
+    for (const [anchor, replacement] of [
+      ['tlogo.src = appIcon(s.id);', '__kgSetIcon(tlogo, appIcon(s.id));'],
+      ['logo.src = appIcon(s.id);', '__kgSetIcon(logo, appIcon(s.id));'],
+    ]) {
+      if (!src.includes(anchor)) throw new Error(`importapps.js logo patch anchor missing: ${anchor}`)
+      src = src.replace(anchor, replacement)
+    }
+  }
   if (rel === 'plugins/usage/page.js') {
     // renderUsageEvery() rewrites #usageReload.title (and the Refresh-every
     // button) every time a read finishes. A read can finish after the reader

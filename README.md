@@ -7,8 +7,8 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.2-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.2"></a>
-  <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.2.6-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.2.6"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
   <a href="#安装与快速开始"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-52525b?style=flat-square&labelColor=27272a" alt="Windows / macOS / Linux"></a>
@@ -343,7 +343,7 @@ Kettu 网关的设计与实现借鉴了以下开源项目、文档与视觉标�
 
 | 项目 / 资源 | 协议 | 借鉴与参考内容 |
 | --- | --- | --- |
-| [yetone/magpie](https://github.com/yetone/magpie) | MIT | 路由组策略（智能 / 顺序 / 轮换 / 权重 / 速度优先、失败冷却与故障转移、多账号池）与网关架构灵感，四协议设计参考 |
+| [yetone/magpie](https://github.com/yetone/magpie) | MIT | Go 网关核心在 `upstream/magpie/` 逐字节 vendor（来源与变更见 `upstream/README.md`）并以 thin entry + in-process bridge 重建；控制台七页 UI 移植自其前端资源；路由组策略（智能 / 顺序 / 轮换 / 权重 / 速度优先、失败冷却与故障转移、多账号池）与四协议设计参考 |
 | [usemagpie.ai 文档](https://usemagpie.ai/docs/zh/start) | — | 路由组与网关交互设计参考 |
 | [KettuAI/Kettu](https://github.com/KettuAI/Kettu) | AGPL-3.0（插件接口包 `@kettuai/plugin-api` 为 MIT） | 宿主插件 API 规范与 `plugin-api` 类型 / 测试框架 |
 | [Kettu 品牌狐狸标识](https://www.kettu.sh/brand/fox.svg) 与 Claude 风格光芒可视化 | — | 新 Logo 设计灵感；Kettu 标识归 Kettu 项目所有 |
@@ -351,8 +351,8 @@ Kettu 网关的设计与实现借鉴了以下开源项目、文档与视觉标�
 
 ### 开源协议引用
 
-- **本项目**：`plugin/plugin.json` 与 `plugin/package.json` 声明为 **MIT License**（仓库根目录暂无独立 `LICENSE` 文件，如需引用请以该声明为准）。
-- **yetone/magpie**：MIT License，Copyright (c) yetone 及其贡献者。本项目参考其路由组策略与网关思路，未复制其源代码。
+- **本项目**：**MIT License**，仓库根目录 [`LICENSE`](./LICENSE) 与随插件分发的 [`plugin/LICENSE`](./plugin/LICENSE) 均保留本项目版权行（`Copyright (c) 2026 FJCPC-EDU and Kettu Gateway contributors`）与上游版权行（`Copyright (c) 2026 yetone`）；`plugin/plugin.json` 与 `plugin/package.json` 声明为 MIT License。随插件分发的第三方声明见 [`plugin/THIRD_PARTY_NOTICES`](./plugin/THIRD_PARTY_NOTICES)。
+- **yetone/magpie**：MIT License，Copyright (c) 2026 yetone。Go 网关核心在 `upstream/magpie/` 中逐字节 vendor 自上游 commit `4a359a7a`（来源与变更见 `upstream/README.md`，上游许可见 `upstream/magpie/LICENSE` 与 `upstream/magpie/THIRD_PARTY_NOTICES`），控制台七页 UI 移植自其前端资源；上游版权声明与 MIT 许可全文已保留在根 `LICENSE` 与 `plugin/LICENSE`，第三方组件声明（含 moejs 编译进二进制的 Unicode CLDR / UCD / ICU / V8 声明及上游树内 `third_party/` 等组件许可）汇总于 `plugin/THIRD_PARTY_NOTICES`。
 - **KettuAI/Kettu**：Kettu 宿主以 AGPL-3.0 许可；`packages/plugin-api/` 是从 Kettu 安装包提取的 `@kettuai/plugin-api` 1.0.0，其 `package.json` 与 `packages/plugin-api/LICENSE` 声明为 MIT License。使用本项目插件即表示你同时遵守 Kettu 的许可条款。
 - **商标与标识**：Kettu 名称与狐狸标识归 Kettu 项目所有；OpenAI、Anthropic、Google Gemini、GitHub Copilot、Claude、DeepSeek、Moonshot、Zhipu、Qwen、OpenRouter 等名称与标识归各自权利人所有，仅用于标识对应的上游服务。
 

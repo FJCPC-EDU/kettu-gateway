@@ -674,6 +674,56 @@ test('provider actions and add dialog keep their own focus and release the backg
   assert.equal(errors.length, 0, errors.join('\n'))
 })
 
+test('import from other apps: every source logo resolves through the bridge, never a relative icons/ path', async () => {
+  if (d.querySelector('#view-providers').hidden) d.querySelector('#nav [data-view="providers"]').click()
+  await waitFor(() => d.querySelector('#view-providers').hidden === false, 'providers visible')
+  d.getElementById('addProvider').click()
+  const sheet = d.querySelector('#addSheet')
+  await waitFor(() => !sheet.hidden && sheet.getAttribute('role') === 'dialog', 'add dialog')
+  const imp = [...sheet.querySelectorAll('.add-tools button')].find((b) => /导入|Import/.test(b.textContent))
+  assert.ok(imp, 'Import button missing from the Add dialog')
+  imp.click()
+  const sel = '#modal .importapps'
+  await waitFor(
+    () => d.querySelectorAll(sel + ' .apptab').length === 6 && d.querySelectorAll(sel + ' .appsrc .apphead .applogo').length === 6,
+    'import dialog with six sources',
+  )
+  const expected = [
+    'app-alma.png',
+    'antigravity-color.svg',
+    'app-cc-switch.png',
+    'claudecode-color.svg',
+    'codex-color.svg',
+    'opencode.svg',
+  ]
+  await waitFor(
+    () => expected.every((name) => host.iconCalls.includes(name)),
+    'all six import source icons requested through the bridge',
+  )
+  const logos = [
+    ...[...d.querySelectorAll(sel + ' .apptab')].map((tab) => tab.querySelector('img.applogo')),
+    ...d.querySelectorAll(sel + ' .appsrc .apphead .applogo'),
+  ]
+  assert.equal(logos.length, 12, 'one tab logo and one section logo per source')
+  for (const img of logos) {
+    assert.ok(img, 'missing app logo image')
+    const src = img.getAttribute('src') || ''
+    assert.match(src, /^(data:|blob:)/, 'app logo must come from the bridge, got: ' + src)
+    assert.doesNotMatch(src, /^icons\//, 'app logo still uses a relative icons/ path')
+  }
+  // Each bridged name is a real asset in the vendored gateway, served at /icons/<name>.
+  const iconDir = path.resolve(here, '../../upstream/magpie/internal/gui/assets/icons')
+  for (const name of expected) assert.ok(fs.existsSync(path.join(iconDir, name)), 'gateway icon asset missing: ' + name)
+  // Close the dialog and the Add sheet; leave Providers as the tests after expect.
+  const cancel = [...d.querySelectorAll(sel + ' .bar button')].find((b) => /取消|Cancel/.test(b.textContent))
+  assert.ok(cancel, 'Cancel button missing from the import dialog')
+  cancel.click()
+  await waitFor(() => d.querySelector('#modal').hidden === true, 'import dialog closed')
+  d.querySelector('#pvBack').click()
+  await waitFor(() => sheet.hidden === true, 'add dialog closed')
+  assert.equal(errors.length, 0, errors.join('\n'))
+})
+
 // jsdom cannot measure line boxes. Check the sizing/positioning contract on
 // the real, populated elements; verify collisions at large text in Chromium.
 test('scaled text: masking rows size their flow and the install form follows the cards', async () => {

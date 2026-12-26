@@ -167,11 +167,27 @@ function chunkedFixture(bodyText, chunkRaw) {
   return { raw, pieces }
 }
 
+test('plugin package carries the MIT license and third-party notices', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
+  const license = fs.readFileSync(path.join(pluginDir, 'LICENSE'), 'utf8')
+  const rootLicense = fs.readFileSync(path.resolve(pluginDir, '../LICENSE'), 'utf8')
+  const notices = fs.readFileSync(path.join(pluginDir, 'THIRD_PARTY_NOTICES'), 'utf8')
+  assert.equal(manifest.license, 'MIT')
+  assert.equal(license, rootLicense, 'plugin/LICENSE must match the repository LICENSE')
+  assert.match(license, /Copyright \(c\) 2026 FJCPC-EDU and Kettu Gateway contributors/)
+  assert.match(license, /Copyright \(c\) 2026 yetone/)
+  assert.match(license, /Permission is hereby granted, free of charge/)
+  assert.match(notices, /magpie third-party notices/)
+  assert.match(notices, /1\. Unicode CLDR 48\.0/)
+  assert.match(notices, /third_party\/jsonschema/)
+  assert.match(notices, /internal\/qoder/)
+})
+
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.2.5')
-  assert.equal(pkg.version, '0.2.5')
+  assert.equal(manifest.version, '0.2.6')
+  assert.equal(pkg.version, '0.2.6')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -1191,6 +1207,48 @@ test('bridge icon reassembles a chunked SVG response from http.request', async (
     Buffer.from(reply.message.result.dataUrl.split(',')[1], 'base64').toString('utf8'),
     svg,
   )
+})
+
+test('bridge icon decodes base64 binary icons and resolves all six import source names', async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0xff, 0xfe, 0x80])
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>'
+  const sources = [
+    ['app-alma.png', 'image/png', png],
+    ['antigravity-color.svg', 'image/svg+xml', Buffer.from(svg, 'utf8')],
+    ['app-cc-switch.png', 'image/png', png],
+    ['claudecode-color.svg', 'image/svg+xml', Buffer.from(svg, 'utf8')],
+    ['codex-color.svg', 'image/svg+xml', Buffer.from(svg, 'utf8')],
+    ['opencode.svg', 'image/svg+xml', Buffer.from(svg, 'utf8')],
+  ]
+  const httpPaths = []
+  const harness = await load({
+    locale: 'en',
+    nativeSend: createFakeGateway({
+      'http.request': (params) => {
+        httpPaths.push(params.path)
+        const hit = sources.find(([name]) => params.path === '/icons/' + name)
+        if (!hit) return { status: 404, headers: {}, body: '' }
+        const [, mime, raw] = hit
+        if (mime === 'image/png') {
+          return { status: 200, headers: { 'content-type': mime }, body: '', bodyBase64: raw.toString('base64') }
+        }
+        return { status: 200, headers: { 'content-type': mime }, body: raw.toString('utf8') }
+      },
+    }),
+  })
+  for (const [name, mime, raw] of sources) {
+    const reply = await pageCall(harness, {
+      type: 'bridge',
+      method: 'icon',
+      params: { name },
+    })
+    assert.equal(reply.message.ok, true, name)
+    assert.equal(reply.message.result.ok, true, name)
+    assert.equal(reply.message.result.sourceUrl, '/icons/' + name)
+    assert.equal(reply.message.result.dataUrl, 'data:' + mime + ';base64,' + raw.toString('base64'), name)
+    assert.equal(Buffer.from(reply.message.result.dataUrl.split(',')[1], 'base64').compare(raw), 0, name)
+  }
+  assert.deepEqual(httpPaths, sources.map(([name]) => '/icons/' + name))
 })
 
 test('kettu.importProvidersDraft excludes own plugin providers and maps others to drafts', async () => {

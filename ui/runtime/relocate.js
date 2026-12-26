@@ -61,7 +61,13 @@
   link.type = 'button'
   link.textContent = 'yetone/magpie · MIT ↗'
   link.onclick = () => W.__kgBridge.openExternal('https://github.com/yetone/magpie/blob/4a359a7a6e7172ebfb11b539c80377bd4b443ba8/LICENSE', 'open')
-  credits.append(summary, link, '© 2026 yetone')
+  const upstream = D.createElement('span')
+  upstream.className = 'kg-credit-line'
+  upstream.textContent = '© 2026 yetone'
+  const self = D.createElement('span')
+  self.className = 'kg-credit-line'
+  self.textContent = 'Kettu Gateway · MIT · © 2026 FJCPC-EDU and contributors'
+  credits.append(summary, link, upstream, self)
   q('.side-foot').append(credits)
 
   function makeSection(id, title) {

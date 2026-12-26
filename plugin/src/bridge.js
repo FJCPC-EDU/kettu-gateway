@@ -293,7 +293,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
         }
         if (res.chunked) {
           return chunkBridge.readWholeText(res, ICON_TIMEOUT_MS).then(function (full) {
-            return { status: 200, headers: {}, body: full.text }
+            return { status: 200, headers: {}, body: full.text, bytes: full.bytes }
           })
         }
         return res
@@ -306,8 +306,6 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
             detail: utils.t(locale, 'Icon not found (HTTP ' + status + ')', '图标不存在（HTTP ' + status + '）'),
           }
         }
-        var body =
-          typeof res.body === 'string' ? res.body : res.body === undefined || res.body === null ? '' : String(res.body)
         var mime = contentTypeOf(res.headers) || mimeFromPath(path)
         if (!mime || mime.indexOf('image/') !== 0) {
           return {
@@ -315,18 +313,34 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
             detail: utils.t(locale, 'Icon response is not an image', '图标响应不是图片'),
           }
         }
-        if (mime !== 'image/svg+xml' && body.indexOf('\ufffd') >= 0) {
-          return {
-            ok: false,
-            detail: utils.t(
-              locale,
-              'Binary icon is not readable through http.request',
-              'http.request 无法读取二进制图标',
-            ),
+        var encoded
+        if (typeof res.bodyBase64 === 'string' && res.bodyBase64.length > 0) {
+          // Binary icons arrive base64-encoded from the Go bridge.
+          if (!chunkMod.isBase64String(res.bodyBase64)) {
+            return {
+              ok: false,
+              detail: utils.t(locale, 'Icon response has invalid base64', '图标响应的 base64 无效'),
+            }
           }
+          encoded = res.bodyBase64
+        } else if (res.bytes && typeof res.bytes.length === 'number') {
+          encoded = chunkMod.bytesToBase64(res.bytes)
+        } else {
+          var body =
+            typeof res.body === 'string' ? res.body : res.body === undefined || res.body === null ? '' : String(res.body)
+          if (mime !== 'image/svg+xml' && body.indexOf('\ufffd') >= 0) {
+            return {
+              ok: false,
+              detail: utils.t(
+                locale,
+                'Binary icon is not readable through http.request',
+                'http.request 无法读取二进制图标',
+              ),
+            }
+          }
+          encoded = chunkMod.bytesToBase64(chunkMod.utf8Encode(body))
         }
-        var bytes = chunkMod.utf8Encode(body)
-        var dataUrl = 'data:' + mime + ';base64,' + chunkMod.bytesToBase64(bytes)
+        var dataUrl = 'data:' + mime + ';base64,' + encoded
         if (dataUrl.length > MAX_ICON_DATA_URL) {
           return {
             ok: false,

@@ -7833,5 +7833,109 @@
     "notes": ""
   },
   "upstream": {},
-  "icons": []
+  "icons": [],
+  "importapps": [
+    {
+      "id": "alma",
+      "name": "Alma",
+      "path": "/home/example/.config/alma/config.json",
+      "found": true,
+      "items": [
+        {
+          "ref": "alma-demo",
+          "provider": {
+            "name": "Alma Demo",
+            "chat": "https://alma.invalid/v1",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    },
+    {
+      "id": "agy",
+      "name": "Antigravity CLI",
+      "path": "/home/example/.config/agy/settings.json",
+      "found": true,
+      "items": [
+        {
+          "ref": "agy-demo",
+          "provider": {
+            "name": "Antigravity Demo",
+            "chat": "https://agy.invalid/v1",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    },
+    {
+      "id": "cc-switch",
+      "name": "CC Switch",
+      "path": "/home/example/.cc-switch/config.json",
+      "found": true,
+      "items": [
+        {
+          "ref": "cc-switch-demo",
+          "provider": {
+            "name": "CC Switch Demo",
+            "chat": "https://cc-switch.invalid/v1",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "path": "/home/example/.claude/settings.json",
+      "found": true,
+      "items": [
+        {
+          "ref": "claude-code-demo",
+          "provider": {
+            "name": "Claude Code Demo",
+            "anthropic": "https://claude-code.invalid",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "path": "/home/example/.codex/config.toml",
+      "found": true,
+      "items": [
+        {
+          "ref": "codex-demo",
+          "provider": {
+            "name": "Codex Demo",
+            "responses": "https://codex.invalid/v1",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "path": "/home/example/.local/share/opencode/auth.json",
+      "found": true,
+      "items": [
+        {
+          "ref": "opencode-demo",
+          "provider": {
+            "name": "OpenCode Demo",
+            "chat": "https://opencode.invalid/v1",
+            "models": ["demo-model"]
+          },
+          "status": "new"
+        }
+      ]
+    }
+  ]
 }

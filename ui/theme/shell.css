@@ -154,6 +154,7 @@ body.kg-port .top {
 .kg-credit { font-size: var(--kg-note); line-height: 1.65; color: var(--muted); padding: 0 10px; overflow-wrap: anywhere; }
 .kg-credit summary { cursor: pointer; padding: 4px 0; }
 .kg-credit button { display: block; color: var(--fg-2); text-align: left; cursor: pointer; }
+.kg-credit .kg-credit-line { display: block; }
 .kg-credit :is(summary, button):hover { color: var(--fg); }
 .kg-credit button:hover { text-decoration: underline; }
 .kg-source { color: var(--fg-2); font-size: var(--kg-note); overflow-wrap: anywhere; user-select: text; }

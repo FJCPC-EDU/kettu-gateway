@@ -21,6 +21,7 @@ export function fixture(presets = 0, listings = 0) {
 
 export function offlineHost(data = fixture(), traceDelay = 60) {
   const calls = []
+  const iconCalls = []
   const empty = {
     sessions: { sessions: [] }, 'sessions/stats': { from: '', to: '', days: [], agents: {}, keys: [] },
     context: { days: 7, agents: [], sessions: [] }, tune: { days: 7, gateway: false, agents: [] },
@@ -35,7 +36,10 @@ export function offlineHost(data = fixture(), traceDelay = 60) {
       return { saved: true }
     }
     if (method === 'migration') return { values: {} }
-    if (method === 'icon') return { url: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10"/></svg>').toString('base64') }
+    if (method === 'icon') {
+      iconCalls.push(p.name)
+      return { url: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10"/></svg>').toString('base64') }
+    }
     if (method === 'kettu.openExternal') return { opened: p.mode !== 'copy', copied: p.mode === 'copy' }
     if (method !== 'http.request') throw new Error('Unexpected offline method: ' + method)
     const key = p.path.replace(/^\/api\//, '')
@@ -57,7 +61,7 @@ export function offlineHost(data = fixture(), traceDelay = 60) {
   const on = key => fn => { listeners[key] = fn; return () => { delete listeners[key] } }
   return {
     theme: { mode: 'dark', tokens: {} }, locale: 'zh-CN', view: 'console', params: {},
-    calls, listeners, onMessage: on('message'), onTheme: on('theme'), onLocale: on('locale'),
+    calls, iconCalls, listeners, onMessage: on('message'), onTheme: on('theme'), onLocale: on('locale'),
     postMessage({ reqId, type, method, params = {} }) {
       calls.push(params.path || method)
       const ms = params.path === '/api/gateway/trace' && params.query?.wait === '1' ? traceDelay : 0
