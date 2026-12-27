@@ -127,7 +127,8 @@ oversized notifications are omitted with a content-free warning.
 | `bridge.uiState.get` | `{}` or `{key}` | `{state, updatedAt, bytes}` or `{key, value, updatedAt}` |
 | `bridge.uiState.set` | `{state}` or `{key, value}` | `{ok, bytes, updatedAt}` |
 | `bridge.icon` | `{url}` | `{ok, dataUrl, sourceUrl?, detail?}` |
-| `bridge.migration` | `{force?:boolean}` | `{report, skipped?}`; successful legacy imports are not replayed unless forced |
+| `bridge.migration` | `{force?:boolean}` | `{report, skipped?}`; completed or interrupted legacy imports are not replayed unless forced; parse failures before live writes can retry |
+| `bridge.saveWords` | `{text, defaultName?, title?, defaultDir?}` | One native Save As call. The destination never comes from the page. Cancellation or a destination change prevents replacement. |
 | `bridge.saveExport` | `{route, query?, defaultName?, title?}` | Native Save As, then GET `/api/archive/file` or `/api/usage/requests.csv` only. Returns `{ok, path, bytes}` or `{canceled:true, path:""}`. Validate before replacing the confirmed destination. |
 | `gateway.status` | `{}` | current state snapshot `{running, version, startedAt, port, baseUrl, lanEnabled, listenHost, lanAddresses, lanUrls, modelCount, models, uptimeSec, network}` (0.3.0: `network` carries the same block as `bridge.lan`) |
 | `bridge.lan` | `{}` | `{hostname, interfaces:[{name, addresses}], addresses:[{address, url, kind, interface}], primary, primaryUrl, gatewayPort, lanEnabled}` — every up non-loopback interface and the usable LAN IPv4 addresses on the current gateway port (same filter as Magpie's `gateway.LANHosts`: private first, shared/Tailscale next, static public last; proxy TUNs and container/VM host-only bridges left out), regardless of LAN sharing |

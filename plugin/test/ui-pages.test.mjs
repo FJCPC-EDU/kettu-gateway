@@ -1062,7 +1062,6 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
   // The in-process gateway route the Plugins page's browse button posts to
   // (the Go bridge answers POST /api/plugins/choose with the native picker).
   data['plugins/choose'] = { dir: 'C:\\plugins\\demo-plugin' }
-  const saved = []
   const savedPaths = []
   const lanNet = {
     hostname: 'kettu-pc', primary: '192.168.1.50', primaryUrl: 'http://192.168.1.50:18425', gatewayPort: 18425, lanEnabled: false,
@@ -1077,8 +1076,14 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     'kettu.syncRegisteredProvider': () => ({ synced: true }),
     'kettu.capabilities': () => ({ tier: 3, platform: 'win32', folderPicker: true, saveDialog: true, openFileDialog: true, saveFile: true, readFile: true }),
     'kettu.chooseFolder': (p) => ({ path: p.defaultPath || 'C:\\plugins\\demo-plugin', canceled: false }),
-    'kettu.saveDialog': (p) => ({ path: 'C:\\Users\\me\\Downloads\\' + (p.defaultName || 'out.bin'), canceled: false }),
-    'kettu.saveFile': (p) => { saved.push(p); savedPaths.push(p.path); return { ok: true, path: p.path, bytes: (p.text || p.base64 || '').length, overwritten: false } },
+    'kettu.saveWords': (p) => {
+      const path = 'C:\\Users\\me\\Downloads\\' + p.defaultName
+      savedPaths.push(path)
+      const win = ndom.window
+      Object.defineProperty(win.document, 'hidden', { configurable: true, value: true })
+      win.document.dispatchEvent(new win.Event('visibilitychange'))
+      return { ok: true, path, bytes: p.text.length }
+    },
     'kettu.readFile': (p) => ({ ok: true, path: p.path, text: 'imported-word\n' }),
     'kettu.openDialog': () => ({ path: 'C:\\in\\list.txt', canceled: false }),
   }
@@ -1133,7 +1138,7 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     assert.ok(nhost.requests.some((r) => r.path === '/api/plugins/choose' && r.http === 'POST'), 'browse button posts to /api/plugins/choose')
 
     // --- Masking: Export › Save as a file now asks the native Save dialog and
-    // writes the words there through bridge.saveFile (not the gateway).
+    // writes the words within the same native operation.
     nd.querySelector('#nav [data-view="masking"]').click()
     await waitFor(() => nd.querySelector('#view-masking #redactList .word-export, #view-masking .word-export'), 'masking word export')
     const exp = nd.querySelector('#view-masking .word-export')
@@ -1145,12 +1150,19 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     assert.ok(saveAs, 'Save as a file item present: ' + menuText.slice(0, 120))
     const before = nhost.requests.length
     saveAs.click()
-    await waitFor(() => nhost.nativeCalls.some((c) => c.method === 'kettu.saveFile'), 'native saveFile called')
-    const call = nhost.nativeCalls.find((c) => c.method === 'kettu.saveFile')
-    assert.equal(call.params.path, 'C:\\Users\\me\\Downloads\\magpie-masked-words.txt')
+    await waitFor(() => savedPaths.length, 'native saveWords called')
+    assert.equal(nd.hidden, true)
+    Object.defineProperty(nd, 'hidden', { configurable: true, value: false })
+    nd.dispatchEvent(new nw.Event('visibilitychange'))
+    await wait(100)
+    const call = nhost.nativeCalls.find((c) => c.method === 'kettu.saveWords')
+    assert.equal(savedPaths[0], 'C:\\Users\\me\\Downloads\\magpie-masked-words.txt')
+    assert.equal(call.params.path, undefined)
+    assert.equal(call.params.overwrite, undefined)
     assert.ok(typeof call.params.text === 'string' && call.params.text.trim().length > 0, 'word list text written: ' + JSON.stringify(call.params.text))
     assert.ok(call.params.text.endsWith('\n'), 'one word per line')
-    assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.saveDialog'), 'saveDialog asked first')
+    assert.equal(nhost.nativeCalls.filter(c => c.method === 'kettu.saveWords').length, 1)
+    assert.ok(!nhost.nativeCalls.some(c => ['kettu.saveDialog', 'kettu.saveFile'].includes(c.method)), 'no delayed path round trip')
     assert.ok(!nhost.requests.slice(before).some((r) => r.path === '/api/masking/words/export'), 'the gateway Downloads export is not used when the native dialog works')
 
     const choose = nd.querySelector('#view-masking .word-import-file')

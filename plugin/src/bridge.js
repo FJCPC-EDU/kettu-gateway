@@ -397,7 +397,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
   // minutes and answers canceled when the caller goes away).
   function nativeDialog(name, params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
+    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' || name === 'saveWords' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
   }
   function nativeControl(method, params, reqId, locale) {
     var p = ensureParams(params, locale)

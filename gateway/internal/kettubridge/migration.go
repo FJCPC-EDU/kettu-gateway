@@ -32,6 +32,7 @@ type MigrationReport struct {
 	StartedAt  string          `json:"startedAt"`
 	FinishedAt string          `json:"finishedAt"`
 	OK         bool            `json:"ok"`
+	InProgress bool            `json:"inProgress,omitempty"`
 	Migrated   bool            `json:"migrated"`
 	Source     MigrationSource `json:"source"`
 	Target     MigrationTarget `json:"target"`
@@ -212,7 +213,7 @@ func readMigrationReport(data []byte) (MigrationReport, bool) {
 		required.StartedAt.IsZero() || required.FinishedAt.IsZero() || json.Unmarshal(data, &r) != nil {
 		return r, false
 	}
-	if r.Version != 1 || r.Source.ConfigPath == "" || r.Target.SettingsPath == "" || r.Errors == nil || r.OK != (len(r.Errors) == 0) {
+	if r.InProgress || r.Version != 1 || r.Source.ConfigPath == "" || r.Target.SettingsPath == "" || r.Errors == nil || r.OK != (len(r.Errors) == 0) {
 		return r, false
 	}
 	if r.Migrated {
@@ -227,6 +228,18 @@ func (b *Bridge) handleMigration(ctx context.Context, raw json.RawMessage) (map[
 	if err := decodeParams(raw, &params); err != nil {
 		return nil, err
 	}
+	return b.migrate(ctx, params.Force, saveMigrationReport)
+}
+
+func saveMigrationReport(path string, report MigrationReport) error {
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+func (b *Bridge) migrate(ctx context.Context, force bool, save func(string, MigrationReport) error) (map[string]any, error) {
 	b.providersMu.Lock()
 	defer b.providersMu.Unlock()
 	b.settingsMu.Lock()
@@ -236,38 +249,52 @@ func (b *Bridge) handleMigration(ctx context.Context, raw json.RawMessage) (map[
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	protect := false
+	var prior MigrationReport
+	var completed bool
 	if err == nil {
-		prior, valid := readMigrationReport(previous)
-		// 0.3.1 also recorded successful no-ops when config.json was absent.
-		protect = !valid || (prior.OK && prior.Migrated)
-		if protect && !params.Force {
-			if !valid {
-				return nil, rpcError(CodeConflict, "Unreadable migration report; check it before forcing a new import", nil)
+		var valid bool
+		prior, valid = readMigrationReport(previous)
+		// A failed run that reached live writes is not a retryable parse error.
+		completed = valid && prior.Migrated && prior.OK
+		if !force {
+			if !valid || (prior.Migrated && !prior.OK) {
+				return nil, rpcError(CodeConflict, "Unreadable or unfinished migration report; check it before forcing a new import", nil)
 			}
-			return map[string]any{"report": prior, "skipped": true}, nil
+			if completed {
+				return map[string]any{"report": prior, "skipped": true}, nil
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	report := b.runMigration()
-	report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	if (!report.Source.ConfigFound && report.OK) || (protect && !report.OK) {
+	report, legacy, before := b.prepareMigration()
+	if report.OK && (report.Migrated || before.Port != report.Port.Target) {
+		// Publish a replay barrier before the first provider, settings or group write.
+		marker := report
+		marker.OK, marker.InProgress = false, true
+		if err := save(path, marker); err != nil {
+			return nil, err
+		}
+		b.applyMigration(&report, legacy, before)
+	} else if report.OK || (force && err == nil) {
+		// A no-op or failed forced preflight must not displace an existing guard.
+		report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 		return map[string]any{"report": report}, nil
 	}
-	data, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return nil, err
+	report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	final := report
+	if completed && (!report.OK || !report.Migrated) {
+		final = prior
 	}
-	if err = writeFileAtomic(path, append(data, '\n'), 0o600); err != nil {
+	if err := save(path, final); err != nil {
 		return nil, err
 	}
 	b.emit.publish("migration.done", report)
 	return map[string]any{"report": report}, nil
 }
 
-func (b *Bridge) runMigration() MigrationReport {
+func (b *Bridge) prepareMigration() (MigrationReport, legacyConfig, settings.Settings) {
 	now := time.Now().UTC()
 	report := MigrationReport{
 		Version:   1,
@@ -290,9 +317,7 @@ func (b *Bridge) runMigration() MigrationReport {
 
 	// 1. Read the legacy config, if any.
 	var legacy legacyConfig
-	legacyFound := false
 	if raw, err := os.ReadFile(report.Source.ConfigPath); err == nil {
-		legacyFound = true
 		report.Source.ConfigFound = true
 		if err := json.Unmarshal(raw, &legacy); err != nil {
 			report.OK = false
@@ -301,7 +326,7 @@ func (b *Bridge) runMigration() MigrationReport {
 			if legacy.Version <= 0 {
 				report.OK = false
 				report.Errors = append(report.Errors, "missing legacy config version")
-				return report
+				return report, legacy, settings.Settings{}
 			}
 			report.Source.ConfigVersion = legacy.Version
 			report.Migrated = true
@@ -312,14 +337,14 @@ func (b *Bridge) runMigration() MigrationReport {
 	}
 
 	if !report.OK {
-		return report
+		return report, legacy, settings.Settings{}
 	}
 	// 2. Decide the port and update Magpie settings (settings.Port drives the
 	// gateway listener; followSavedAddr hot-reloads it when the file changes).
 	before := settings.Load()
 	prevPort := portFromAddr(settings.SavedAddrOf(before))
 	targetPort := DefaultPort
-	if legacyFound && report.Source.ConfigVersion > 0 {
+	if report.Migrated {
 		if legacy.Server.Port >= 1024 && legacy.Server.Port <= 65535 {
 			targetPort = legacy.Server.Port
 		}
@@ -328,16 +353,18 @@ func (b *Bridge) runMigration() MigrationReport {
 	}
 	report.Port = MigrationPort{Previous: prevPort, Target: targetPort, Effective: targetPort}
 
-	if !legacyFound && before.Port == targetPort {
-		return report
-	}
+	return report, legacy, before
+}
+
+func (b *Bridge) applyMigration(report *MigrationReport, legacy legacyConfig, before settings.Settings) {
+	targetPort := report.Port.Target
 	modelNames := map[string]string{}
 
 	// 3. Migrate api_key upstreams into Magpie providers.
 	upstreamMap := map[string]string{}          // legacy id -> Magpie provider id
 	aliasMaps := map[string]map[string]string{} // legacy upstream id -> alias -> vendor model id
 	usedProviderIDs := map[string]bool{}
-	if legacyFound && report.Source.ConfigVersion > 0 {
+	if report.Migrated {
 		report.Counts.UpstreamsTotal = len(legacy.Upstreams)
 		for _, u := range legacy.Upstreams {
 			item, p, names, aliases, warnings, ok := migrateUpstream(u, usedProviderIDs)
@@ -395,7 +422,7 @@ func (b *Bridge) runMigration() MigrationReport {
 	}
 
 	// 5. Migrate groups into Magpie routing groups.
-	if legacyFound && report.Source.ConfigVersion > 0 {
+	if report.Migrated {
 		report.Counts.GroupsTotal = len(legacy.Groups)
 		groupMap := map[string]string{}
 		usedGroupIDs := map[string]bool{}
@@ -447,7 +474,6 @@ func (b *Bridge) runMigration() MigrationReport {
 	if len(report.Errors) > 0 {
 		report.OK = false
 	}
-	return report
 }
 
 func migrateUpstream(u legacyUpstream, usedIDs map[string]bool) (MigrationItem, provider.Provider, map[string]string, map[string]string, []string, bool) {

@@ -56,8 +56,10 @@ func newGatewayRunner(parent context.Context, win kettubridge.Windows, gw *gatew
 }
 
 func (r *gatewayRunner) Addr() string {
-	if gw := r.current.Load(); gw != nil {
-		return gw.Addr()
+	if gw := r.current.Load(); gw != nil && r.parent.Err() == nil {
+		if addr := gw.Addr(); r.current.Load() == gw {
+			return addr
+		}
 	}
 	return ""
 }
@@ -74,6 +76,8 @@ func (r *gatewayRunner) stopLocked(timeout time.Duration) bool {
 	if r.cancel == nil {
 		return true
 	}
+	// Shutdown stops accepting before it finishes draining existing calls.
+	r.current.Store(nil)
 	r.cancel()
 	select {
 	case <-r.done:
@@ -125,11 +129,7 @@ func (r *gatewayRunner) Restart() map[string]any {
 			break
 		}
 		if time.Now().After(deadline) {
-			cancel()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-			}
+			r.stopLocked(2 * time.Second)
 			return map[string]any{"ok": false, "reason": "taken", "port": gateway.Port(), "error": "the gateway did not answer after restarting"}
 		}
 		time.Sleep(50 * time.Millisecond)

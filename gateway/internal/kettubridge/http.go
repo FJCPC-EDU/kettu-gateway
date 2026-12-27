@@ -336,13 +336,22 @@ func writeStores(req *http.Request) (providers, settings bool) {
 	path := req.URL.Path
 	switch path {
 	case "/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
-		"/api/provider/peekcert", "/api/provider/balance", "/api/groups/draft", "/api/proxies/test",
-		"/api/groups/community", "/api/groups/updates", "/api/groups/preview":
+		"/api/provider/peekcert", "/api/provider/balance", "/api/proxies/test",
+		"/api/plugin-pages/read", "/api/plugin-pages/framed",
+		"/api/groups/draft", "/api/groups/replay", "/api/groups/plan", "/api/groups/patterns", "/api/groups/share":
+		return false, false
+	// Community metadata uses shared-groups.json, not providers.json. Import
+	// still needs the provider lock because it calls provider.ImportShared.
+	case "/api/groups/community", "/api/groups/updates", "/api/groups/preview", "/api/groups/like",
+		"/api/groups/public", "/api/groups/publish", "/api/groups/unpublish", "/api/groups/passover":
 		return false, false
 	case "/api/provider/name", "/api/provider/save", "/api/provider/images", "/api/provider/efforts",
 		"/api/provider/delete", "/api/providers/delete", "/api/groups/save", "/api/groups/delete":
 		return true, true
 	case "/api/providers/groups", "/api/providers/groups/fold", "/api/groups/defaults",
+		"/api/privacy-model", "/api/image-reader", "/api/agents/here", "/api/usefor/hint",
+		"/api/window/quit", "/api/window/ontop", "/api/skydive/on", "/api/skydive/prefs",
+		"/api/library/servers/hub-note", "/api/library/servers/hub-tools", "/api/library/servers/hub-code", "/api/library/servers/no-track",
 		"/api/settings", "/api/set", "/api/masking/import", "/api/masking/allow", "/api/gateway/restart",
 		"/api/plugins/mirror", "/api/plugins/registry", "/api/usage/arrange", "/api/model-price", "/api/nav/fold",
 		"/api/agents-off", "/api/agent-fast", "/api/agents/arrange", "/api/usefor", "/api/usefor/show":

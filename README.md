@@ -285,7 +285,8 @@ print(resp.choices[0].message.content)
 | `bridge.capabilities` | 报告 `tier:3`、平台与可用对话框（`windows-shell`/`osascript`/`zenity`/`kdialog`） | 页面按能力显示原生按钮，不再假设宿主一定有 | 只读、无参数 |
 | `bridge.lan` | 本机主机名、上线的非回环网卡（名称 + IPv4）、可用局域网 IPv4 列表（与 Magpie `/api/providers` 同一过滤：私网/共享/静态公网优先，代理 TUN、容器/VM 虚拟网桥排除），带 `http://<ip>:<端口>` 与类型（`local`/`internet`） | Gateway 页新增「本机局域网地址」行：即使局域网共享关闭也显示真实网卡 IP、所属网卡与主机名（旧版 `lanURLs` 只在共享开启时返回，关闭时只看到 127.0.0.1）；`gateway.status` 也带 `network` 字段 | 只读本机网络接口，不探测、不外发 |
 | `bridge.chooseFolder` | 原生文件夹选择对话框，回答 `{path, canceled}` | 插件页 `.pm-browse`「选择本机文件夹」按钮恢复显示并可用（`POST /api/plugins/choose` 也改走同一带上下文的原生选择器）；旧版 `ChooseFolder` 是空操作，只能手填路径 | 只回答用户选中的路径；请求的 `cancel` 帧或 5 分钟超时可关闭对话框；同一时间只允许一个对话框（并发 `-32001`） |
-| `bridge.saveDialog` | 原生「另存为」对话框 | 脱敏词另存为 | 取消不写 |
+| `bridge.saveDialog` | 原生「另存为」对话框 | 仅选择路径 | 取消不写 |
+| `bridge.saveWords` | 一次原生调用选择目标并写入词表 | 脱敏词另存为 | 取消或目标变化时不覆盖 |
 | `bridge.saveExport` | 原生对话框确认后直接保存请求存档或 CSV | 不让大文件跨越页面消息通道 | 只允许两个导出端点；检查状态、类型与内容后原子替换 |
 | `bridge.openDialog` | 原生「打开文件」对话框，回答 `{path, canceled}` | 脱敏词「导入 › 选择文件」等文件选择可用原生打开对话框 | 仅返回用户选中的路径 |
 | `bridge.saveFile` | `{path, text\|base64, overwrite}` 写文件，回答 `{ok, path, bytes, overwritten}` | 原生另存为的实际写盘；旧版页面无法下载 | 仅接受绝对文件路径；父目录必须存在（否则 `-32002`）；同名文件默认拒绝覆盖（`-32001`），只有对话框确认后的 `overwrite:true` 才替换；单次 ≤ 24 MiB 文本/二进制 |
@@ -376,7 +377,7 @@ node scripts/build.mjs
 ## 安全与隐私
 
 - **数据目录**：`magpie/settings.json`、`magpie/providers.json`、`magpie/caller-keys.json` 与 `internal.key` 等文件可能包含敏感内容，不要公开。
-- **迁移**：首次成功导入旧 `config.json` 后记录 `migration-report.json`；默认不再重放。`bridge.migration` 的 `force:true` 会重新导入并可能覆盖改动。
+- **迁移**：导入旧 `config.json` 前先原子写入进行中标记，完成后更新 `migration-report.json`。成功、未完成或部分写入的导入不会自动重放。`bridge.migration` 的 `force:true` 会重新导入并可能覆盖改动。
 - **导出**：请求存档可能包含请求和响应正文。仅保存到可信位置。
 - **最小权限**：插件仅申请上表所列 7 项权限；页面在沙箱中运行，无网络访问能力；OAuth 回调只监听本机临时端口。
 - **上游直连**：请求只发往你在上游配置中填写的端点，不经过任何第三方中转；`kettu://provider/import` 导入链接含密钥，请按机密对待。

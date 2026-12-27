@@ -569,20 +569,17 @@ func (b *Bridge) handleSaveFile(ctx context.Context, raw json.RawMessage) (map[s
 	if fi, serr := os.Stat(dir); serr != nil || !fi.IsDir() {
 		return nil, rpcError(CodeNotFound, "folder does not exist: "+dir, nil)
 	}
-	overwritten := false
-	if fi, serr := os.Stat(path); serr == nil {
-		if fi.IsDir() {
-			return nil, invalidParams("path", "path is a folder")
-		}
-		if !params.Overwrite {
-			return nil, rpcError(CodeConflict, "file already exists: "+path, nil)
-		}
-		overwritten = true
+	var target exportTarget
+	if err := target.selectPath(path); err != nil {
+		return nil, err
 	}
-	if err := writeFileAtomicContext(ctx, path, data, 0o600); err != nil {
-		return nil, rpcError(CodeInternal, "save file: "+err.Error(), nil)
+	if target.selected != nil && !params.Overwrite {
+		return nil, rpcError(CodeConflict, "file already exists: "+path, nil)
 	}
-	return map[string]any{"ok": true, "path": path, "bytes": len(data), "overwritten": overwritten}, nil
+	return target.save(ctx, func(f *os.File) (int64, error) {
+		n, err := f.Write(data)
+		return int64(n), err
+	})
 }
 
 // handleOpenPath reveals a file or folder in the system file manager (or

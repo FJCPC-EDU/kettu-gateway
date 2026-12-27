@@ -1402,7 +1402,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
   // minutes and answers canceled when the caller goes away).
   function nativeDialog(name, params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
+    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' || name === 'saveWords' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
   }
   function nativeControl(method, params, reqId, locale) {
     var p = ensureParams(params, locale)
@@ -1520,7 +1520,6 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         kettuApi.call('settings.get', 'gatewayOrigin'),
       ]).then(function (pair) {
         checkActive()
-        if (!silent) lastSyncedProtocols[protocol] = true
         var savedSecret = pair[0]
         var savedOrigin = pair[1]
 
@@ -1551,6 +1550,8 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
                 return null
               })
               .then(function () {
+                checkActive()
+                if (copied) lastSyncedProtocols[protocol] = true
                 return {
                   synced: false,
                   needsLoopbackKey: true,
@@ -1584,10 +1585,10 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           }
           return kettuApi
             .call('ui.toast', originMsg, 'warning')
-            .catch(function () {
-              return null
-            })
-            .then(function () {
+            .then(function () { return true }, function () { return false })
+            .then(function (notified) {
+              checkActive()
+              if (notified) lastSyncedProtocols[protocol] = true
               return {
                 synced: false,
                 needsGatewayOrigin: true,
@@ -1633,6 +1634,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         var doRegister = function () {
           checkActive()
           return kettuApi.call('providers.register', registration).then(function (res) {
+            checkActive()
             registeredIds[registration.id] = true
             lastSyncedProtocols[protocol] = true
             return {
@@ -1651,6 +1653,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           promise = kettuApi
             .call('providers.update', registration)
             .then(function (res) {
+              checkActive()
               lastSyncedProtocols[protocol] = true
               return {
                 synced: true,
@@ -1928,6 +1931,7 @@ var FORWARDED_METHODS = {
   'bridge.openDialog': 'bridge.openDialog',
   openDialog: 'bridge.openDialog',
   'kettu.saveExport': 'bridge.saveExport',
+  'kettu.saveWords': 'bridge.saveWords',
   'kettu.saveFile': 'bridge.saveFile',
   'bridge.saveFile': 'bridge.saveFile',
   saveFile: 'bridge.saveFile',
@@ -2113,7 +2117,7 @@ function init(kettuApi) {
     // Tier 3 native calls: the picker and dialogs may stay open for minutes
     // (the page's own timeout is longer too); everything else uses the
     // default control-plane timeout. Params must be an object.
-    if (nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+    if (nativeMethod === 'bridge.saveWords' || nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
       return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
     }
     if (

@@ -83,7 +83,6 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         kettuApi.call('settings.get', 'gatewayOrigin'),
       ]).then(function (pair) {
         checkActive()
-        if (!silent) lastSyncedProtocols[protocol] = true
         var savedSecret = pair[0]
         var savedOrigin = pair[1]
 
@@ -114,6 +113,8 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
                 return null
               })
               .then(function () {
+                checkActive()
+                if (copied) lastSyncedProtocols[protocol] = true
                 return {
                   synced: false,
                   needsLoopbackKey: true,
@@ -147,10 +148,10 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           }
           return kettuApi
             .call('ui.toast', originMsg, 'warning')
-            .catch(function () {
-              return null
-            })
-            .then(function () {
+            .then(function () { return true }, function () { return false })
+            .then(function (notified) {
+              checkActive()
+              if (notified) lastSyncedProtocols[protocol] = true
               return {
                 synced: false,
                 needsGatewayOrigin: true,
@@ -196,6 +197,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         var doRegister = function () {
           checkActive()
           return kettuApi.call('providers.register', registration).then(function (res) {
+            checkActive()
             registeredIds[registration.id] = true
             lastSyncedProtocols[protocol] = true
             return {
@@ -214,6 +216,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           promise = kettuApi
             .call('providers.update', registration)
             .then(function (res) {
+              checkActive()
               lastSyncedProtocols[protocol] = true
               return {
                 synced: true,

@@ -1675,6 +1675,7 @@ test('plugin folder browse survives the HTTP timeout; export uses its dedicated 
   const harness = await load({ nativeSend: createFakeGateway({
     'http.request': () => ({ __noReply: true }),
     'bridge.saveExport': () => ({ canceled: true }),
+    'bridge.saveWords': () => ({ __noReply: true }),
   }) })
   await pageCall(harness, { reqId: 'browse', method: 'http.request', params: { path: '/api/plugins/choose', method: 'POST' } })
   const browse = harness.native.sent.at(-1)
@@ -1686,6 +1687,16 @@ test('plugin folder browse survives the HTTP timeout; export uses its dedicated 
   assert.ok(harness.posted.some(p => p.message.reqId === 'browse' && p.message.ok))
   const result = await pageCall(harness, { method: 'kettu.saveExport', params: { route: '/api/archive/file' } })
   assert.equal(result.message.result.canceled, true)
+  await pageCall(harness, { reqId: 'words', method: 'kettu.saveWords', params: { text: 'one\ntwo\n' } })
+  const words = harness.native.sent.at(-1)
+  assert.equal(words.method, 'bridge.saveWords')
+  assert.equal(words.params.text, 'one\ntwo\n')
+  await harness.advance(310001)
+  await flushMicrotasks()
+  assert.ok(!harness.posted.some(p => p.message.reqId === 'words'))
+  await harness.advance(65000)
+  await flushMicrotasks()
+  assert.ok(harness.native.sent.some(m => m.method === 'cancel' && m.params.id === words.id))
 })
 
 test('manual sync cancellation reaches both native attempts and stops late side effects', async () => {
@@ -1730,6 +1741,51 @@ test('manual sync cancellation reaches both native attempts and stops late side 
     }
     await flushMicrotasks()
     assert.deepEqual(effects, [], phase)
+  }
+})
+
+test('settings changes retry only completed, uncanceled protocol setup', async () => {
+  const harness = await load({ nativeSend: createFakeGateway() })
+  for (const phase of ['clipboard', 'denied', 'toast', 'registration']) {
+    const listeners = {}, registrations = []
+    let release, protocol, ready = phase === 'registration'
+    harness.exports.init({
+      on(name, fn) { listeners[name] = fn },
+      async call(name, value) {
+        if (name === 'native.send') {
+          const result = value.method === 'gateway.status' ? makeGatewayState() : makeExportInfo(value.params.protocol)
+          listeners['native.message']({ message: { id: value.id, result } })
+        }
+        if (name === 'settings.secret') return ready ? TEST_LOOPBACK_KEY : ''
+        if (name === 'settings.get') return value === 'gatewayOrigin' ? makeExportInfo().provider.baseUrl : true
+        if (name === 'providers.register' || name === 'providers.update') registrations.push(value.protocol)
+        if (protocol !== 'chat') return
+        if (phase === 'denied' && name === 'system.clipboard.write') throw new Error('denied')
+        if (name === ({ clipboard: 'system.clipboard.write', toast: 'ui.toast', registration: 'providers.register' })[phase]) {
+          return new Promise(resolve => { release = resolve })
+        }
+      },
+    })
+    await flushMicrotasks()
+    const sync = async p => {
+      protocol = p
+      listeners['ui.message']({ frame: 'sync', message: { type: 'rpc', method: 'kettu.syncRegisteredProvider', reqId: p, params: { protocol: p } } })
+      await flushMicrotasks()
+    }
+    await sync('chat')
+    if (phase !== 'denied') {
+      assert.equal(typeof release, 'function', phase)
+      listeners['ui.message']({ frame: 'sync', message: { type: 'cancel', reqId: 'chat' } })
+      release()
+      await flushMicrotasks()
+    }
+    ready = false
+    await sync('gemini')
+    registrations.length = 0
+    ready = true
+    listeners['settings.changed']({ key: 'loopbackKey', secret: true })
+    await flushMicrotasks(80)
+    assert.deepEqual(registrations, ['gemini'], phase)
   }
 })
 

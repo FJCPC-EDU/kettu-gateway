@@ -65,8 +65,13 @@ func (t exportTarget) commit(ctx context.Context, tmp string) error {
 		return err
 	}
 	if t.selected == nil {
-		// Link publishes the finished file atomically only if the name is free.
-		return os.Link(tmp, t.path)
+		if err := publishNew(tmp, t.path); err != nil {
+			if os.IsExist(err) {
+				return rpcError(CodeConflict, "Destination changed; choose it again", nil)
+			}
+			return err
+		}
+		return nil
 	}
 	return os.Rename(tmp, t.path)
 }
@@ -84,10 +89,76 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 	if !archive && p.Route != "/api/usage/requests.csv" {
 		return nil, invalidParams("route", "unsupported export")
 	}
+	return b.saveAs(ctx, raw, func(f *os.File) (int64, error) {
+		var sink io.Writer
+		if archive {
+			sink = archiveSink{ctx, f}
+		}
+		rec, err := b.serveHTTPTo(ctx, httpRequestParams{Method: http.MethodGet, Path: p.Route, Query: p.Query}, sink)
+		if err != nil {
+			return 0, err
+		}
+		invalid := rpcError(CodeInternal, "Invalid or incomplete gateway export", nil)
+		if rec.statusCode() != http.StatusOK {
+			return 0, invalid
+		}
+		mime := normalizeContentType(rec.header.Get("Content-Type"))
+		if !archive {
+			if mime != "text/csv" || !validCSV(rec.body.Bytes()) {
+				return 0, invalid
+			}
+			if _, err := rec.body.WriteTo(f); err != nil {
+				return 0, err
+			}
+		}
+		size, err := f.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, err
+		}
+		if n := rec.header.Get("Content-Length"); n != "" && n != strconv.FormatInt(size, 10) {
+			return 0, invalid
+		}
+		if archive {
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return 0, err
+			}
+			if mime != "application/json" || !validArchive(ctx, f) {
+				return 0, invalid
+			}
+		}
+		return size, nil
+	})
+}
+
+func (b *Bridge) handleSaveWords(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p struct {
+		Text string `json:"text"`
+	}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, err
+	}
+	if p.Text == "" || len(p.Text) > saveFileMaxBytes {
+		return nil, invalidParams("text", "invalid word list size")
+	}
+	return b.saveAs(ctx, raw, func(f *os.File) (int64, error) {
+		n, err := f.WriteString(p.Text)
+		return int64(n), err
+	})
+}
+
+// The picker and commit must be one native call: page replies may wait for visibility.
+func (b *Bridge) saveAs(ctx context.Context, raw json.RawMessage, write func(*os.File) (int64, error)) (any, error) {
 	var target exportTarget
 	pick, err := b.handleSaveDialog(ctx, raw, &target)
 	if err != nil || pick["canceled"] == true {
 		return pick, err
+	}
+	return target.save(ctx, write)
+}
+
+func (target exportTarget) save(ctx context.Context, write func(*os.File) (int64, error)) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	f, err := os.CreateTemp(filepath.Dir(target.path), ".export-*.tmp")
 	if err != nil {
@@ -95,41 +166,9 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	var sink io.Writer
-	if archive {
-		sink = archiveSink{ctx, f}
-	}
-	rec, err := b.serveHTTPTo(ctx, httpRequestParams{Method: http.MethodGet, Path: p.Route, Query: p.Query}, sink)
+	size, err := write(f)
 	if err != nil {
 		return nil, err
-	}
-	invalid := rpcError(CodeInternal, "Invalid or incomplete gateway export", nil)
-	if rec.statusCode() != http.StatusOK {
-		return nil, invalid
-	}
-	mime := normalizeContentType(rec.header.Get("Content-Type"))
-	if !archive {
-		if mime != "text/csv" || !validCSV(rec.body.Bytes()) {
-			return nil, invalid
-		}
-		if _, err := rec.body.WriteTo(f); err != nil {
-			return nil, err
-		}
-	}
-	size, err := f.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return nil, err
-	}
-	if n := rec.header.Get("Content-Length"); n != "" && n != strconv.FormatInt(size, 10) {
-		return nil, invalid
-	}
-	if archive {
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return nil, err
-		}
-		if mime != "application/json" || !validArchive(ctx, f) {
-			return nil, invalid
-		}
 	}
 	if err := f.Close(); err != nil {
 		return nil, err
@@ -137,7 +176,7 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 	if err := target.commit(ctx, f.Name()); err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "path": target.path, "bytes": size}, nil
+	return map[string]any{"ok": true, "path": target.path, "bytes": size, "overwritten": target.selected != nil}, nil
 }
 
 type archiveSink struct {

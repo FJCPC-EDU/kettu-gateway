@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 func TestDamagedMigrationReportBlocksReplay(t *testing.T) {
 	b := newTestBridge(t, nil)
 	before := readSettingsPort(t, b)
-	noop := b.runMigration()
+	noop, _, _ := b.prepareMigration()
 	noop.FinishedAt = noop.StartedAt
 	legacy, err := json.Marshal(noop)
 	if err != nil {
@@ -47,8 +48,31 @@ func TestDamagedMigrationReportBlocksReplay(t *testing.T) {
 	}
 }
 
+func TestWriteStoreOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		providers, settings bool
+		paths               []string
+	}{
+		{false, true, []string{"settings/port", "settings/archive", "privacy-model", "image-reader", "agents/here", "usefor/hint", "window/quit", "window/ontop", "skydive/on", "skydive/prefs", "library/servers/hub-note", "library/servers/hub-tools", "library/servers/hub-code", "library/servers/no-track"}},
+		{false, false, []string{"groups/like", "groups/preview", "plugin-pages/read", "plugin-pages/framed", "masking/preview", "masking/words/export"}},
+		{true, false, []string{"groups/import", "groups/pin", "providers/arrange"}},
+		{true, true, []string{"provider/save", "groups/save"}},
+	} {
+		for _, path := range tc.paths {
+			req := httptest.NewRequest(http.MethodPost, "/api/"+path+"?test=1", nil)
+			if p, s := writeStores(req); p != tc.providers || s != tc.settings {
+				t.Errorf("POST %s: providers=%t settings=%t", path, p, s)
+			}
+			req.Method = http.MethodGet
+			if p, s := writeStores(req); p || s {
+				t.Errorf("GET %s took a write lock", path)
+			}
+		}
+	}
+}
+
 func TestGroupLookupsDoNotBlockProviderSave(t *testing.T) {
-	for _, action := range []string{"community", "updates", "preview"} {
+	for _, action := range []string{"community", "updates", "preview", "like", "public", "publish", "unpublish", "passover", "plan", "replay", "patterns", "share"} {
 		t.Run(action, func(t *testing.T) {
 			entered, release, saved := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -75,6 +75,8 @@ func TestMigrationRetryOnceAndForce(t *testing.T) {
 func TestSharedWriteTransactions(t *testing.T) {
 	for _, paths := range [][2]string{
 		{"/api/settings/port", "/api/settings/cors"}, {"/api/provider/save", "/api/groups/save"},
+		{"/api/settings/port", "/api/privacy-model"},
+		{"/api/settings/port", "/api/image-reader"},
 		{"/api/settings/archive", "/api/providers/groups"},
 		{"/api/settings/archive", "/api/providers/groups/fold"},
 		{"/api/settings/archive", "/api/groups/defaults"},
@@ -83,6 +85,9 @@ func TestSharedWriteTransactions(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			second := make(chan struct{})
 			b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					return
+				}
 				switch r.URL.Path {
 				case paths[0]:
 					close(entered)
@@ -104,6 +109,9 @@ func TestSharedWriteTransactions(t *testing.T) {
 			fast := make(chan struct{})
 			wg.Go(func() {
 				call("GET", "/api/settings")
+				call("GET", "/api/privacy-model")
+				call("GET", "/api/image-reader")
+				call("POST", "/api/groups/like")
 				call("POST", "/api/groups/draft")
 				call("POST", "/api/provider/test")
 				close(fast)

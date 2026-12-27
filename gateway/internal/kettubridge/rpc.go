@@ -269,7 +269,7 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 	// Both the worker slot and cancellation can become ready together.
 	if ctx.Err() != nil {
 		switch method {
-		case "bridge.chooseFolder", "bridge.saveDialog", "bridge.openDialog", "bridge.saveExport":
+		case "bridge.chooseFolder", "bridge.saveDialog", "bridge.openDialog", "bridge.saveExport", "bridge.saveWords":
 			return map[string]any{"path": "", "canceled": true}, nil
 		case "http.request":
 			var p httpRequestParams
@@ -306,6 +306,8 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 		res, err = b.handleSaveDialog(ctx, params, nil)
 	case "bridge.openDialog":
 		res, err = b.handleOpenDialog(ctx, params)
+	case "bridge.saveWords":
+		res, err = b.handleSaveWords(ctx, params)
 	case "bridge.saveExport":
 		res, err = b.handleSaveExport(ctx, params)
 	case "bridge.saveFile":

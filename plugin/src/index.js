@@ -53,6 +53,7 @@ var FORWARDED_METHODS = {
   'bridge.openDialog': 'bridge.openDialog',
   openDialog: 'bridge.openDialog',
   'kettu.saveExport': 'bridge.saveExport',
+  'kettu.saveWords': 'bridge.saveWords',
   'kettu.saveFile': 'bridge.saveFile',
   'bridge.saveFile': 'bridge.saveFile',
   saveFile: 'bridge.saveFile',
@@ -238,7 +239,7 @@ function init(kettuApi) {
     // Tier 3 native calls: the picker and dialogs may stay open for minutes
     // (the page's own timeout is longer too); everything else uses the
     // default control-plane timeout. Params must be an object.
-    if (nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+    if (nativeMethod === 'bridge.saveWords' || nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
       return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
     }
     if (

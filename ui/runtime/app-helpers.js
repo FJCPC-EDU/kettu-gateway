@@ -284,37 +284,14 @@ function __kgRedirectView(v) {
  * dialog is the answer to a click of the user, who can always cancel it.
  */
 
-// Native "Save as" dialog only: answers the chosen path, '' when cancelled,
-// or null when no native dialog is available (fall back to the gateway
-// route). The user can always cancel; nothing is written before a pick.
-function __kgNativeSavePath(defaultName, title, defaultDir) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeSavePath) return Promise.resolve(null)
-  return B.nativeSavePath(defaultName || 'kettu-gateway', title || 'Save file', defaultDir || '')
-}
-
-// Native "Save as" then write: the user picks the path in the system dialog
-// and can cancel it there; the file is written only to that path. Falls back
-// to {ok:false, unsupported:true} when the bridge has no dialog.
-function __kgNativeSaveAs(defaultName, title, data, defaultDir) {
-  return __kgNativeSavePath(defaultName, title, defaultDir).then((path) => {
-    if (path === null) return { ok: false, unsupported: true }
-    if (!path) return { ok: false, canceled: true }
-    return __kgNativeSaveFile(path, data, true).then(
-      (r) => ({ ok: true, path: (r && r.path) || path, bytes: r && r.bytes }),
-      (e) => ({ ok: false, error: e }),
-    )
-  }).catch(error => ({ ok: false, error }))
-}
-
-// Writes text or {base64} to the chosen path (the user picked it in a native
-// dialog); overwrite:true replaces a same-named file the dialog already
-// confirmed. Rejects with the bridge's error (-32001 conflict, -32002
-// missing folder, ...).
-function __kgNativeSaveFile(path, data, overwrite) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeSaveFile) return Promise.reject(new Error('native save unavailable'))
-  return B.nativeSaveFile(path, data, !!overwrite)
+// Keep the destination entirely native, even if the page becomes hidden.
+async function __kgNativeSaveAs(defaultName, title, data) {
+  try {
+    return await window.__kgBridge.nativeCall('saveWords', { defaultName, title, text: data.text }, 385000)
+  } catch (error) {
+    if (error.code === -32601 || error.data?.unavailable) return { unsupported: true }
+    return { error }
+  }
 }
 
 // Native "Open file" for a text file (masking word list import, transfer of a

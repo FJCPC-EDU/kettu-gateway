@@ -37,12 +37,12 @@ function freePort() {
   })
 }
 
-function startUpstream() {
+function startUpstream(beforeReply) {
   const calls = []
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (c) => (body += c))
-    req.on('end', () => {
+    req.on('end', async () => {
       calls.push({ method: req.method, url: req.url, body })
       if (req.url.startsWith('/v1/models')) {
         res.writeHead(200, { 'content-type': 'application/json' })
@@ -50,6 +50,7 @@ function startUpstream() {
         return
       }
       if (req.url.startsWith('/v1/chat/completions')) {
+        if (beforeReply) await beforeReply()
         let j = {}
         try { j = JSON.parse(body) } catch { /* mock */ }
         const said = (j.messages || []).map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join(' | ')
@@ -609,6 +610,62 @@ test('real gateway: local model default and caller keys persist across process r
   }
 })
 
+
+test('restart withdraws status and export during drain, failed bind and recovery', { skip, timeout: 45000 }, async () => {
+  const gw = await startGateway()
+  const started = Promise.withResolvers(), drain = Promise.withResolvers()
+  const upstream = await startUpstream(() => { started.resolve(); return drain.promise })
+  const blocker = net.createServer(socket => socket.destroy())
+  try {
+    const saved = await gw.http('POST', '/api/provider/save', {
+      name: 'Drain Mock', chat: 'http://127.0.0.1:' + upstream.port + '/v1', key: 'fixture', models: ['mock-model'],
+    })
+    assert.equal(saved.status, 200)
+    const { id } = (await gw.http('GET', '/api/providers')).json.providers.find(p => p.name === 'Drain Mock')
+    const chat = fetch('http://127.0.0.1:' + gw.port + '/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture' },
+      body: JSON.stringify({ model: id + '/mock-model', messages: [{ role: 'user', content: 'hold' }] }),
+    }).then(async res => { await res.text(); return res.status })
+    await Promise.race([started.promise, chat.then(status => assert.fail('unexpected early response ' + status))])
+    let restarted = false
+    const pending = gw.http('POST', '/api/gateway/restart', {}).finally(() => { restarted = true })
+    const deadline = Date.now() + 5000
+    while ((await gw.rpc('gateway.status')).running) {
+      if (Date.now() >= deadline) assert.fail('listener still advertised during drain')
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    await assert.rejects(gw.rpc('bridge.exportInfo'), /not listening/)
+    assert.equal(restarted, false, 'existing request still draining')
+    // Claim the old port only after Shutdown has stopped accepting connections.
+    for (;;) {
+      try {
+        await new Promise((resolve, reject) => {
+          blocker.once('error', reject)
+          blocker.listen(gw.port, '127.0.0.1', resolve)
+        })
+        break
+      } catch (err) {
+        if (err.code !== 'EADDRINUSE' || Date.now() >= deadline) throw err
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+    }
+    drain.resolve()
+    assert.equal(await chat, 200)
+    assert.equal((await pending).json.ok, false)
+    assert.equal((await gw.rpc('gateway.status')).running, false)
+    await assert.rejects(gw.rpc('bridge.exportInfo'), /not listening/)
+    await new Promise(resolve => blocker.close(resolve))
+    assert.equal((await gw.http('POST', '/api/gateway/restart', {})).json.ok, true)
+    const state = await gw.rpc('gateway.status')
+    assert.equal(state.running, true)
+    assert.equal((await gw.rpc('bridge.exportInfo')).provider.baseUrl, state.baseUrl)
+  } finally {
+    drain.resolve()
+    if (blocker.listening) blocker.close()
+    upstream.server.close()
+    await gw.stop()
+  }
+})
 
 test('concurrent port and CORS updates keep both values and move the actual listener', { skip, timeout: 40000 }, async () => {
   const gw = await startGateway()
