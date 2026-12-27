@@ -69,19 +69,24 @@ manifest or package a Mac app; Kettu requires a .app even for a non-host Darwin
 entry. The Windows dialogs reuse go-ole and x/sys/windows with CGO_ENABLED=0.
 
 The root build supplies a temporary Go overlay for the pinned provider store.
-Background model-list commits and group pinning share the provider transaction;
-other read-modify-write operations reject stale snapshots instead of replacing
-newer data. Vendor requests run outside the transaction. The build removes its
-overlay after each target without editing `upstream/magpie/`.
+Background model-list commits and group pinning share the provider transaction.
+If an ordinary group save wins first, the pick commit reapplies the same fetched
+list change to the latest provider file under the replacement lock. It reports
+only removals actually saved and returns file errors. Other read-modify-write
+operations reject stale snapshots instead of replacing newer data. Vendor
+requests run outside the transaction. The build removes its overlay after each
+target without editing `upstream/magpie/`.
 
 To run the provider-store regressions from the repository root (Git Bash):
 
 ```sh
 (
+  tmp=$(mktemp -d) || exit
+  trap 'rm -rf -- "$tmp"' EXIT
+  export TMP=$(cygpath -m "$tmp") TEMP=$(cygpath -m "$tmp")
   overlay=$(node scripts/provider-transaction-overlay.mjs --test) || exit
-  trap 'rm -rf "$(dirname "$overlay")"' EXIT
   go -C upstream/magpie test -overlay="$overlay" -tags nogui -count=1 \
-    -run '^(TestPinnedGroupAndBackgroundModelCommitShareTransaction|TestProviderStoreRejectsStaleSnapshot)$' ./internal/provider
+    -run '^(TestPinnedGroupAndBackgroundModelCommitShareTransaction|TestProviderStoreRejectsStaleSnapshot|TestRefetchTakingCommitsPicksWithSaveGroup|TestRefetchTakingReportsPickWriteFailure)$' ./internal/provider
 )
 ```
 
