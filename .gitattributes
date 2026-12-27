@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Extracted byte-for-byte from Kettu's app.asar: never convert line endings.
+packages/plugin-api/** -text

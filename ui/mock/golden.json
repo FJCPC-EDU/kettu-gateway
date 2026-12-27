@@ -1,0 +1,623 @@
+{
+  "uiState": {
+    "magpie.pluginTab": "builtin"
+  },
+  "settings": {
+    "lang": "zh",
+    "port": 18425,
+    "gateway": "http://127.0.0.1:18425",
+    "lan": false,
+    "lanURLs": [],
+    "corsOrigins": [],
+    "allowIPs": [],
+    "builtins": [
+      {
+        "id": "gateway",
+        "page": "gateway",
+        "on": true,
+        "name": "Gateway",
+        "sub": "Offline feature"
+      },
+      {
+        "id": "routing",
+        "page": "routing",
+        "on": true,
+        "name": "Routing",
+        "sub": "Offline feature"
+      },
+      {
+        "id": "usage",
+        "page": "usage",
+        "on": true,
+        "name": "Usage",
+        "sub": "Offline feature"
+      },
+      {
+        "id": "redact",
+        "page": "masking",
+        "on": true,
+        "name": "Masking",
+        "sub": "Offline feature"
+      }
+    ],
+    "redactWords": [
+      "violet-orbit",
+      "mint-lantern"
+    ],
+    "redactAllow": [],
+    "redactRules": [],
+    "redact": true,
+    "redactModelOff": true,
+    "maskingOff": false
+  },
+  "state": {
+    "settings": {
+      "lang": "zh",
+      "port": 18425,
+      "gateway": "http://127.0.0.1:18425",
+      "lan": false,
+      "lanURLs": [],
+      "corsOrigins": [],
+      "allowIPs": [],
+      "builtins": [
+        {
+          "id": "gateway",
+          "page": "gateway",
+          "on": true,
+          "name": "Gateway",
+          "sub": "Offline feature"
+        },
+        {
+          "id": "routing",
+          "page": "routing",
+          "on": true,
+          "name": "Routing",
+          "sub": "Offline feature"
+        },
+        {
+          "id": "usage",
+          "page": "usage",
+          "on": true,
+          "name": "Usage",
+          "sub": "Offline feature"
+        },
+        {
+          "id": "redact",
+          "page": "masking",
+          "on": true,
+          "name": "Masking",
+          "sub": "Offline feature"
+        }
+      ],
+      "redactWords": [
+        "violet-orbit",
+        "mint-lantern"
+      ],
+      "redactAllow": [],
+      "redactRules": [],
+      "redact": true,
+      "redactModelOff": true,
+      "maskingOff": false
+    },
+    "gateway": {
+      "url": "http://127.0.0.1:18425",
+      "running": true,
+      "mine": true,
+      "models": 5,
+      "groups": [],
+      "lanURLs": [],
+      "calls": []
+    },
+    "agents": [],
+    "profiles": [],
+    "connected": [],
+    "custom": []
+  },
+  "providers": {
+    "providers": [
+      {
+        "id": "lab-0",
+        "name": "Claude Lab",
+        "icon": "claudecode-color",
+        "kind": "vendor",
+        "chat": "https://lab-0.invalid/v1",
+        "host": "lab-0.invalid",
+        "models": [
+          {
+            "id": "model-0",
+            "name": "Claude Demo",
+            "on": true,
+            "context": 8192,
+            "output": 512
+          }
+        ],
+        "accounts": [],
+        "agents": [],
+        "key": {
+          "set": false
+        },
+        "ready": true,
+        "keyList": []
+      },
+      {
+        "id": "lab-1",
+        "name": "OpenAI Lab",
+        "icon": "generic",
+        "kind": "vendor",
+        "chat": "https://lab-1.invalid/v1",
+        "host": "lab-1.invalid",
+        "models": [
+          {
+            "id": "model-1",
+            "name": "OpenAI Demo",
+            "on": true,
+            "context": 8192,
+            "output": 512
+          }
+        ],
+        "accounts": [],
+        "agents": [],
+        "key": {
+          "set": false
+        },
+        "ready": true,
+        "keyList": []
+      },
+      {
+        "id": "lab-2",
+        "name": "OpenRouter Lab",
+        "icon": "generic",
+        "kind": "vendor",
+        "chat": "https://lab-2.invalid/v1",
+        "host": "lab-2.invalid",
+        "models": [
+          {
+            "id": "model-2",
+            "name": "OpenRouter Demo",
+            "on": true,
+            "context": 8192,
+            "output": 512
+          }
+        ],
+        "accounts": [],
+        "agents": [],
+        "key": {
+          "set": false
+        },
+        "ready": true,
+        "keyList": []
+      },
+      {
+        "id": "lab-3",
+        "name": "Ollama Lab",
+        "icon": "generic",
+        "kind": "vendor",
+        "chat": "https://lab-3.invalid/v1",
+        "host": "lab-3.invalid",
+        "models": [
+          {
+            "id": "model-3",
+            "name": "Ollama Demo",
+            "on": true,
+            "context": 8192,
+            "output": 512
+          }
+        ],
+        "accounts": [],
+        "agents": [],
+        "key": {
+          "set": false
+        },
+        "ready": true,
+        "keyList": []
+      },
+      {
+        "id": "lab-4",
+        "name": "Gemini Lab",
+        "icon": "generic",
+        "kind": "vendor",
+        "chat": "https://lab-4.invalid/v1",
+        "host": "lab-4.invalid",
+        "models": [
+          {
+            "id": "model-4",
+            "name": "Gemini Demo",
+            "on": true,
+            "context": 8192,
+            "output": 512
+          }
+        ],
+        "accounts": [],
+        "agents": [],
+        "key": {
+          "set": false
+        },
+        "ready": true,
+        "keyList": []
+      }
+    ],
+    "gateway": {
+      "url": "http://127.0.0.1:18425",
+      "running": true,
+      "mine": true,
+      "models": 5,
+      "groups": [],
+      "lanURLs": [],
+      "calls": []
+    },
+    "presets": [],
+    "plugins": [],
+    "providerGroups": [],
+    "withdrawn": []
+  },
+  "groups": {
+    "groups": [
+      {
+        "id": "pool-0",
+        "name": "主力组",
+        "routing": "order",
+        "members": [
+          "lab-0/model-0",
+          "lab-1/model-1"
+        ],
+        "rules": [],
+        "off": [],
+        "weights": {}
+      },
+      {
+        "id": "pool-1",
+        "name": "快速组",
+        "routing": "order",
+        "members": [
+          "lab-1/model-1",
+          "lab-2/model-2"
+        ],
+        "rules": [],
+        "off": [],
+        "weights": {}
+      },
+      {
+        "id": "pool-2",
+        "name": "本地模型",
+        "routing": "order",
+        "members": [
+          "lab-2/model-2",
+          "lab-3/model-3"
+        ],
+        "rules": [],
+        "off": [],
+        "weights": {}
+      }
+    ],
+    "models": [
+      {
+        "id": "lab-0/model-0",
+        "name": "Claude Demo",
+        "provider": "lab-0",
+        "providerName": "Claude Lab",
+        "icon": "claudecode-color"
+      },
+      {
+        "id": "lab-1/model-1",
+        "name": "OpenAI Demo",
+        "provider": "lab-1",
+        "providerName": "OpenAI Lab",
+        "icon": "generic"
+      },
+      {
+        "id": "lab-2/model-2",
+        "name": "OpenRouter Demo",
+        "provider": "lab-2",
+        "providerName": "OpenRouter Lab",
+        "icon": "generic"
+      },
+      {
+        "id": "lab-3/model-3",
+        "name": "Ollama Demo",
+        "provider": "lab-3",
+        "providerName": "Ollama Lab",
+        "icon": "generic"
+      },
+      {
+        "id": "lab-4/model-4",
+        "name": "Gemini Demo",
+        "provider": "lab-4",
+        "providerName": "Gemini Lab",
+        "icon": "generic"
+      }
+    ],
+    "pools": [],
+    "accounts": [],
+    "templates": [],
+    "deciders": []
+  },
+  "gateway-trace": {
+    "mine": true,
+    "totals": {
+      "requests": 128,
+      "rerouted": 2,
+      "errors": 0
+    },
+    "seq": 1,
+    "routes": [],
+    "now": 1893488400000
+  },
+  "usage?period=today": {
+    "input": 180,
+    "output": 24,
+    "calls": 1,
+    "cost": 27.36,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "period": "today",
+    "bucket": "hour",
+    "series": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "label": "09",
+        "time": 1893488400000
+      }
+    ],
+    "agents": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "id": "lab-client",
+        "name": "Claude Code"
+      }
+    ],
+    "models": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "id": "lab-0/model-0",
+        "name": "Claude Demo",
+        "provider": "lab-0",
+        "providerName": "Claude Lab",
+        "icon": "claudecode-color"
+      }
+    ],
+    "accounts": [],
+    "callerKeys": []
+  },
+  "usage": {
+    "input": 180,
+    "output": 24,
+    "calls": 1,
+    "cost": 27.36,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "period": "today",
+    "bucket": "hour",
+    "series": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "label": "09",
+        "time": 1893488400000
+      }
+    ],
+    "agents": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "id": "lab-client",
+        "name": "Claude Code"
+      }
+    ],
+    "models": [
+      {
+        "input": 180,
+        "output": 24,
+        "calls": 1,
+        "cost": 27.36,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "id": "lab-0/model-0",
+        "name": "Claude Demo",
+        "provider": "lab-0",
+        "providerName": "Claude Lab",
+        "icon": "claudecode-color"
+      }
+    ],
+    "accounts": [],
+    "callerKeys": []
+  },
+  "usage-requests": {
+    "rows": [],
+    "total": 0,
+    "series": []
+  },
+  "usage-quotas": [],
+  "masking-summary": {
+    "n": 1,
+    "requests": 1,
+    "distinct": 1,
+    "days": [
+      {
+        "day": "2030-01-01",
+        "n": 1
+      }
+    ],
+    "agents": [
+      {
+        "name": "lab-client",
+        "n": 1
+      }
+    ],
+    "providers": [
+      {
+        "name": "lab-0",
+        "n": 1
+      }
+    ],
+    "checked": [],
+    "values": []
+  },
+  "masking-records": [
+    {
+      "key": 1,
+      "t": 1893488400000,
+      "n": 1,
+      "agent": "lab-client",
+      "provider": "lab-0",
+      "model": "model-0",
+      "kinds": {
+        "email": 1
+      }
+    }
+  ],
+  "caller-keys": {
+    "keys": [
+      {
+        "name": "Claude Code",
+        "id": "sample-0",
+        "masked": "hidden-0",
+        "models": [],
+        "accounts": [],
+        "quotas": [],
+        "mcp": [],
+        "kinds": []
+      },
+      {
+        "name": "Demo client",
+        "id": "sample-1",
+        "masked": "hidden-1",
+        "models": [],
+        "accounts": [],
+        "quotas": [],
+        "mcp": [],
+        "kinds": []
+      }
+    ]
+  },
+  "plugins": {
+    "plugins": [
+      {
+        "spec": "@offline/lab-tool",
+        "package": "@offline/lab-tool",
+        "name": "Lab Tool",
+        "named": true,
+        "providers": [
+          "lab-0"
+        ]
+      }
+    ]
+  },
+  "plugins-listings": {
+    "listings": [
+      {
+        "community": true,
+        "name": "Offline Helper",
+        "package": "@magpie-community/offline-fixture",
+        "kind": "provider",
+        "summary": {
+          "en": "Fictional plugin for testing",
+          "zh": "离线测试插件"
+        },
+        "providers": [
+          "lab-0"
+        ],
+        "npm": {
+          "weekly": 3,
+          "version": "1.0.0"
+        }
+      }
+    ]
+  },
+  "plugins-builtin": [
+    {
+      "id": "gateway",
+      "page": "gateway",
+      "on": true,
+      "name": "Gateway",
+      "sub": "Offline feature"
+    },
+    {
+      "id": "routing",
+      "page": "routing",
+      "on": true,
+      "name": "Routing",
+      "sub": "Offline feature"
+    },
+    {
+      "id": "usage",
+      "page": "usage",
+      "on": true,
+      "name": "Usage",
+      "sub": "Offline feature"
+    },
+    {
+      "id": "redact",
+      "page": "masking",
+      "on": true,
+      "name": "Masking",
+      "sub": "Offline feature"
+    }
+  ],
+  "importapps": [
+    {
+      "id": "alma",
+      "name": "alma",
+      "path": "fixture/alma",
+      "items": [],
+      "found": false
+    },
+    {
+      "id": "agy",
+      "name": "agy",
+      "path": "fixture/agy",
+      "items": [],
+      "found": false
+    },
+    {
+      "id": "cc-switch",
+      "name": "cc-switch",
+      "path": "fixture/cc-switch",
+      "items": [],
+      "found": false
+    },
+    {
+      "id": "claude-code",
+      "name": "claude-code",
+      "path": "fixture/claude-code",
+      "items": [],
+      "found": false
+    },
+    {
+      "id": "codex",
+      "name": "codex",
+      "path": "fixture/codex",
+      "items": [],
+      "found": false
+    },
+    {
+      "id": "opencode",
+      "name": "opencode",
+      "path": "fixture/opencode",
+      "items": [],
+      "found": false
+    }
+  ]
+}

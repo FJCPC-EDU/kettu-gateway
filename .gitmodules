@@ -1,0 +1,3 @@
+[submodule "upstream/magpie"]
+	path = upstream/magpie
+	url = https://github.com/yetone/magpie.git
