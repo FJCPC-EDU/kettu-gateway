@@ -51,10 +51,13 @@ type httpInlineResponse struct {
 }
 
 type httpChunkedResponse struct {
-	Chunked  bool   `json:"chunked"`
-	Transfer string `json:"transfer"`
-	Bytes    int    `json:"bytes"`
-	Chunks   int    `json:"chunks"`
+	Status     int               `json:"status"`
+	StatusText string            `json:"statusText"`
+	Headers    map[string]string `json:"headers"`
+	Chunked    bool              `json:"chunked"`
+	Transfer   string            `json:"transfer"`
+	Bytes      int               `json:"bytes"`
+	Chunks     int               `json:"chunks"`
 }
 
 type httpChunkParams struct {
@@ -127,6 +130,42 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, invalidParams("params", "invalid http.request params: "+err.Error())
 	}
+	if strings.EqualFold(strings.TrimSpace(p.Method), "POST") && strings.TrimPrefix(strings.SplitN(strings.TrimSpace(p.Path), "?", 2)[0], "/") == "api/plugins/choose" {
+		return b.pluginsChoose(ctx)
+	}
+	rec, err := b.serveHTTP(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	body := rec.body.Bytes()
+	inline := httpInlineResponse{
+		Status:     rec.statusCode(),
+		StatusText: http.StatusText(rec.statusCode()),
+		Headers:    flattenHeaders(rec.header),
+	}
+	if len(body) <= httpInlineLimit {
+		if isBinaryHTTPBody(rec.header.Get("Content-Type"), body) {
+			// JSON strings cannot carry arbitrary bytes (invalid UTF-8 becomes
+			// U+FFFD). Binary responses (built-in PNG/JPEG/WebP icons, ...) go as
+			// base64 so the Tier 2 bridge can rebuild the exact bytes.
+			inline.BodyBase64 = base64.StdEncoding.EncodeToString(body)
+		} else {
+			inline.Body = string(body)
+		}
+		encoded, err := json.Marshal(inline)
+		if err != nil {
+			return nil, rpcError(CodeInternal, "encode response: "+err.Error(), nil)
+		}
+		if len(encoded) <= httpInlineLimit {
+			return inline, nil
+		}
+	}
+	id := b.transfers.put(body)
+	chunks := (len(body) + httpChunkRaw - 1) / httpChunkRaw
+	return httpChunkedResponse{Status: inline.Status, StatusText: inline.StatusText, Headers: inline.Headers, Chunked: true, Transfer: id, Bytes: len(body), Chunks: chunks}, nil
+}
+
+func (b *Bridge) serveHTTP(ctx context.Context, p httpRequestParams) (*responseRecorder, error) {
 	method := strings.ToUpper(strings.TrimSpace(p.Method))
 	if method == "" {
 		method = http.MethodGet
@@ -151,15 +190,6 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 			qparts = append(qparts, q)
 		}
 		path = path[:i]
-	}
-	// Tier 3 (0.3.0): the Plugins page's browse button POSTs
-	// /api/plugins/choose. The vendored route calls Windows.ChooseFolder with
-	// no caller context, so a "cancel" frame could not close the dialog; the
-	// bridge answers it here instead with the request's context and the same
-	// {dir} shape ("" when the user cancels). Other requests go to the
-	// in-process Magpie handler as before.
-	if method == http.MethodPost && path == "/api/plugins/choose" {
-		return b.pluginsChoose(ctx)
 	}
 	if len(p.Query) > 0 && string(p.Query) != "null" {
 		var qv any
@@ -246,7 +276,20 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 				panicVal = v
 			}
 		}()
-		b.handler.ServeHTTP(rec, req)
+		providers, settings := writeStores(req)
+		// Migration takes both locks in the same order. Protect the whole upstream
+		// read-modify-write, not just the file save.
+		if providers {
+			b.providersMu.Lock()
+			defer b.providersMu.Unlock()
+		}
+		if settings {
+			b.settingsMu.Lock()
+			defer b.settingsMu.Unlock()
+		}
+		if rctx.Err() == nil {
+			b.handler.ServeHTTP(rec, req)
+		}
 	}()
 	if panicVal != nil {
 		return nil, rpcError(CodeInternal, fmt.Sprintf("handler panic: %v", panicVal), nil)
@@ -254,34 +297,42 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 	if rec.tooLarge {
 		return nil, rpcError(CodeInternal, fmt.Sprintf("response exceeds %d bytes", httpMaxResponseBytes), nil)
 	}
-	if rctx.Err() != nil && rec.body.Len() == 0 && rec.status == 0 {
+	if rctx.Err() != nil {
 		return nil, rpcError(CodeInternal, "request timed out or cancelled: "+rctx.Err().Error(), nil)
 	}
 
-	body := rec.body.Bytes()
-	inline := httpInlineResponse{
-		Status:     rec.statusCode(),
-		StatusText: http.StatusText(rec.statusCode()),
-		Headers:    flattenHeaders(rec.header),
+	return rec, nil
+}
+
+// The GUI stores groups and providers together. Some model preferences and
+// cross-store operations also rewrite settings. Do not serialize probes or drafts.
+func writeStores(req *http.Request) (providers, settings bool) {
+	if req.Method != http.MethodPost {
+		return false, false
 	}
-	if isBinaryHTTPBody(rec.header.Get("Content-Type"), body) {
-		// JSON strings cannot carry arbitrary bytes (invalid UTF-8 becomes
-		// U+FFFD). Binary responses (built-in PNG/JPEG/WebP icons, ...) go as
-		// base64 so the Tier 2 bridge can rebuild the exact bytes.
-		inline.BodyBase64 = base64.StdEncoding.EncodeToString(body)
-	} else {
-		inline.Body = string(body)
+	path := req.URL.Path
+	switch path {
+	case "/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
+		"/api/provider/peekcert", "/api/provider/balance", "/api/groups/draft", "/api/proxies/test":
+		return false, false
+	case "/api/provider/name", "/api/provider/save", "/api/provider/images", "/api/provider/efforts",
+		"/api/provider/delete", "/api/providers/delete", "/api/groups/save", "/api/groups/delete":
+		return true, true
+	case "/api/settings", "/api/set", "/api/masking/import", "/api/masking/allow", "/api/gateway/restart",
+		"/api/plugins/mirror", "/api/plugins/registry", "/api/usage/arrange", "/api/model-price", "/api/nav/fold",
+		"/api/agents-off", "/api/agent-fast", "/api/agents/arrange", "/api/usefor", "/api/usefor/show":
+		return false, true
+	case "/api/signin/import":
+		return true, false
 	}
-	encoded, err := json.Marshal(inline)
-	if err != nil {
-		return nil, rpcError(CodeInternal, "encode response: "+err.Error(), nil)
+	family, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/"), "/")
+	switch family {
+	case "provider", "providers", "groups", "keys", "login":
+		return true, false
+	case "settings", "plugin-pages", "proxies", "appearance", "agent-models":
+		return false, true
 	}
-	if len(encoded) <= httpInlineLimit {
-		return inline, nil
-	}
-	id := b.transfers.put(body)
-	chunks := (len(body) + httpChunkRaw - 1) / httpChunkRaw
-	return httpChunkedResponse{Chunked: true, Transfer: id, Bytes: len(body), Chunks: chunks}, nil
+	return false, false
 }
 
 // newInProcessRequest builds the server-side request httptest.NewRequest
@@ -412,11 +463,14 @@ type transferStore struct {
 	mu      sync.Mutex
 	entries map[string]*transferEntry
 	order   []string
+	bytes   int
+	timer   *time.Timer
 }
 
 const (
-	transferMax = 32
-	transferTTL = 10 * time.Minute
+	transferBudget = 128 << 20
+	transferMax    = 32
+	transferTTL    = 10 * time.Minute
 )
 
 func newTransferStore() *transferStore {
@@ -429,11 +483,16 @@ func (s *transferStore) put(body []byte) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gcLocked(now)
+	s.bytes += cap(body)
+	if s.timer == nil {
+		s.timer = time.AfterFunc(transferTTL, s.expire)
+	}
 	s.entries[id] = &transferEntry{body: body, createdAt: now}
 	s.order = append(s.order, id)
-	for len(s.order) > transferMax {
+	for len(s.order) > transferMax || s.bytes > transferBudget {
 		old := s.order[0]
 		s.order = s.order[1:]
+		s.bytes -= cap(s.entries[old].body)
 		delete(s.entries, old)
 	}
 	return id
@@ -458,13 +517,25 @@ func (s *transferStore) gcLocked(now time.Time) {
 		if !ok {
 			continue
 		}
-		if now.Sub(e.createdAt) > transferTTL {
+		if now.Sub(e.createdAt) >= transferTTL {
+			s.bytes -= cap(e.body)
 			delete(s.entries, id)
 			continue
 		}
 		kept = append(kept, id)
 	}
 	s.order = kept
+}
+
+func (s *transferStore) expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gcLocked(time.Now())
+	if len(s.order) == 0 {
+		s.timer = nil
+		return
+	}
+	s.timer.Reset(time.Until(s.entries[s.order[0]].createdAt.Add(transferTTL)))
 }
 
 func newTransferID() string {

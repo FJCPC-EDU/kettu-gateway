@@ -14,7 +14,6 @@ import (
 
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
 )
 
 const (
@@ -155,11 +154,15 @@ func (b *Bridge) handleExportInfo(raw json.RawMessage) (ExportInfo, error) {
 	if !validProtocol(proto) {
 		return ExportInfo{}, invalidParams("protocol", "protocol must be anthropic, chat, responses, or gemini")
 	}
+	running, port, lan := b.endpoint()
+	if b.listenerAddr != nil && !running {
+		return ExportInfo{}, rpcError(CodeConflict, "Gateway is not listening", nil)
+	}
 	key, err := b.loopbackKey()
 	if err != nil {
 		return ExportInfo{}, rpcError(CodeInternal, "load loopback key: "+err.Error(), nil)
 	}
-	baseURL := strings.TrimRight(gateway.URL(), "/")
+	baseURL := loopbackURL(port)
 	models := exposedModels()
 	modelIDs := make([]string, len(models))
 	for i, m := range models {
@@ -170,8 +173,8 @@ func (b *Bridge) handleExportInfo(raw json.RawMessage) (ExportInfo, error) {
 		importLinks[p] = buildImportLink(ProviderName, p, baseURL, modelIDs, key)
 	}
 	lanURLs := []string{}
-	if settings.Load().LAN {
-		port := strconv.Itoa(portFromAddr(gateway.Addr()))
+	if lan {
+		port := strconv.Itoa(port)
 		for _, h := range gateway.LANHosts() {
 			lanURLs = append(lanURLs, "http://"+net.JoinHostPort(h, port))
 		}

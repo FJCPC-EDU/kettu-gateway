@@ -123,10 +123,9 @@ test('sandboxed page has no browser downloads: copy, exports and share images us
   // (Tier 3, 0.3.0) or the gateway.
   assert.doesNotMatch(html, /\ba\.download\s*=/, 'no anchor download assignments remain')
   assert.doesNotMatch(html, /pageshare\.js/, 'no browser share module import remains')
-  // 0.3.0: the archive file and the usage CSV are fetched through the bridge's
-  // http.request (nativeFileBase64 / nativeReadCsv read the gateway's
-  // archive/file and usage/requests.csv responses) and written by the
-  // native save dialog; no <a download> or location navigation is left.
+  // Go saves each whitelisted export directly; page frames carry no file bytes.
+  assert.ok(html.includes('saveExport'))
+  assert.doesNotMatch(html, /nativeFileBase64|nativeReadCsv|kg-native-browse/)
   assert.doesNotMatch(html, /location\.href\s*=\s*["']api\/(?:archive|usage)/, 'no direct browser file navigation remains')
   for (const route of ['masking/words/export', 'archive/export', 'usage/requests/export', 'image']) {
     assert.ok(html.includes(route), `gateway export route ${route} is referenced`)
@@ -332,4 +331,10 @@ test('runtime and adaptation sources are present alongside the build script', ()
     const re = new RegExp(`${k}\\s*:\\s*var\\(${k}\\b`)
     assert.doesNotMatch(theme, re, `kettu.css self-references ${k}`)
   }
+})
+
+
+test('unused native helper chains are absent from the source', () => {
+  const source = fs.readFileSync(path.join(repo, 'ui/runtime/app-helpers.js'), 'utf8')
+  assert.doesNotMatch(source, /__kg(?:NativeSaveTo|Notify|PickFileDialog|NativeOpenFiles|InstallNativePicker|ObserveInstallForm)\b/)
 })

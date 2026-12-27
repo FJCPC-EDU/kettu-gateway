@@ -67,6 +67,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
+    if (!silent) lastSyncedProtocols[protocol] = true
     return exportInfo(protocol).then(function (info) {
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
@@ -93,19 +94,16 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
             }
           }
           var copyPromise = loopbackKey
-            ? kettuApi.call('system.clipboard.write', loopbackKey).catch(function () {
-                return null
-              })
-            : Promise.resolve(null)
-
-          return copyPromise.then(function () {
-            var notice = utils.t(
+            ? kettuApi.call('system.clipboard.write', loopbackKey).then(function () { return true }, function () { return false })
+            : Promise.resolve(false)
+          return copyPromise.then(function (copied) {
+            var notice = copied ? utils.t(
               locale,
               'Loopback key copied. Paste it into Plugin Settings -> Loopback Gateway Key to finish syncing.',
               '已复制本机回环密钥，请前往插件设置「本机回环密钥」粘贴保存以完成同步。',
-            )
+            ) : utils.t(locale, 'Could not copy the loopback key. Check clipboard access and retry.', '未能复制本机回环密钥，请检查剪贴板权限后重试。')
             return kettuApi
-              .call('ui.toast', notice, 'info')
+              .call('ui.toast', notice, copied ? 'info' : 'warning')
               .catch(function () {
                 return null
               })
@@ -113,7 +111,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
                 return {
                   synced: false,
                   needsLoopbackKey: true,
-                  copiedKey: !!loopbackKey,
+                  copiedKey: copied,
                   protocol: protocol,
                   providerId: provider.id,
                   message: notice,

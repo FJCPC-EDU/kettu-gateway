@@ -697,19 +697,16 @@ function createRpcClient(kettuApi, options) {
   var startingPromise = null
   var pending = Object.create(null)
 
-  function nextId(preferred) {
-    if (typeof preferred === 'string' && preferred.length > 0 && !pending[preferred]) {
-      return preferred
+  // Page IDs repeat across frames and reloads. Only native IDs go on the wire.
+  function cancel(id, error) {
+    var entry = pending[id]
+    if (!entry) return
+    delete pending[id]
+    clearTimeout(entry.timer)
+    entry.reject(error || utils.makeRpcError(-32000, 'Request cancelled'))
+    if (entry.sent) {
+      kettuApi.call('native.send', { jsonrpc: '2.0', method: 'cancel', params: { id: id } }).catch(function () {})
     }
-    var id = ''
-    do {
-      id = 'r-' + seq++
-    } while (pending[id])
-    if (typeof preferred === 'string' && preferred.length > 0) {
-      var candidate = preferred + '-' + seq++
-      if (!pending[candidate]) return candidate
-    }
-    return id
   }
 
   function rejectAllPending(code, message, data) {
@@ -749,14 +746,16 @@ function createRpcClient(kettuApi, options) {
   // more for this call (Kettu's `ended`/`stopped` can call native.start
   // again; a program kept `down` after three crashes answers with the
   // keep-down error and the caller still gets a clean -32000).
-  function sendFrame(method, frame, id, limit) {
+  function sendFrame(method, frame, id) {
     function attempt(retried) {
       return Promise.resolve()
         .then(function () {
+          if (!pending[id]) return
+          pending[id].sent = true
           return kettuApi.call('native.send', frame)
         })
         .catch(function (err) {
-          if (!retried) {
+          if (!retried && pending[id]) {
             running = false
             startingPromise = null
             return ensureStarted().then(function () {
@@ -779,11 +778,15 @@ function createRpcClient(kettuApi, options) {
     })
   }
 
-  function call(method, params, reqId, callTimeoutMs) {
+  function call(method, params, pageCall, callTimeoutMs) {
     var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
       return new Promise(function (resolve, reject) {
-        var id = nextId(reqId)
+        var id = 'r-' + seq++
+        if (pageCall && typeof pageCall === 'object') {
+          if (pageCall.cancelled) return reject(utils.makeRpcError(-32000, 'Request cancelled'))
+          pageCall.cancel = function () { cancel(id) }
+        }
         var frame = {
           jsonrpc: '2.0',
           id: id,
@@ -811,15 +814,9 @@ function createRpcClient(kettuApi, options) {
           return
         }
         var timer = setTimeout(function () {
-          if (pending[id]) {
-            delete pending[id]
-            reject(
-              utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
-                method: method,
-                timeoutMs: limit,
-              }),
-            )
-          }
+          cancel(id, utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
+            method: method, timeoutMs: limit,
+          }))
         }, limit)
 
         pending[id] = {
@@ -829,7 +826,7 @@ function createRpcClient(kettuApi, options) {
           method: method,
         }
 
-        sendFrame(method, frame, id, limit).catch(function (err) {
+        sendFrame(method, frame, id).catch(function (err) {
           reject(err)
         })
       })
@@ -1049,8 +1046,7 @@ function callWithFallback(rpcClient, methods, params, reqId) {
   var index = 0
   function attempt() {
     var method = methods[index++]
-    var callReqId = index === 1 ? reqId : undefined
-    return rpcClient.call(method, params, callReqId).catch(function (err) {
+    return rpcClient.call(method, params, reqId).catch(function (err) {
       if (err && err.code === -32601 && index < methods.length) {
         return attempt()
       }
@@ -1193,7 +1189,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
 
   function requestHttp(params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('http.request', p, reqId, rpcMod.HTTP_RPC_TIMEOUT_MS)
+    return rpcClient.call('http.request', p, reqId, p.path === '/api/plugins/choose' ? NATIVE_DIALOG_TIMEOUT_MS : rpcMod.HTTP_RPC_TIMEOUT_MS)
   }
 
   function requestChunk(params, reqId, locale) {
@@ -1406,7 +1402,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
   // minutes and answers canceled when the caller goes away).
   function nativeDialog(name, params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('bridge.' + name, p, reqId, NATIVE_DIALOG_TIMEOUT_MS)
+    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
   }
   function nativeControl(method, params, reqId, locale) {
     var p = ensureParams(params, locale)
@@ -1508,6 +1504,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
+    if (!silent) lastSyncedProtocols[protocol] = true
     return exportInfo(protocol).then(function (info) {
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
@@ -1534,19 +1531,16 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
             }
           }
           var copyPromise = loopbackKey
-            ? kettuApi.call('system.clipboard.write', loopbackKey).catch(function () {
-                return null
-              })
-            : Promise.resolve(null)
-
-          return copyPromise.then(function () {
-            var notice = utils.t(
+            ? kettuApi.call('system.clipboard.write', loopbackKey).then(function () { return true }, function () { return false })
+            : Promise.resolve(false)
+          return copyPromise.then(function (copied) {
+            var notice = copied ? utils.t(
               locale,
               'Loopback key copied. Paste it into Plugin Settings -> Loopback Gateway Key to finish syncing.',
               '已复制本机回环密钥，请前往插件设置「本机回环密钥」粘贴保存以完成同步。',
-            )
+            ) : utils.t(locale, 'Could not copy the loopback key. Check clipboard access and retry.', '未能复制本机回环密钥，请检查剪贴板权限后重试。')
             return kettuApi
-              .call('ui.toast', notice, 'info')
+              .call('ui.toast', notice, copied ? 'info' : 'warning')
               .catch(function () {
                 return null
               })
@@ -1554,7 +1548,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
                 return {
                   synced: false,
                   needsLoopbackKey: true,
-                  copiedKey: !!loopbackKey,
+                  copiedKey: copied,
                   protocol: protocol,
                   providerId: provider.id,
                   message: notice,
@@ -1925,6 +1919,7 @@ var FORWARDED_METHODS = {
   'kettu.openDialog': 'bridge.openDialog',
   'bridge.openDialog': 'bridge.openDialog',
   openDialog: 'bridge.openDialog',
+  'kettu.saveExport': 'bridge.saveExport',
   'kettu.saveFile': 'bridge.saveFile',
   'bridge.saveFile': 'bridge.saveFile',
   saveFile: 'bridge.saveFile',
@@ -2026,7 +2021,7 @@ function init(kettuApi) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
           latestState = params
-          rpcClient.setRunning(!!params.running)
+          rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
           updateSidebarBadge(params.running ? null : true)
           refreshDeclarativeViews()
@@ -2110,7 +2105,7 @@ function init(kettuApi) {
     // Tier 3 native calls: the picker and dialogs may stay open for minutes
     // (the page's own timeout is longer too); everything else uses the
     // default control-plane timeout. Params must be an object.
-    if (nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+    if (nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
       return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
     }
     if (
@@ -2196,12 +2191,12 @@ function init(kettuApi) {
           },
         })
       }
-      if (rpcClient.isRunning()) {
+      if (latestState.running && rpcClient.isRunning()) {
         hostBridge.autoSyncIfEnabled(currentLocale)
       }
       return
     }
-    if (payload.key === 'autoSyncProvider' && payload.value !== false && rpcClient.isRunning()) {
+    if (payload.key === 'autoSyncProvider' && payload.value !== false && latestState.running && rpcClient.isRunning()) {
       hostBridge.autoSyncIfEnabled(currentLocale)
     }
   })
@@ -2210,10 +2205,20 @@ function init(kettuApi) {
     return refreshGatewayStatus()
   })
 
+  var pageCalls = new Map()
   kettuApi.on('ui.message', function (payload) {
     if (!payload || typeof payload !== 'object') return
     var msg = payload.message
     if (!msg || typeof msg !== 'object') return
+    var key = JSON.stringify([payload.frame || payload.view || 'console', msg.reqId])
+    if (msg.type === 'cancel') {
+      var active = pageCalls.get(key)
+      if (active) {
+        active.cancelled = true
+        if (active.cancel) active.cancel()
+      }
+      return
+    }
     var envelope = msg.type === 'bridge' ? 'bridge' : msg.type === 'rpc' ? 'rpc' : ''
     if (!envelope) return
 
@@ -2224,6 +2229,8 @@ function init(kettuApi) {
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
     var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
+    var call = {}
+    pageCalls.set(key, call)
     // Kettu's custom-view host (PluginFrames.say) delivers a page's messages
     // strictly one at a time and waits for this listener's returned promise
     // before it passes the next one. Never return the RPC promise here: the
@@ -2235,9 +2242,10 @@ function init(kettuApi) {
         if (!method) {
           throw utils.makeRpcError(-32600, utils.t(locale, 'Missing RPC method', '缺少 RPC 方法名'))
         }
-        return dispatchRpc(method, msg.params, reqId, locale)
+        if (!call.cancelled) return dispatchRpc(method, msg.params, call, locale)
       })
       .then(function (result) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -2246,6 +2254,7 @@ function init(kettuApi) {
         })
       })
       .catch(function (err) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -2253,6 +2262,7 @@ function init(kettuApi) {
           error: utils.normalizeError(err, -32000),
         })
       })
+      .finally(function () { if (pageCalls.get(key) === call) pageCalls.delete(key) })
     return undefined
   })
 

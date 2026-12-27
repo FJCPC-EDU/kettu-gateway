@@ -323,6 +323,7 @@ test('uiState hydrates whitelisted keys, persists debounced changes only', async
   order.push(host.received.findIndex((m) => m.method === 'uiState.get'))
   order.push(host.received.findIndex((m) => m.method === 'migration'))
   assert.ok(order[0] >= 0 && order[1] > order[0], 'migration runs after uiState.get')
+  assert.equal(host.received[order[1]].params.force, false)
 
   // Whitelist rules
   for (const key of ['magpie.lastView', 'magpie.pluginTab', 'magpie.usageEvery', 'magpie.maskSeen', 'magpie.gwScroll', 'magpie.sort.x']) {
@@ -754,4 +755,59 @@ test('oversized JSON is refused before it can stop the page', async () => {
   const b = makeEnv({ host }).bridge
   await assert.rejects(b.rpc('http.request', { body: '汉'.repeat(360000) }), /1 MB/)
   assert.equal(host.received.length, 0)
+})
+
+
+test('draft abort removes queued work, cancels only sent work and preserves AbortError', async () => {
+  const host = fakeHost(() => {})
+  const env = makeEnv({ host })
+  const draft = signal => env.w.fetch('api/groups/draft', { method: 'POST', signal })
+  env.document.hidden = true
+  const queued = new AbortController()
+  const q = draft(queued.signal)
+  queued.abort()
+  await assert.rejects(q, { name: 'AbortError' })
+  assert.equal(env.bridge.stats().queued, 0)
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  assert.equal(host.received.length, 0)
+  const running = new AbortController()
+  const active = draft(running.signal)
+  running.abort()
+  await assert.rejects(active, { name: 'AbortError' })
+  assert.equal(host.received.length, 2)
+  assert.deepEqual(plain(host.received[1]), { type: 'cancel', reqId: host.received[0].reqId })
+  const timed = env.bridge.httpRequest({ path: '/api/groups/draft' }, { method: 'POST', timeout: 10 })
+  await Promise.all([assert.rejects(timed, /timeout/), wait(25)])
+  assert.equal(host.received[3].type, 'cancel')
+  assert.equal(host.received[3].reqId, host.received[2].reqId)
+})
+
+test('chunk errors keep HTTP status and upstream cache headers on the page', async () => {
+  const headers = { 'content-type': 'application/json', 'x-magpie-tag': 't', 'x-magpie-same': '1', 'x-magpie-delta': 'd' }
+  const host = fakeHost((m, h) => h.reply(m, m.method === 'http.request'
+    ? { status: 422, statusText: 'Unprocessable Entity', headers, chunked: true, transfer: 'T', bytes: 4, chunks: 2 }
+    : { data: m.params.seq === 1 ? 'ba' : 'd!' }))
+  const res = await makeEnv({ host }).w.fetch('api/state')
+  assert.equal(res.ok, false)
+  assert.equal(res.status, 422)
+  assert.equal(res.statusText, 'Unprocessable Entity')
+  assert.equal(await res.text(), 'bad!')
+  for (const [k, v] of Object.entries(headers)) assert.equal(res.headers.get(k), v)
+})
+
+test('only a missing native dialog permits Downloads fallback; no file data crosses the page', async () => {
+  const host = fakeHost((m, h) => {
+    if (m.params.title === 'cancel') return h.reply(m, { canceled: true })
+    if (m.params.title === 'error') return h.replyError(m, 'disk full')
+    if (m.params.title === 'missing') return bridge.__onHostMessage({ type: 'rpc.result', reqId: m.reqId, ok: false, error: { code: -32601 } })
+    h.reply(m, { ok: true, bytes: 2000000, path: 'picked' })
+  })
+  const { bridge } = makeEnv({ host })
+  const save = title => bridge.nativeSaveExport('/api/usage/requests.csv', 'period=today', 'rows.csv', title)
+  assert.equal((await save('ok')).bytes, 2000000)
+  assert.equal((await save('cancel')).canceled, true)
+  await assert.rejects(save('error'), /disk full/)
+  assert.equal(await save('missing'), null)
+  assert.ok(host.received.every(m => m.method === 'kettu.saveExport' && JSON.stringify(m).length < 512))
 })

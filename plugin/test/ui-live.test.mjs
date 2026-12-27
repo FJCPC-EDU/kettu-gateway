@@ -530,7 +530,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
       fs.writeFileSync(file, text.repeat(40000))
       await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
-      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.1')
+      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.2')
       assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
     })
 
@@ -607,4 +607,29 @@ test('real gateway: local model default and caller keys persist across process r
     if (gw) await gw.stop(true)
     try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
   }
+})
+
+
+test('concurrent port and CORS updates keep both values and move the actual listener', { skip, timeout: 40000 }, async () => {
+  const gw = await startGateway()
+  try {
+    const port = await freePort()
+    const origins = ['http://localhost:31991']
+    const updates = await Promise.all([
+      gw.http('POST', '/api/settings/port', { port }),
+      gw.http('POST', '/api/settings/cors', { origins }),
+    ])
+    for (const result of updates) assert.equal(result.status, 200)
+    const prefs = (await gw.http('GET', '/api/settings')).json
+    assert.equal(prefs.port, port)
+    assert.deepEqual(prefs.corsOrigins, origins)
+    const st = await gw.rpc('gateway.status')
+    assert.equal(st.running, true)
+    assert.equal(st.port, port)
+    assert.equal(st.baseUrl, `http://127.0.0.1:${port}`)
+    assert.equal((await gw.rpc('bridge.exportInfo')).provider.baseUrl, st.baseUrl)
+    const res = await fetch(st.baseUrl + '/')
+    await res.text()
+    assert.equal(res.status, 200)
+  } finally { await gw.stop() }
 })

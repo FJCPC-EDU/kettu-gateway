@@ -108,6 +108,13 @@
     var moved = sliceRange(page, start && start.previousElementSibling, end, q('#netMore'))
     if (!moved || !moved.length) return
     var sec = makeSection('kgGatewaySettings', 'Gateway settings')
+    var sync = D.createElement('div')
+    sync.id = 'kgRegistration'
+    sync.innerHTML = '<label for="kgProtocol" data-t="Kettu provider">Kettu provider</label>' +
+      '<select id="kgProtocol"><option value="anthropic">Anthropic</option><option value="chat">OpenAI Chat</option>' +
+      '<option value="responses">OpenAI Responses</option><option value="gemini">Gemini</option></select>' +
+      '<button type="button" class="btn" id="kgSyncProvider" data-t="Sync to Kettu">Sync to Kettu</button>'
+    sec.appendChild(sync)
     for (var i = 0; i < moved.length; i++) sec.appendChild(moved[i])
     var anchor = q('#gwOwn') || q('#gwOwnHead')
     if (anchor && anchor.parentNode === host) {

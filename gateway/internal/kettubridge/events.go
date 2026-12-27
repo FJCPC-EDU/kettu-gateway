@@ -75,9 +75,6 @@ func (e *eventEmitter) run(ctx context.Context) {
 	}
 }
 
-// eventStateData is the payload of event.state.
-type eventStateData = GatewayState
-
 type pluginEventItem struct {
 	Spec    string `json:"spec"`
 	Package string `json:"package"`
@@ -108,7 +105,7 @@ func (b *Bridge) startEvents(ctx context.Context) func() {
 
 	// state + plugin watchers poll cheap file stamps; they never call the
 	// heavier /api/state themselves.
-	go b.watchState(ctx)
+	go b.watchState(ctx, b.listening())
 	go b.watchPlugins(ctx)
 
 	// initial state event, written at once so the page/Tier2 never waits a tick.
@@ -169,14 +166,14 @@ func itoa64(n int64) string {
 	return string(buf[i:])
 }
 
-func (b *Bridge) watchState(ctx context.Context) {
+func (b *Bridge) watchState(ctx context.Context, initialAddr string) {
 	paths := []string{
 		settings.Path(),
 		provider.Path(),
 		plugin.ListPath(),
 		settings.Dir() + string(os.PathSeparator) + "gateway.json",
 	}
-	last := fileStamp(paths...)
+	last := fileStamp(paths...) + initialAddr
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -184,7 +181,7 @@ func (b *Bridge) watchState(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			now := fileStamp(paths...)
+			now := fileStamp(paths...) + b.listening()
 			if now == last {
 				continue
 			}

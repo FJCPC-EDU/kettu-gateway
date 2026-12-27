@@ -15,6 +15,14 @@ function __kgStrings() {
     if (en !== key) copy(key, en, I18N.zh[key].replace(product, 'Kettu 网关'))
   }
   Object.assign(I18N.zh, {
+    'Kettu provider': 'Kettu 模型服务商',
+    'Sync to Kettu': '同步注册到 Kettu',
+    'Kettu provider synced': '已同步 Kettu 模型服务商',
+    'Could not sync Kettu provider': '同步失败，请检查网关运行状态和插件设置',
+    'Could not save the file': '文件保存失败',
+    'Could not read the word list': '读取脱敏词表失败，请检查文件大小和编码',
+    'Native dialog unavailable. Choose a file manually.': '原生对话框不可用，请手动选择文件',
+    'Word import cancelled': '已取消导入脱敏词表',
     'Gateway settings': '网关设置',
     'Masking settings': '脱敏设置',
     'Kettu Gateway': 'Kettu 网关',

@@ -121,13 +121,14 @@ oversized notifications are omitted with a content-free warning.
 
 | Method | Params | Result |
 |---|---|---|
-| `http.request` | `{method, path, query?, body?, headers?}` | `{status, statusText?, headers, body}` or, when the serialized answer exceeds 700 KiB, `{chunked:true, transfer, bytes, chunks}` |
+| `http.request` | `{method, path, query?, body?, headers?}` | `{status, statusText?, headers, body}`; above 700 KiB the same status and headers accompany `{chunked:true, transfer, bytes, chunks}` |
 | `http.chunk` | `{transfer, seq}` (seq 0-based) | `{transfer, seq, data, last, chunks, bytes}`; `data` is base64 of <=384 KiB raw (= <=512 KiB base64) |
 | `bridge.exportInfo` (alias `kettu.exportInfo`) | `{protocol?}` (`anthropic` default, `chat`, `responses`, `gemini`) | `{provider, loopbackKey, importLinks, lanUrls}` |
 | `bridge.uiState.get` | `{}` or `{key}` | `{state, updatedAt, bytes}` or `{key, value, updatedAt}` |
 | `bridge.uiState.set` | `{state}` or `{key, value}` | `{ok, bytes, updatedAt}` |
 | `bridge.icon` | `{url}` | `{ok, dataUrl, sourceUrl?, detail?}` |
-| `bridge.migration` | `{}` | `{report}` (also saved to `<data>/migration-report.json`) |
+| `bridge.migration` | `{force?:boolean}` | `{report, skipped?}`; successful legacy imports are not replayed unless forced |
+| `bridge.saveExport` | `{route, query?, defaultName?, title?}` | Native Save As, then GET `/api/archive/file` or `/api/usage/requests.csv` only. Returns `{ok, path, bytes}` or `{canceled:true, path:""}`. Validate before replacing the confirmed destination. |
 | `gateway.status` | `{}` | current state snapshot `{running, version, startedAt, port, baseUrl, lanEnabled, listenHost, lanAddresses, lanUrls, modelCount, models, uptimeSec, network}` (0.3.0: `network` carries the same block as `bridge.lan`) |
 | `bridge.lan` | `{}` | `{hostname, interfaces:[{name, addresses}], addresses:[{address, url, kind, interface}], primary, primaryUrl, gatewayPort, lanEnabled}` — every up non-loopback interface and the usable LAN IPv4 addresses on the current gateway port (same filter as Magpie's `gateway.LANHosts`: private first, shared/Tailscale next, static public last; proxy TUNs and container/VM host-only bridges left out), regardless of LAN sharing |
 | `bridge.capabilities` | `{}` | `{tier:3, version, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs:[...]}` — what native host features this build and computer have |
@@ -164,8 +165,8 @@ Details worth knowing when wiring the Tier 2 script:
   result whose `status` is that code. RPC errors are reserved for invalid
   params/impossible requests, handler panics (`-32000`), a response over
   64 MiB (`-32000`), etc. The HTTP request timeout is 10 minutes.
-- **Chunk transfers** are kept in memory for 10 minutes, at most 32 at once
-  (oldest evicted). A chunked answer has no inline `status`/`headers`/`body`;
+- **Chunk transfers** expire after 10 minutes even when idle. At most 32 transfers
+  and 128 MiB of backing storage are kept (oldest evicted). For the body,
   request `http.chunk` until `last` is true.
 - **exportInfo**: `provider` is `{id:"kettu-gateway-<protocol>", name:"Kettu
   Gateway", protocol, baseUrl, models, keySetting:"loopbackKey", auth:"bearer"}`
@@ -236,9 +237,9 @@ Reads the old gateway's `<data>/config.json` (schema in
   not migrated. These show up in `warnings`.
 - Port: the old `server.port` (1024..65535) is written to
   `magpie/settings.json`; otherwise the existing Magpie port is kept, else
-  18425. Magpie's settings watcher hot-reloads the running server; the bridge
-  waits for the target port to answer and reports `port.hotReload`.
-- Idempotent (slugs are stable); `config.json` is left untouched. The report
+  18425. The settings watcher reloads asynchronously. `port.hotReload` is an
+  immediate observation; use `gateway.status` for the current local listener.
+- A successful import leaves `config.json` untouched and prevents automatic replay. Failed imports can retry. No legacy file means no repeated writes. The report
   is persisted to `<data>/migration-report.json` and emitted as
   `event.migration.done`.
 

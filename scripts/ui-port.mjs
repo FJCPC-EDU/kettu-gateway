@@ -815,6 +815,7 @@ function patchModule(rel, src) {
     const r = await __kgNativeSaveAs(name + ".txt", t("Export"), { text: text + "\\n" });
     if (r.ok) { status(t("Saved to {path}", { path: r.path }), "ok"); return; }
     if (r.canceled) return;
+    if (!r.unsupported) return void status(t("Could not save the file"), "err");
     // native dialogs unavailable: fall through to the gateway's Downloads export
   }`)
     // Tier 3 (0.3.0): "Choose a file…" opens the native open dialog when the
@@ -826,9 +827,14 @@ function patchModule(rel, src) {
     if (!src.includes(pickClick)) throw new Error('redact/settings.js word-import-file patch anchor missing')
     src = src.replace(pickClick, `  pick.onclick = async () => {
     // Kettu (0.3.0): the native open dialog reads the file through the bridge.
-    const r = await __kgNativeOpenText(WORDS_FILE_MAX);
-    if (r === null) return file.click(); // native dialog unavailable: upstream input
-    if (!r) return; // cancelled
+    let r;
+    try { r = await __kgNativeOpenText(WORDS_FILE_MAX); }
+    catch { return void status(t("Could not read the word list"), "err"); }
+    if (r === null) {
+      status(t("Native dialog unavailable. Choose a file manually."));
+      return file.click();
+    }
+    if (!r) return void status(t("Word import cancelled"));
     if (r.tooBig) return void status(t("{name} is too big for a list of words", { name: r.name }), "err");
     const had = area.value.replace(/\\s+$/, "");
     area.value = had ? had + "\\n" + r.text : r.text;
@@ -912,19 +918,7 @@ function patchModule(rel, src) {
     return;
   }`
     if (!src.includes(dl)) throw new Error('usage/page.js downloadArchive patch anchor missing')
-    src = src.replace(dl, `  // Kettu (0.3.0): the native Save as dialog writes the archive file to the folder the user picked.
-  {
-    const path = await __kgNativeSavePath("magpie-request-" + String(aid || "call").replace(/[^\\w.-]+/g, "-") + ".json", t("Download"), "");
-    if (path !== null) {
-      const data = await __kgNativeReadArchive(q);
-      if (data && data.base64) {
-        const r = await __kgNativeSaveFile(path, data, true);
-        status(t("Saved to {path}", { path: r.path || path }), "ok");
-      } else if (typeof status === "function") status(t("Couldn't read the archive"), "err");
-      return;
-    }
-    // native dialog unavailable: fall through to the gateway's Downloads export
-  }`)
+    src = src.replace(dl, `  if (await __kgSaveExport("/api/archive/file", q, "kettu-request-" + String(aid || "call").replace(/[^\\w.-]+/g, "-") + ".json", t("Download"))) return;`)
     const csv = `    if (web) {
       const a = el("a");
       a.href = "api/usage/requests.csv?" + ledParams();
@@ -933,19 +927,7 @@ function patchModule(rel, src) {
       return;
     }`
     if (!src.includes(csv)) throw new Error('usage/page.js ledExport patch anchor missing')
-    src = src.replace(csv, `    // Kettu (0.3.0): native Save as dialog first; the gateway's CSV text (GET /api/usage/requests.csv) is written to the chosen path.
-    try {
-      const path = await __kgNativeSavePath("kettu-gateway-requests.csv", t("Export CSV"), "");
-      if (path !== null) {
-        if (!path) return;
-        const csvOut = await __kgNativeReadCsv(String(ledParams()));
-        if (csvOut === null) return;
-        const r = await __kgNativeSaveFile(path, { text: csvOut });
-        status(t("Saved to {path}", { path: r.path || path }), "ok");
-        return;
-      }
-      // native dialog unavailable: fall through to the gateway's Downloads export
-    } catch (e) { /* native save failed: fall through to the gateway's Downloads export */ }`)
+    src = src.replace(csv, `    if (await __kgSaveExport("/api/usage/requests.csv", String(ledParams()), "kettu-gateway-requests.csv", t("Export CSV"))) return;`)
   }
   if (rel === 'plugins/routing/sharecard.js') {
     // Kettu pages are sandboxed: share images go through the gateway's
@@ -1292,7 +1274,7 @@ ${CORE_SCRIPTS.map((rel) => {
   return coreSources.get(rel)
 }).join(';\n')};
 window.__kgAppEvents = {
-  state: function () { loadBack(true); },
+  state: function (state) { __kgListenerChanged(state); loadBack(true); },
   usage: __kgUsageChanged,
   "plugin.install": function () { try { if (view === "plugins" && typeof window.loadPlugins === "function") window.loadPlugins(); } catch (e) {} },
   theme: function () { try { paintTheme(typeof themePicked !== "undefined" ? themePicked : undefined); } catch (e) {} },

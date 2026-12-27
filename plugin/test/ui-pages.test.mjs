@@ -597,7 +597,8 @@ test('long Add catalog: bounded rows, IME, matched pair, selection and community
   const first = pick()
   assert.ok(first)
   assert.ok(countRows('.tile', tiles) < 250, 'window the long list')
-  const page = d.querySelector('#view-providers')
+  const page = d.querySelector('#addSheet[role=dialog]')
+  assert.ok(page?.contains(tiles), 'the preset chooser owns the scroll area')
   function wheel(y) {
     page.dispatchEvent(new w.WheelEvent('wheel', { deltaY: y - page.scrollTop, bubbles: true }))
     page.scrollTop = y
@@ -1058,6 +1059,7 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
   }
   const native = {
     'kettu.lan': () => lanNet,
+    'kettu.syncRegisteredProvider': () => ({ synced: true }),
     'kettu.capabilities': () => ({ tier: 3, platform: 'win32', folderPicker: true, saveDialog: true, openFileDialog: true, saveFile: true, readFile: true }),
     'kettu.chooseFolder': (p) => ({ path: p.defaultPath || 'C:\\plugins\\demo-plugin', canceled: false }),
     'kettu.saveDialog': (p) => ({ path: 'C:\\Users\\me\\Downloads\\' + (p.defaultName || 'out.bin'), canceled: false }),
@@ -1088,6 +1090,17 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     // live list).
     assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.lan'), 'bridge.lan was called')
 
+    const protocols = nd.querySelector('#kgProtocol')
+    const sync = nd.querySelector('#kgSyncProvider')
+    assert.match(sync.textContent, /同步注册到 Kettu/)
+    assert.deepEqual(Array.from(protocols.options, o => o.value), ['anthropic', 'chat', 'responses', 'gemini'])
+    for (const protocol of ['anthropic', 'chat', 'responses', 'gemini']) {
+      protocols.value = protocol
+      sync.click()
+      assert.equal(sync.disabled, true)
+      await waitFor(() => !sync.disabled, 'sync ready')
+      assert.equal(nhost.nativeCalls.filter(c => c.method === 'kettu.syncRegisteredProvider').at(-1).params.protocol, protocol)
+    }
     // --- Plugins: the upstream .pm-browse button is shown again and the
     // native folder picker fills the install field with the returned path.
     // /api/plugins reports picker:true (the native gateway has a picker).
@@ -1097,6 +1110,8 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     nd.querySelectorAll('#view-plugins .lib-tabs button')[1].click()
     await waitFor(() => nd.querySelector('#view-plugins .pm-manual .pm-browse') && countRows('#view-plugins .pm-card', nd) > 0, 'discovery + native browse button')
     const browseBtn = nd.querySelector('#view-plugins .pm-browse')
+    await wait(120)
+    assert.equal(countRows('#view-plugins .pm-manual .pm-browse', nd), 1)
     assert.ok(!browseBtn.hidden, 'pm-browse present')
     browseBtn.click()
     await waitFor(() => nd.querySelector('#view-plugins .pm-minput')?.value === 'C:\\plugins\\demo-plugin', 'picked folder in install field')
@@ -1122,6 +1137,38 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     assert.ok(call.params.text.endsWith('\n'), 'one word per line')
     assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.saveDialog'), 'saveDialog asked first')
     assert.ok(!nhost.requests.slice(before).some((r) => r.path === '/api/masking/words/export'), 'the gateway Downloads export is not used when the native dialog works')
+
+    const choose = nd.querySelector('#view-masking .word-import-file')
+    const area = choose.closest('.word-import').querySelector('textarea')
+    area.value = 'existing'
+    native['kettu.readFile'] = () => { throw new Error('fixture error') }
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /读取脱敏词表失败/)
+    native['kettu.openDialog'] = () => ({ path: '', canceled: true })
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /已取消导入/)
+    delete native['kettu.openDialog']
+    let fallback = 0
+    choose.closest('.word-import').querySelector('input[type=file]').click = () => { fallback++ }
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /原生对话框不可用/)
+    assert.equal(fallback, 1)
+    assert.equal(area.value, 'existing')
+
+    nd.querySelector('#nav [data-view="usage"]').click()
+    await waitFor(() => nd.querySelector('#ledExport')?.onclick, 'CSV handler')
+    const exportCSV = () => nd.querySelector('#ledExport').onclick()
+    const downloads = () => nhost.requests.filter(r => r.path === '/api/usage/requests/export').length
+    native['kettu.saveExport'] = () => ({ canceled: true })
+    await exportCSV()
+    native['kettu.saveExport'] = () => { throw new Error('disk error') }
+    await exportCSV()
+    assert.match(nd.querySelector('#status').textContent, /文件保存失败/)
+    assert.equal(downloads(), 0)
+    delete native['kettu.saveExport']
+    await exportCSV()
+    assert.equal(downloads(), 1)
+
   } finally {
     ndom.window.close()
   }

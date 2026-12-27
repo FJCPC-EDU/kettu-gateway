@@ -2,6 +2,7 @@ package kettubridge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,17 +92,19 @@ func (b *Bridge) handleUIStateSet(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, invalidParams("params", "invalid bridge.uiState.set params: "+err.Error())
 	}
+	b.uiMu.Lock()
+	defer b.uiMu.Unlock()
 	var next json.RawMessage
 	if key := params.Key; key != "" {
-		b.uiMu.Lock()
 		doc, err := b.loadUIStateLocked()
-		b.uiMu.Unlock()
 		if err != nil {
 			return nil, rpcError(CodeInternal, "read ui state: "+err.Error(), nil)
 		}
 		obj := map[string]json.RawMessage{}
 		if len(bytes.TrimSpace(doc.State)) > 0 {
-			_ = json.Unmarshal(doc.State, &obj)
+			if json.Unmarshal(doc.State, &obj) != nil || obj == nil {
+				return nil, invalidParams("state", "key updates require an object")
+			}
 		}
 		val := params.Value
 		if len(bytes.TrimSpace(val)) == 0 {
@@ -123,8 +126,6 @@ func (b *Bridge) handleUIStateSet(raw json.RawMessage) (any, error) {
 		return nil, invalidParams("state", fmt.Sprintf("ui state is %d bytes, over the %d byte limit", len(next), MaxUIStateBytes))
 	}
 	now := time.Now().UnixMilli()
-	b.uiMu.Lock()
-	defer b.uiMu.Unlock()
 	if err := b.saveUIStateLocked(uiStateDoc{State: next, UpdatedAt: now}); err != nil {
 		return nil, rpcError(CodeInternal, "save ui state: "+err.Error(), nil)
 	}
@@ -132,6 +133,10 @@ func (b *Bridge) handleUIStateSet(raw json.RawMessage) (any, error) {
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomicContext(context.Background(), path, data, mode)
+}
+
+func writeFileAtomicContext(ctx context.Context, path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -151,6 +156,10 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return cerr
 	}
 	_ = os.Chmod(tmp, mode)
+	if err := ctx.Err(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err

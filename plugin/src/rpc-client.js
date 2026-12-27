@@ -22,19 +22,16 @@ function createRpcClient(kettuApi, options) {
   var startingPromise = null
   var pending = Object.create(null)
 
-  function nextId(preferred) {
-    if (typeof preferred === 'string' && preferred.length > 0 && !pending[preferred]) {
-      return preferred
+  // Page IDs repeat across frames and reloads. Only native IDs go on the wire.
+  function cancel(id, error) {
+    var entry = pending[id]
+    if (!entry) return
+    delete pending[id]
+    clearTimeout(entry.timer)
+    entry.reject(error || utils.makeRpcError(-32000, 'Request cancelled'))
+    if (entry.sent) {
+      kettuApi.call('native.send', { jsonrpc: '2.0', method: 'cancel', params: { id: id } }).catch(function () {})
     }
-    var id = ''
-    do {
-      id = 'r-' + seq++
-    } while (pending[id])
-    if (typeof preferred === 'string' && preferred.length > 0) {
-      var candidate = preferred + '-' + seq++
-      if (!pending[candidate]) return candidate
-    }
-    return id
   }
 
   function rejectAllPending(code, message, data) {
@@ -74,14 +71,16 @@ function createRpcClient(kettuApi, options) {
   // more for this call (Kettu's `ended`/`stopped` can call native.start
   // again; a program kept `down` after three crashes answers with the
   // keep-down error and the caller still gets a clean -32000).
-  function sendFrame(method, frame, id, limit) {
+  function sendFrame(method, frame, id) {
     function attempt(retried) {
       return Promise.resolve()
         .then(function () {
+          if (!pending[id]) return
+          pending[id].sent = true
           return kettuApi.call('native.send', frame)
         })
         .catch(function (err) {
-          if (!retried) {
+          if (!retried && pending[id]) {
             running = false
             startingPromise = null
             return ensureStarted().then(function () {
@@ -104,11 +103,15 @@ function createRpcClient(kettuApi, options) {
     })
   }
 
-  function call(method, params, reqId, callTimeoutMs) {
+  function call(method, params, pageCall, callTimeoutMs) {
     var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
       return new Promise(function (resolve, reject) {
-        var id = nextId(reqId)
+        var id = 'r-' + seq++
+        if (pageCall && typeof pageCall === 'object') {
+          if (pageCall.cancelled) return reject(utils.makeRpcError(-32000, 'Request cancelled'))
+          pageCall.cancel = function () { cancel(id) }
+        }
         var frame = {
           jsonrpc: '2.0',
           id: id,
@@ -136,15 +139,9 @@ function createRpcClient(kettuApi, options) {
           return
         }
         var timer = setTimeout(function () {
-          if (pending[id]) {
-            delete pending[id]
-            reject(
-              utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
-                method: method,
-                timeoutMs: limit,
-              }),
-            )
-          }
+          cancel(id, utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
+            method: method, timeoutMs: limit,
+          }))
         }, limit)
 
         pending[id] = {
@@ -154,7 +151,7 @@ function createRpcClient(kettuApi, options) {
           method: method,
         }
 
-        sendFrame(method, frame, id, limit).catch(function (err) {
+        sendFrame(method, frame, id).catch(function (err) {
           reject(err)
         })
       })

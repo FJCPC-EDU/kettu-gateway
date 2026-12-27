@@ -15,7 +15,7 @@ let reqCounter = 0
 function makeGatewayState(overrides = {}) {
   return {
     running: true,
-    version: '0.3.1',
+    version: '0.3.2',
     startedAt: 1766500000000,
     port: 18425,
     baseUrl: 'http://127.0.0.1:18425',
@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.3.1')
-  assert.equal(pkg.version, '0.3.1')
+  assert.equal(manifest.version, '0.3.2')
+  assert.equal(pkg.version, '0.3.2')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -1449,7 +1449,7 @@ test('declarative views, actions, status.set and ui.setBadge keep working', asyn
   const pageData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'zh-CN' })
   assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
-  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.1'))
+  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.2'))
   assert.equal(pageData.actions, undefined)
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })
@@ -1643,4 +1643,69 @@ test('Tier 3: a program Kettu keeps down makes native.start fail and the call an
   assert.equal(reply.message.error.code, -32000)
   assert.match(reply.message.error.message, /program|native|down|unavailable/i)
   assert.equal(capSends, 1, 'no further send after the refused restart')
+})
+
+
+test('late native reply cannot cross a reused page ID, and cancel is scoped to its frame', async () => {
+  const harness = await load({ nativeSend: createFakeGateway({ 'http.request': () => ({ __noReply: true }) }) })
+  const send = frame => pageCall(harness, { frame, reqId: 'repeat', method: 'http.request', params: { path: '/api/groups/draft' } })
+  await send('a')
+  const old = harness.native.sent.at(-1)
+  await harness.advance(120001)
+  await flushMicrotasks()
+  assert.ok(harness.native.sent.some(m => m.method === 'cancel' && m.params.id === old.id))
+  await send('a')
+  const current = harness.native.sent.at(-1)
+  await send('b')
+  const other = harness.native.sent.at(-1)
+  assert.equal(new Set([old.id, current.id, other.id]).size, 3)
+  await harness.emit('ui.message', { frame: 'b', message: { type: 'cancel', reqId: 'repeat' } })
+  await flushMicrotasks()
+  assert.equal(harness.native.sent.at(-1).params.id, other.id)
+  const start = harness.posted.length
+  for (const req of [old, other, current]) await harness.native.say({ jsonrpc: '2.0', id: req.id, result: req.id })
+  await flushMicrotasks()
+  const replies = harness.posted.slice(start).filter(p => p.message.reqId === 'repeat')
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].frame, 'a')
+  assert.equal(replies[0].message.result, current.id)
+})
+
+test('plugin folder browse survives the HTTP timeout; export uses its dedicated native route', async () => {
+  const harness = await load({ nativeSend: createFakeGateway({
+    'http.request': () => ({ __noReply: true }),
+    'bridge.saveExport': () => ({ canceled: true }),
+  }) })
+  await pageCall(harness, { reqId: 'browse', method: 'http.request', params: { path: '/api/plugins/choose', method: 'POST' } })
+  const browse = harness.native.sent.at(-1)
+  await harness.advance(300001)
+  await flushMicrotasks()
+  assert.ok(!harness.posted.some(p => p.message.reqId === 'browse'))
+  await harness.native.say({ jsonrpc: '2.0', id: browse.id, result: { status: 200, body: '{}' } })
+  await flushMicrotasks()
+  assert.ok(harness.posted.some(p => p.message.reqId === 'browse' && p.message.ok))
+  const result = await pageCall(harness, { method: 'kettu.saveExport', params: { route: '/api/archive/file' } })
+  assert.equal(result.message.result.canceled, true)
+})
+
+test('clipboard denial never claims a copied key or exposes it in a toast', async () => {
+  const harness = await load({ nativeSend: createFakeGateway() })
+  const listeners = {}, notices = []
+  let result
+  harness.exports.init({
+    on(name, fn) { listeners[name] = fn },
+    async call(name, value) {
+      if (name === 'native.send') listeners['native.message']({ message: { id: value.id, result: value.method === 'gateway.status' ? makeGatewayState() : makeExportInfo('chat') } })
+      if (name === 'system.clipboard.write') throw new Error('denied')
+      if (name === 'ui.toast') notices.push(value)
+      if (name === 'ui.postMessage') result = value.result
+    },
+  })
+  await flushMicrotasks()
+  listeners['ui.message']({ frame: 'x', message: { type: 'rpc', reqId: 'clip', method: 'kettu.syncRegisteredProvider', params: { protocol: 'chat' } } })
+  await flushMicrotasks()
+  assert.equal(result.copiedKey, false)
+  assert.equal(result.synced, false)
+  assert.match(notices.join(''), /could not copy|未能复制/i)
+  assert.ok(!JSON.stringify([notices, result]).includes(TEST_LOOPBACK_KEY))
 })

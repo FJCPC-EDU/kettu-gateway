@@ -52,6 +52,7 @@ var FORWARDED_METHODS = {
   'kettu.openDialog': 'bridge.openDialog',
   'bridge.openDialog': 'bridge.openDialog',
   openDialog: 'bridge.openDialog',
+  'kettu.saveExport': 'bridge.saveExport',
   'kettu.saveFile': 'bridge.saveFile',
   'bridge.saveFile': 'bridge.saveFile',
   saveFile: 'bridge.saveFile',
@@ -153,7 +154,7 @@ function init(kettuApi) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
           latestState = params
-          rpcClient.setRunning(!!params.running)
+          rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
           updateSidebarBadge(params.running ? null : true)
           refreshDeclarativeViews()
@@ -237,7 +238,7 @@ function init(kettuApi) {
     // Tier 3 native calls: the picker and dialogs may stay open for minutes
     // (the page's own timeout is longer too); everything else uses the
     // default control-plane timeout. Params must be an object.
-    if (nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+    if (nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
       return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
     }
     if (
@@ -323,12 +324,12 @@ function init(kettuApi) {
           },
         })
       }
-      if (rpcClient.isRunning()) {
+      if (latestState.running && rpcClient.isRunning()) {
         hostBridge.autoSyncIfEnabled(currentLocale)
       }
       return
     }
-    if (payload.key === 'autoSyncProvider' && payload.value !== false && rpcClient.isRunning()) {
+    if (payload.key === 'autoSyncProvider' && payload.value !== false && latestState.running && rpcClient.isRunning()) {
       hostBridge.autoSyncIfEnabled(currentLocale)
     }
   })
@@ -337,10 +338,20 @@ function init(kettuApi) {
     return refreshGatewayStatus()
   })
 
+  var pageCalls = new Map()
   kettuApi.on('ui.message', function (payload) {
     if (!payload || typeof payload !== 'object') return
     var msg = payload.message
     if (!msg || typeof msg !== 'object') return
+    var key = JSON.stringify([payload.frame || payload.view || 'console', msg.reqId])
+    if (msg.type === 'cancel') {
+      var active = pageCalls.get(key)
+      if (active) {
+        active.cancelled = true
+        if (active.cancel) active.cancel()
+      }
+      return
+    }
     var envelope = msg.type === 'bridge' ? 'bridge' : msg.type === 'rpc' ? 'rpc' : ''
     if (!envelope) return
 
@@ -351,6 +362,8 @@ function init(kettuApi) {
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
     var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
+    var call = {}
+    pageCalls.set(key, call)
     // Kettu's custom-view host (PluginFrames.say) delivers a page's messages
     // strictly one at a time and waits for this listener's returned promise
     // before it passes the next one. Never return the RPC promise here: the
@@ -362,9 +375,10 @@ function init(kettuApi) {
         if (!method) {
           throw utils.makeRpcError(-32600, utils.t(locale, 'Missing RPC method', '缺少 RPC 方法名'))
         }
-        return dispatchRpc(method, msg.params, reqId, locale)
+        if (!call.cancelled) return dispatchRpc(method, msg.params, call, locale)
       })
       .then(function (result) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -373,6 +387,7 @@ function init(kettuApi) {
         })
       })
       .catch(function (err) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -380,6 +395,7 @@ function init(kettuApi) {
           error: utils.normalizeError(err, -32000),
         })
       })
+      .finally(function () { if (pageCalls.get(key) === call) pageCalls.delete(key) })
     return undefined
   })
 

@@ -11,13 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/settings"
 )
 
 // Tier 3 (0.3.0): native host capabilities the Tier 2 QuickJS sandbox cannot
@@ -140,9 +140,8 @@ func (b *Bridge) picker() Dialogs {
 
 // buildLanNetwork reads the host's interfaces with the same filter Magpie's
 // gateway.LANHosts uses and joins every entry with the current gateway port.
-func buildLanNetwork() LanNetwork {
+func buildLanNetwork(port string, lan bool) LanNetwork {
 	host, _ := os.Hostname()
-	port := gatewayPort()
 	hosts := append([]string(nil), lanHostsFn()...)
 	ifaces := make([]LanInterface, 0, 4)
 	ifaces = append(ifaces, ifaceLister()...)
@@ -167,7 +166,7 @@ func buildLanNetwork() LanNetwork {
 		Interfaces:  ifaces,
 		Addresses:   infos,
 		GatewayPort: parseIntOr(port, DefaultPort),
-		LANEnabled:  settings.Load().LAN,
+		LANEnabled:  lan,
 	}
 	if len(infos) > 0 {
 		out.Primary = infos[0].Address
@@ -264,7 +263,8 @@ func (b *Bridge) handleLan(raw json.RawMessage) (LanNetwork, error) {
 	if err := decodeParams(raw, &params); err != nil {
 		return LanNetwork{}, err
 	}
-	return buildLanNetwork(), nil
+	_, port, lan := b.endpoint()
+	return buildLanNetwork(strconv.Itoa(port), lan), nil
 }
 
 // handleChooseFolder opens the system folder picker (Windows: the shell's
@@ -348,7 +348,7 @@ func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map
 	dir := cleanDialogText(params.DefaultDir, 1024)
 	picker := b.picker()
 	if picker == nil {
-		return nil, rpcError(CodeInternal, "no native save dialog is available on this host", nil)
+		return nil, rpcError(CodeInternal, "no native save dialog is available on this host", map[string]bool{"unavailable": true})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -399,7 +399,7 @@ func (b *Bridge) handleOpenDialog(ctx context.Context, raw json.RawMessage) (map
 	dir := cleanDialogText(params.DefaultDir, 1024)
 	picker := b.picker()
 	if picker == nil {
-		return nil, rpcError(CodeInternal, "no native file dialog is available on this host", nil)
+		return nil, rpcError(CodeInternal, "no native file dialog is available on this host", map[string]bool{"unavailable": true})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -462,6 +462,9 @@ func (b *Bridge) handleReadFile(raw json.RawMessage) (map[string]any, error) {
 	}
 	out := map[string]any{"ok": true, "path": p, "bytes": len(data)}
 	asText := params.As == "text" || (params.As == "" && looksLikeText(data))
+	if asText && !looksLikeText(data) {
+		return nil, invalidParams("path", "expected UTF-8 text")
+	}
 	if asText {
 		out["text"] = string(data)
 	} else {

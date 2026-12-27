@@ -71,15 +71,16 @@
   }
 
   // Send as many FIFO entries as fit rather than arming a timer per message.
-  // A queued request starts its deadline when actually sent. Do not retain its
+  // Deadlines include queue time. Do not retain its
   // payload while waiting for a reply (in particular large POST bodies).
   const sent = [], queue = [], pending = new Map(), reads = new Map()
+  const pageId = Math.random().toString(36).slice(2) + '-'
   let seq = 0, sentTotal = 0, droppedTotal = 0, sentBytes = 0, wake = 0, flushing = false
   function flushQueue() {
-    if (flushing || wake || D.hidden || !queue.length) return
+    if (flushing || wake || !queue.length) return
     flushing = true
     try {
-      while (queue.length && pending.size < 64 && !D.hidden) {
+      while (queue.length && (queue[0].message.type === 'cancel' || (pending.size < 64 && !D.hidden))) {
         const now = Date.now()
         while (sent.length && now - sent[0].at >= RATE_WINDOW_MS) sentBytes -= sent.shift().bytes
         const item = queue[0]
@@ -88,32 +89,53 @@
           break
         }
         queue.shift()
-        const { reqId, method, type } = item.message
+        const { reqId, type } = item.message
         sent.push({ at: now, bytes: item.bytes })
         sentBytes += item.bytes
         sentTotal++
-        const timer = setTimeout(() => settle(reqId, false, { code: -32000, message: (type === 'rpc' ? 'RPC' : 'bridge') + ' timeout: ' + method }), item.timeout)
-        timer.unref?.()
-        pending.set(reqId, { resolve: item.resolve, reject: item.reject, timer })
-        try { host.postMessage(item.message) } catch (e) { settle(reqId, false, e) }
+        if (type === 'cancel') {
+          try { host.postMessage(item.message) } catch { /* native timeout still applies */ }
+          continue
+        }
+        const message = item.message
+        item.message = null
+        pending.set(reqId, item)
+        try { host.postMessage(message) } catch (e) { settle(reqId, false, e) }
       }
     } finally { flushing = false }
   }
-  function send(type, method, params = {}, timeout) {
+  function send(type, method, params = {}, timeout, signal) {
     return new Promise((resolve, reject) => {
       if (!host) return reject(missing())
-      const reqId = (type === 'rpc' ? 'kg-' : 'kgb-') + ++seq
+      const reqId = (type === 'rpc' ? 'kg-' : 'kgb-') + pageId + ++seq
       const message = { type, reqId, method, params }
       const text = JSON.stringify(message)
       // For small envelopes a UTF-8 upper bound avoids allocating a byte buffer.
       const size = text.length < 4096 ? text.length * 3 : bytes(text)
       if (size > 1000000) return reject(new Error('Kettu: message exceeds 1 MB'))
-      queue.push({ message, bytes: size, timeout, resolve, reject })
+      if (signal?.aborted) return reject(abortError())
+      const item = { message, bytes: size, resolve, reject, signal }
+      function stopRequest(error) {
+        const index = queue.indexOf(item)
+        if (index >= 0) queue.splice(index, 1)
+        else if (pending.delete(reqId)) {
+          queue.unshift({ message: { type: 'cancel', reqId }, bytes: 192 })
+        } else return
+        clearTimeout(item.timer)
+        signal?.removeEventListener('abort', item.abort)
+        reject(error)
+        flushQueue()
+      }
+      item.abort = () => stopRequest(abortError())
+      signal?.addEventListener('abort', item.abort, { once: true })
+      item.timer = setTimeout(() => stopRequest(errFrom({ code: -32000, message: (type === 'rpc' ? 'RPC' : 'bridge') + ' timeout: ' + method })), timeout)
+      item.timer.unref?.()
+      queue.push(item)
       flushQueue()
     })
   }
   function rpc(method, params, opts) {
-    return send('rpc', method, params, opts?.timeout ?? 30000)
+    return send('rpc', method, params, opts?.timeout ?? 30000, opts?.signal)
   }
   function bridgeSend(method, params, timeoutMs = 8000) {
     return send('bridge', method, params, timeoutMs)
@@ -123,6 +145,7 @@
     if (!entry) return
     pending.delete(id)
     clearTimeout(entry.timer)
+    entry.signal?.removeEventListener('abort', entry.abort)
     // A reply is received now, even in the background. The page continuations
     // may touch the DOM, so release them once, in order, on return.
     whenVisible(() => ok ? entry.resolve(value) : entry.reject(errFrom(value)))
@@ -292,7 +315,7 @@
       const result = await bridgeSend('uiState.get', {}, 1200)
       hydrate(result?.values || result)
     } catch { /* missing saved preferences do not prevent opening the page */ }
-    bridgeSend('migration', {}, 1500).then(r => hydrate(r?.values)).catch(() => {})
+    bridgeSend('migration', { force: false }, 45000).then(r => hydrate(r?.values)).catch(() => {})
   }
 
   // -------------------------------------------------------------- icons
@@ -354,7 +377,7 @@
   }
 
   // -------------------------------------------------------------------- HTTP
-  function makeResponse(status, headers, bodyText) {
+  function makeResponse(status, headers, bodyText, statusText = '') {
     const hmap = Object.create(null)
     if (headers && typeof headers === 'object') {
       for (const k of Object.keys(headers)) hmap[k.toLowerCase()] = String(headers[k])
@@ -362,7 +385,7 @@
     const text = bodyText == null ? '' : String(bodyText)
     let jsonPromise
     return {
-      ok: status >= 200 && status < 300, status, statusText: '',
+      ok: status >= 200 && status < 300, status, statusText,
       headers: {
         get(k) { return hmap[String(k).toLowerCase()] ?? null },
         has(k) { return String(k).toLowerCase() in hmap },
@@ -415,7 +438,7 @@
         while (cursor < chunks) {
           if (signal?.aborted) throw abortError()
           const idx = cursor++, seq = base + idx
-          const res = await rpc('http.chunk', { transfer, seq }, { timeout: HTTP_TIMEOUT })
+          const res = await rpc('http.chunk', { transfer, seq }, { timeout: HTTP_TIMEOUT, signal })
           const data = typeof res === 'string' ? res : res?.data ?? res?.body ?? res?.chunk
           if (typeof data !== 'string') throw new Error('http.chunk returned no data for seq ' + seq)
           parts[idx] = data
@@ -437,21 +460,11 @@
   }
   async function request(params, { signal, timeout }) {
     if (signal?.aborted) throw abortError()
-    const call = rpc('http.request', params, { timeout: timeout || HTTP_TIMEOUT })
-    let res
-    if (!signal) res = await call
-    else {
-      let onAbort
-      const aborted = new Promise((_, reject) => {
-        onAbort = () => reject(abortError())
-        signal.addEventListener('abort', onAbort, { once: true })
-      })
-      try { res = await Promise.race([call, aborted]) }
-      finally { signal.removeEventListener('abort', onAbort) }
-    }
+    const limit = params.path === '/api/plugins/choose' ? 320000 : HTTP_TIMEOUT
+    const res = await rpc('http.request', params, { timeout: timeout || limit, signal })
     if (typeof res === 'string') return { status: 200, headers: {}, body: res }
     const body = res?.chunked ? await reassembleChunks(res, signal) : res?.body ?? res?.data ?? ''
-    return { status: typeof res?.status === 'number' ? res.status : 200, headers: res?.headers || {}, body: typeof body === 'string' ? body : JSON.stringify(body) }
+    return { status: typeof res?.status === 'number' ? res.status : 200, ...(res?.statusText && { statusText: res.statusText }), headers: res?.headers || {}, body: typeof body === 'string' ? body : JSON.stringify(body) }
   }
   function httpRequest(req, opts = {}) {
     const method = String(opts.method || 'GET').toUpperCase()
@@ -490,8 +503,9 @@
     }
     try {
       const r = await httpRequest(req, { method, body: init.body, headers: headersToObject(init.headers), signal: init.signal })
-      return makeResponse(r.status, r.headers, r.body)
+      return makeResponse(r.status, r.headers, r.body, r.statusText)
     } catch (e) {
+      if (e.name === 'AbortError') throw e
       // Transport failures go through the upstream UI's HTTP error handling.
       return makeResponse(502, { 'content-type': 'text/plain' }, e.message || 'Request failed')
     }
@@ -503,7 +517,7 @@
   // (no <a download>, no Page Clipboard, no folder picker, no file input).
   // A native dialog can stay open for minutes, so its timeout is longer.
   // Every helper answers a plain result or rejects; callers fall back to the
-  // pre-0.3.0 gateway route / typed path on any failure.
+  // gateway route / typed path only when dialogs are unavailable.
   function nativeCall(method, params, timeout) {
     return rpc('kettu.' + method, params || {}, { timeout: timeout || 90000 })
   }
@@ -514,13 +528,15 @@
   //             host cannot show one), so callers fall back to the gateway
   //             route / typed path they used before 0.3.0.
   function dialogCall(method, params) {
-    return nativeCall(method, params, 300000).then(
-      (r) => (r && typeof r.path === 'string' ? r.path : ''),
+    return nativeCall(method, params, 320000).then(
+      (r) => {
+        if (r?.canceled) return ''
+        if (typeof r?.path !== 'string') throw new Error('Invalid dialog response')
+        return r.path
+      },
       (e) => {
-        // -32001 conflict: another system dialog is open — treat like a
-        // cancelled pick (no fallback write happens behind the user's back).
-        if (e && e.code === -32001) return ''
-        return null
+        if (e?.code === -32601 || e?.data?.unavailable) return null
+        throw e
       },
     )
   }
@@ -566,73 +582,16 @@
     } catch { /* ignore */ }
   }
 
-  // Native export support (0.3.0): the raw bytes of an HTTP response the
-  // native dialog's chosen path will receive (GET /api/archive/file): bodyBase64
-  // as the Go bridge sends it, or base64url-decoded/re-encoded chunks.
-  // Answers {base64} or null.
-  async function nativeFileBase64(path, query) {
-    const params = { method: 'GET', path }
-    if (query) params.query = query
-    const res = await rpc('http.request', params, { timeout: HTTP_TIMEOUT })
-    if (!res || typeof res !== 'object') return null
-    if (typeof res.bodyBase64 === 'string' && res.bodyBase64) return { base64: res.bodyBase64 }
-    if (res.chunked) {
-      const chunks = Number(res.chunks) || 0
-      const parts = new Array(chunks)
-      for (let i = 0; i < chunks; i++) {
-        const c = await rpc('http.chunk', { transfer: res.transfer, seq: i }, { timeout: HTTP_TIMEOUT })
-        const data = typeof c === 'string' ? c : c?.data ?? ''
-        if (typeof data !== 'string') return null
-        parts[i] = data
-      }
-      if (isBinaryContentType(contentTypeOfRaw(res.headers))) {
-        // Each chunk's data is base64 of raw bytes: decode, join and re-encode
-        // so no base64 group crosses a chunk boundary.
-        let total = 0
-        const decoded = parts.map((p) => { const b = W.atob(p); total += b.length; return b })
-        const out = new Uint8Array(total)
-        let off = 0
-        for (const b of decoded) for (let i = 0; i < b.length; i++) out[off++] = b.charCodeAt(i)
-        return { base64: bytesToBase64(out) }
-      }
-      return { base64: bytesToBase64(utf8Encode(parts.join(''))) }
+  async function nativeSaveExport(route, query, defaultName, title) {
+    try {
+      const out = await nativeCall('saveExport', { route, query, defaultName, title }, 385000)
+      if (!out?.ok && !out?.canceled) throw new Error('Export failed')
+      return out
+    } catch (e) {
+      if (e.code === -32601 || e.data?.unavailable) return null
+      throw e
     }
-    if (typeof res.body === 'string') return { base64: bytesToBase64(utf8Encode(res.body)) }
-    return null
   }
-  // The gateway's usage CSV as text (GET /api/usage/requests.csv), for the
-  // native save path: text responses stay plain strings (no base64 round trip).
-  async function nativeReadCsv(query) {
-    const res = await rpc('http.request', { method: 'GET', path: '/api/usage/requests.csv', query }, { timeout: HTTP_TIMEOUT })
-    if (!res || typeof res !== 'object') return null
-    if (res.chunked) {
-      const chunks = Number(res.chunks) || 0
-      const parts = new Array(chunks)
-      for (let i = 0; i < chunks; i++) {
-        const c = await rpc('http.chunk', { transfer: res.transfer, seq: i }, { timeout: HTTP_TIMEOUT })
-        const data = typeof c === 'string' ? c : c?.data ?? ''
-        if (typeof data !== 'string') return null
-        parts[i] = data
-      }
-      return parts.join('')
-    }
-    return typeof res.body === 'string' ? res.body : null
-  }
-  function isBinaryContentType(ct) {
-    ct = String(ct || '').toLowerCase()
-    return !!ct && !/^text\/|json|\+xml|javascript|image\/svg\+xml|xml/.test(ct)
-  }
-  function contentTypeOfRaw(headers) {
-    if (!headers || typeof headers !== 'object') return ''
-    for (const k of Object.keys(headers)) if (k.toLowerCase() === 'content-type') return String(headers[k] || '')
-    return ''
-  }
-  function bytesToBase64(bytes) {
-    let bin = ''
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-    return W.btoa(bin)
-  }
-  function utf8Encode(text) { return new W.TextEncoder().encode(String(text == null ? '' : text)) }
 
   W.open = function (url) {
     openExternal(url, 'open').catch(() => {})
@@ -673,9 +632,9 @@
     uiStateSet: (key, value) => bridgeSend('uiState.set', { key, value }),
     exportInfo: protocol => rpc('kettu.exportInfo', { protocol: protocol || 'anthropic' }, { timeout: 15000 }),
     loopbackKey: () => bridgeSend('loopbackKey', {}, 5000),
-    migration: () => bridgeSend('migration', {}, 5000),
+    migration: (force = false) => bridgeSend('migration', { force: force === true }, 45000),
     nativeCall, nativeFolder, nativeSavePath, nativeOpenFile, nativeSaveFile, nativeReadFile, nativeReveal, nativeLan, nativeCapabilities, notify,
-    nativeFileBase64, nativeReadCsv, bytesToBase64, utf8Encode,
+    nativeSaveExport,
     storage, isWhitelisted, emitEvent: handleHostEvent,
     stats: () => ({ sent: sent.map(s => s.at), sentTotal, queued: queue.length, dropped: droppedTotal }),
     __onHostMessage: onHostMessage, RATE_MAX_PER_WINDOW, CHUNK_LIMIT,

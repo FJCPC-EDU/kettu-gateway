@@ -181,7 +181,8 @@ async function run() {
       grid:document.querySelector('.tiles .grid:last-child .tile')?.style.gridArea,
     })`))
     const scroll = await js(`(async()=>{
-      const el=document.querySelector('#view-providers'), max=el.scrollHeight-el.clientHeight, frames=[]
+      const el=document.querySelector('#addSheet[role=dialog]') || document.querySelector('#view-providers')
+      const max=el.scrollHeight-el.clientHeight, frames=[]
       for(let i=1;i<=24;i++) {
         const t=performance.now(); el.scrollTop=max*i/24
         await new Promise(requestAnimationFrame); frames.push(+(performance.now()-t).toFixed(1))

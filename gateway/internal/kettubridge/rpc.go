@@ -90,55 +90,101 @@ func (b *Bridge) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 64*1024)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 32)
+	pending := make(chan struct{}, 64) // match the page limit, leaving cancel frames unblocked
 
+	// Read separately: a pipe can stay open after the parent is cancelled.
+	type frame struct {
+		line []byte
+		err  error
+	}
+	frames := make(chan frame)
+	go func() {
+		for {
+			line, err := readFrame(reader)
+			select {
+			case frames <- frame{line, err}:
+			case <-runCtx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	var readErr error
+loop:
 	for {
-		line, err := readFrame(reader)
-		if len(line) > 0 {
-			line = bytes.TrimSpace(line)
-			if len(line) > 0 {
-				if len(line) > maxFrameBytes {
-					_ = b.writeJSON(errorResponse(nil, rpcError(CodeParseError, fmt.Sprintf("request line exceeds %d bytes", maxFrameBytes), nil)))
+		select {
+		case <-ctx.Done():
+			if closer, ok := in.(io.Closer); ok {
+				go closer.Close()
+			}
+			break loop
+		case f := <-frames:
+			line := bytes.TrimSpace(f.line)
+			if len(line) > maxFrameBytes {
+				_ = b.writeJSON(errorResponse(nil, rpcError(CodeParseError, fmt.Sprintf("request line exceeds %d bytes", maxFrameBytes), nil)))
+			} else if len(line) > 0 {
+				var req rpcRequest
+				if err := json.Unmarshal(line, &req); err != nil {
+					_ = b.writeJSON(errorResponse(nil, rpcError(CodeParseError, "parse error: "+err.Error(), nil)))
+				} else if req.Method == "cancel" {
+					if resp := b.handleRequest(runCtx, req); resp != nil {
+						_ = b.writeJSON(resp)
+					}
 				} else {
-					// Parse and dispatch. Notifications without an id still run.
-					sem <- struct{}{}
-					wg.Add(1)
-					go func(raw []byte) {
-						defer wg.Done()
-						defer func() { <-sem }()
-						resp := b.handleLine(runCtx, raw)
-						if resp != nil {
-							_ = b.writeJSON(resp)
+					// Register before the next frame, so an immediate cancel cannot race dispatch.
+					reqCtx, release := b.trackRequest(runCtx, string(bytes.TrimSpace(req.ID)))
+					select {
+					case pending <- struct{}{}:
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer release()
+							defer func() { <-pending }()
+							select {
+							case sem <- struct{}{}:
+								defer func() { <-sem }()
+							case <-reqCtx.Done():
+								return
+							}
+							if resp := b.handleRequest(reqCtx, req); resp != nil && runCtx.Err() == nil {
+								_ = b.writeJSON(resp)
+							}
+						}()
+					default:
+						release()
+						if len(req.ID) > 0 {
+							_ = b.writeJSON(errorResponse(req.ID, rpcError(CodeConflict, "too many pending requests", nil)))
 						}
-					}(line)
+					}
 				}
 			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
+			if f.err != nil {
+				if !errors.Is(f.err, io.EOF) && ctx.Err() == nil {
+					readErr = f.err
+					cancel()
+				}
+				break loop
 			}
-			if ctx.Err() != nil {
-				break
-			}
-			return err
 		}
 	}
-
-	// Let in-flight requests wind down; they observe runCtx and end promptly.
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
+		return readErr
+	case <-ctx.Done():
 	case <-time.After(5 * time.Second):
-		cancel()
-		<-done
 	}
-	return nil
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+	return readErr
 }
 
-// readFrame reads one line, returning it without the trailing newline. A line
-// longer than maxFrameBytes is still consumed (so the stream stays in sync)
-// but returned truncated with a non-EOF error flag; callers report it.
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	var buf []byte
 	for {
@@ -172,6 +218,12 @@ func (b *Bridge) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	if err := json.Unmarshal(line, &req); err != nil {
 		return errorResponse(nil, rpcError(CodeParseError, "parse error: "+err.Error(), nil))
 	}
+	reqCtx, release := b.trackRequest(ctx, string(bytes.TrimSpace(req.ID)))
+	defer release()
+	return b.handleRequest(reqCtx, req)
+}
+
+func (b *Bridge) handleRequest(ctx context.Context, req rpcRequest) *rpcResponse {
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		return errorResponse(req.ID, rpcError(CodeInvalidRequest, "invalid JSON-RPC 2.0 request", nil))
 	}
@@ -184,9 +236,7 @@ func (b *Bridge) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	// Bound the request to its own cancel frame: a "cancel" notification
 	// naming this request's id cancels it (long-running pickers answer
 	// canceled at once).
-	reqCtx, release := b.trackRequest(ctx, string(bytes.TrimSpace(req.ID)))
-	result, rpcErr := b.dispatch(reqCtx, req.Method, params)
-	release()
+	result, rpcErr := b.dispatch(ctx, req.Method, params)
 	if isNotification {
 		return nil
 	}
@@ -241,6 +291,8 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 		res, err = b.handleSaveDialog(ctx, params)
 	case "bridge.openDialog":
 		res, err = b.handleOpenDialog(ctx, params)
+	case "bridge.saveExport":
+		res, err = b.handleSaveExport(ctx, params)
 	case "bridge.saveFile":
 		res, err = b.handleSaveFile(params)
 	case "bridge.readFile":
