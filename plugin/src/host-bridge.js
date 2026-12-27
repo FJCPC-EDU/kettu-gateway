@@ -70,7 +70,13 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     function checkActive() {
       if (opts.call && opts.call.cancelled) throw utils.makeRpcError(-32000, 'Request cancelled')
     }
-    return exportInfo(protocol, opts.call).then(function (info) {
+    return exportInfo(protocol, opts.call).catch(function (err) {
+      // Queue saturation also uses -32001; only the export guard marks a listener outage.
+      if (silent && opts.call && err && err.code === -32001 && err.data && err.data.listenerDown === true) {
+        opts.call.listenerDown = true
+      }
+      throw err
+    }).then(function (info) {
       checkActive()
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
@@ -250,30 +256,25 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function autoSyncIfEnabled(locale) {
+  function autoSyncIfEnabled(locale, call) {
     return kettuApi
       .call('settings.get', 'autoSyncProvider')
       .then(function (enabled) {
-        if (enabled === false) return null
+        if (enabled === false || call.cancelled) return false
         var protocols = Object.keys(lastSyncedProtocols)
         if (protocols.length === 0) protocols = ['anthropic']
         var chain = Promise.resolve()
         for (var i = 0; i < protocols.length; i++) {
           ;(function (proto) {
             chain = chain.then(function () {
-              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale }).catch(
-                function () {
-                  return null
-                },
-              )
+              if (call.cancelled || call.listenerDown) return
+              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale, call: call }).catch(function () {})
             })
           })(protocols[i])
         }
-        return chain
+        return chain.then(function () { return !!call.listenerDown })
       })
-      .catch(function () {
-        return null
-      })
+      .catch(function () { return false })
   }
 
   function openExternal(params, locale) {

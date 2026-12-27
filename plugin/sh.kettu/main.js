@@ -1507,7 +1507,13 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     function checkActive() {
       if (opts.call && opts.call.cancelled) throw utils.makeRpcError(-32000, 'Request cancelled')
     }
-    return exportInfo(protocol, opts.call).then(function (info) {
+    return exportInfo(protocol, opts.call).catch(function (err) {
+      // Queue saturation also uses -32001; only the export guard marks a listener outage.
+      if (silent && opts.call && err && err.code === -32001 && err.data && err.data.listenerDown === true) {
+        opts.call.listenerDown = true
+      }
+      throw err
+    }).then(function (info) {
       checkActive()
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
@@ -1687,30 +1693,25 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function autoSyncIfEnabled(locale) {
+  function autoSyncIfEnabled(locale, call) {
     return kettuApi
       .call('settings.get', 'autoSyncProvider')
       .then(function (enabled) {
-        if (enabled === false) return null
+        if (enabled === false || call.cancelled) return false
         var protocols = Object.keys(lastSyncedProtocols)
         if (protocols.length === 0) protocols = ['anthropic']
         var chain = Promise.resolve()
         for (var i = 0; i < protocols.length; i++) {
           ;(function (proto) {
             chain = chain.then(function () {
-              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale }).catch(
-                function () {
-                  return null
-                },
-              )
+              if (call.cancelled || call.listenerDown) return
+              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale, call: call }).catch(function () {})
             })
           })(protocols[i])
         }
-        return chain
+        return chain.then(function () { return !!call.listenerDown })
       })
-      .catch(function () {
-        return null
-      })
+      .catch(function () { return false })
   }
 
   function openExternal(params, locale) {
@@ -1962,11 +1963,20 @@ function init(kettuApi) {
   var currentLocale = 'en'
   // Panels share this badge. An earlier read must not roll back a later reply or event.
   var statusSeq = 0, appliedStatus = 0
-  var statusRetry = null, syncOnRecovery = false
-  function nextStatus() {
+  var statusRetry = null, syncOnRecovery = false, activeSync = null, recoverySyncState = null
+  function clearStatusRetry() {
     if (statusRetry !== null) clearTimeout(statusRetry)
     statusRetry = null
-    return ++statusSeq
+  }
+
+  // The host outlives panels. Do not discard a pending check merely because
+  // another read started: that panel can disappear before its reply.
+  function scheduleStatusRetry() {
+    if (statusRetry !== null) return
+    statusRetry = setTimeout(function () {
+      statusRetry = null
+      if (rpcClient.isRunning()) refreshGatewayStatus(true)
+    }, 600)
   }
   var latestState = {
     running: false,
@@ -2040,16 +2050,19 @@ function init(kettuApi) {
     onEvent: function (method, params) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
-          appliedStatus = nextStatus()
+          clearStatusRetry()
+          // The watcher may report the same recovery after a status read did.
+          var alreadySyncingRecovery = recoverySyncState && !syncOnRecovery &&
+            stateFingerprint(recoverySyncState) === stateFingerprint(params)
+          recoverySyncState = null
+          appliedStatus = ++statusSeq
           latestState = params
           rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
           updateSidebarBadge(params.running ? null : true)
           refreshDeclarativeViews()
-          if (hostBridge && params.running) {
-            syncOnRecovery = false
-            hostBridge.autoSyncIfEnabled(currentLocale)
-          }
+          if (!params.running) cancelAutoSync()
+          else if (hostBridge && !alreadySyncingRecovery) autoSync(false)
         }
       }
       var uiEvent = EVENT_MAP[method]
@@ -2058,7 +2071,9 @@ function init(kettuApi) {
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
-      appliedStatus = nextStatus()
+      clearStatusRetry()
+      appliedStatus = ++statusSeq
+      cancelAutoSync()
       syncOnRecovery = false
       latestState = {
         running: false,
@@ -2082,30 +2097,60 @@ function init(kettuApi) {
   var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
+  function stateFingerprint(state) {
+    return JSON.stringify(state, function (key, value) { return key === 'uptimeSec' ? undefined : value })
+  }
+
+  function cancelAutoSync() {
+    recoverySyncState = null
+    if (!activeSync) return
+    activeSync.cancelled = true
+    if (activeSync.cancel) activeSync.cancel()
+    activeSync = null
+  }
+
+  function autoSync(recovery) {
+    cancelAutoSync()
+    syncOnRecovery = !latestState.running
+    if (syncOnRecovery) return
+    if (recovery) recoverySyncState = latestState
+    var call = activeSync = {}
+    hostBridge.autoSyncIfEnabled(currentLocale, call).then(function (listenerDown) {
+      if (activeSync !== call) return
+      activeSync = null
+      if (!listenerDown) return
+      syncOnRecovery = true
+      // A second outage keeps the intent for the next real status change,
+      // but must never start a status/export polling loop.
+      if (!recovery) scheduleStatusRetry()
+    })
+  }
+
   function readGatewayStatus(params, call, recheck) {
-    var seq = nextStatus()
+    var seq = ++statusSeq
     return rpcClient.call('gateway.status', params || {}, call).then(function (st) {
-      if (seq < appliedStatus || (recheck && seq !== statusSeq) || (call && call.cancelled)) return latestState
+      // An unanswered read cannot replace a snapshot; its panel may close.
+      if (seq < appliedStatus || (call && call.cancelled)) return latestState
       if (st && typeof st.running === 'boolean') {
+        var recovered = appliedStatus > 0 && !latestState.running && st.running
         appliedStatus = seq
         latestState = st
         updateStatusBar()
         updateSidebarBadge(st.running ? null : true)
-        // A same-address restart can fit between two 500 ms samples. The
-        // custom page owns its own retry; host reads share just one timer.
-        if (!st.running && !call && !recheck && seq === statusSeq) {
-          statusRetry = setTimeout(function () {
-            statusRetry = null
-            if (seq === statusSeq && rpcClient.isRunning()) refreshGatewayStatus(true)
-          }, 600)
-        }
-        if (st.running && recheck) refreshDeclarativeViews()
-        if (st.running && syncOnRecovery) {
-          syncOnRecovery = false
-          hostBridge.autoSyncIfEnabled(currentLocale)
+        if (!st.running) {
+          if (activeSync) syncOnRecovery = true
+          cancelAutoSync()
+          if (!recheck) scheduleStatusRetry()
+        } else {
+          clearStatusRetry()
+          if (recovered) {
+            refreshDeclarativeViews()
+            eventQueue.enqueue('state', st)
+          }
+          if (syncOnRecovery) autoSync(true)
         }
       }
-      return latestState
+      return call && statusRetry !== null ? utils.copyOwn({ hostRecheck: true }, latestState) : latestState
     })
   }
 
@@ -2220,13 +2265,13 @@ function init(kettuApi) {
         },
       })
     } else if (payload.key === 'autoSyncProvider' && payload.value === false) {
+      cancelAutoSync()
       syncOnRecovery = false
       return
     } else if (payload.key !== 'gatewayOrigin' && payload.key !== 'autoSyncProvider') return
     if (!rpcClient.isRunning()) return
     // Keep only the intent, never a setting value. Recovery reads the latest settings.
-    syncOnRecovery = !latestState.running
-    if (!syncOnRecovery) hostBridge.autoSyncIfEnabled(currentLocale)
+    if (!syncOnRecovery || statusRetry === null) autoSync(false)
   })
 
   kettuApi.on('background.wake', function () {

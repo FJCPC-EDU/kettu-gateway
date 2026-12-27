@@ -156,7 +156,7 @@ func (b *Bridge) handleExportInfo(raw json.RawMessage) (ExportInfo, error) {
 	}
 	running, port, lan, host := b.endpoint()
 	if b.listenerAddr != nil && !running {
-		return ExportInfo{}, rpcError(CodeConflict, "Gateway is not listening", nil)
+		return ExportInfo{}, rpcError(CodeConflict, "Gateway is not listening", map[string]bool{"listenerDown": true})
 	}
 	key, err := b.loopbackKey()
 	if err != nil {

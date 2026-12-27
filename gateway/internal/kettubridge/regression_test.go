@@ -81,6 +81,8 @@ func TestSharedWriteTransactions(t *testing.T) {
 		{"/api/settings/port", "/api/groups/import"},
 		{"/api/settings/port", "/api/groups/restore"},
 		{"/api/settings/port", "/api/importapps"},
+		{"/api/provider/test", "/api/groups/pin"},
+		{"/api/provider/detect", "/api/groups/pin"},
 		{"/api/plugins/add", "/api/groups/pin"},
 		{"/api/plugins/remove", "/api/groups/pin"},
 		{"/api/plugins/batch-remove", "/api/groups/pin"},
@@ -110,7 +112,7 @@ func TestSharedWriteTransactions(t *testing.T) {
 				}
 			}))
 			call := func(method, path string) {
-				_, err := b.serveHTTP(t.Context(), httpRequestParams{Method: method, Path: path})
+				_, err := b.serveHTTP(t.Context(), httpRequestParams{Method: method, Path: path, Body: json.RawMessage(`{"id":"saved"}`)})
 				if err != nil {
 					t.Error(err)
 				}
@@ -131,7 +133,8 @@ func TestSharedWriteTransactions(t *testing.T) {
 				call("POST", "/api/davsync/preview")
 				call("POST", "/api/groups/like")
 				call("POST", "/api/groups/draft")
-				call("POST", "/api/provider/test")
+				call("POST", "/api/provider/teststop")
+				call("POST", "/api/provider/list")
 				close(fast)
 			})
 			select {
@@ -340,8 +343,10 @@ func TestForeignListenerCannotBeRegistered(t *testing.T) {
 	if b.snapshotState().Running {
 		t.Fatal("other process counted as our gateway")
 	}
-	if _, err := b.handleExportInfo(nil); err == nil {
+	if _, err := rpcCall(t, b, "bridge.exportInfo", nil); err == nil || err.Code != CodeConflict {
 		t.Fatal("sync accepted while stopped")
+	} else if data, ok := err.Data.(map[string]bool); !ok || !data["listenerDown"] {
+		t.Fatal("missing listener-specific conflict marker")
 	}
 	own = "127.0.0.1:19555"
 	state := b.snapshotState()

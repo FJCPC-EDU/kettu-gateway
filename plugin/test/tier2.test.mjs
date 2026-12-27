@@ -1196,7 +1196,7 @@ test('settings changes during the stopped window coalesce and a newer status inv
   assert.equal(reads().length, n, 'no restart after exit')
 })
 
-test('a newer page request supersedes a host retry before either answers, without a second host timer', async () => {
+test('a newer page snapshot supersedes a late retry and gets one host-owned follow-up if stopped', async () => {
   let state = makeGatewayState()
   const harness = await load({ nativeSend: createFakeGateway({ 'gateway.status': () => state }) })
   state = makeGatewayState({ running: false })
@@ -1207,12 +1207,114 @@ test('a newer page request supersedes a host retry before either answers, withou
   await pageCall(harness, { method: 'gateway.status', reqId: 'panel-read' })
   const page = harness.native.sent.at(-1)
   assert.notEqual(retry.id, page.id)
+  await harness.native.say({ jsonrpc: '2.0', id: page.id, result: makeGatewayState({ running: false }) })
+  await flushMicrotasks()
   await harness.native.say({ jsonrpc: '2.0', id: retry.id, result: makeGatewayState() })
   await flushMicrotasks()
   assert.equal(harness.badges.get('gateway-home'), true, 'the late retry cannot clear the badge')
-  await harness.native.say({ jsonrpc: '2.0', id: page.id, result: makeGatewayState({ running: false }) })
+  const sent = harness.native.sent.length
+  state = makeGatewayState({ running: false })
   await harness.advance(5000)
-  assert.equal(harness.native.sent.at(-1).id, page.id, 'the page already owns its follow-up')
+  assert.equal(harness.native.sent.length, sent + 1, 'one follow-up even if that panel disappears')
+  assert.equal(harness.native.sent.at(-1).method, 'gateway.status')
+  assert.equal(harness.badges.get('gateway-home'), true)
+})
+
+test('a disappearing panel cannot strand a host recheck, and recovery sources coalesce', async () => {
+  for (const via of ['panel-only', 'wake-and-panel', 'fresh-read', 'event', 'closed-during-recheck']) {
+    let state = makeGatewayState()
+    const harness = await load({
+      settings: { gatewayOrigin: state.baseUrl, autoSyncProvider: true }, secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+      nativeSend: createFakeGateway({ 'gateway.status': () => state }),
+    })
+    const count = method => harness.native.sent.filter(m => m.method === method).length
+    state = makeGatewayState({ running: false })
+    if (via !== 'panel-only') await harness.emit('background.wake', {})
+    const panel = await pageCall(harness, { method: 'gateway.status', frame: 'leaving' })
+    assert.equal(panel.message.result.hostRecheck, true)
+    assert.equal(panel.message.result.running, false)
+    await harness.emit('settings.changed', { key: 'gatewayOrigin' })
+    const reads = count('gateway.status')
+    await harness.advance(300)
+    state = makeGatewayState()
+    if (via === 'fresh-read') await pageCall(harness, { method: 'gateway.status', frame: 'other' })
+    if (via === 'event') await sendNativeEvent(harness, 'event.state', state)
+    if (via === 'closed-during-recheck') {
+      const recovered = state
+      state = { __noReply: true }
+      await harness.advance(300)
+      const retry = harness.native.sent.at(-1)
+      assert.equal(retry.method, 'gateway.status')
+      await pageCall(harness, { method: 'gateway.status', frame: 'closing', reqId: 'closing-status' })
+      await harness.emit('ui.message', { frame: 'closing', message: { type: 'cancel', reqId: 'closing-status' } })
+      await harness.native.say({ jsonrpc: '2.0', id: retry.id, result: recovered })
+    }
+    // No more traffic from the leaving panel, even after the watcher interval.
+    await harness.advance(5000)
+    assert.equal(count('gateway.status'), reads + (via === 'event' ? 0 : via === 'closed-during-recheck' ? 2 : 1), via)
+    assert.equal(harness.badges.has('gateway-home'), false, via)
+    assert.equal(count('bridge.exportInfo'), 1, via)
+    assert.ok(harness.providers.has('kettu-gateway-anthropic'))
+    assert.equal(postedEvents(harness).filter(p => p.message.event === 'state' && p.message.data.running).length, 1)
+    if (via === 'fresh-read') {
+      await sendNativeEvent(harness, 'event.state', makeGatewayState({ uptimeSec: state.uptimeSec + 1 }))
+      assert.equal(count('bridge.exportInfo'), 1, 'a matching event must not repeat the recovery sync')
+      await sendNativeEvent(harness, 'event.state', makeGatewayState({ modelCount: state.modelCount + 1 }))
+      assert.equal(count('bridge.exportInfo'), 2, 'a changed snapshot still triggers sync')
+    }
+  }
+})
+
+test('settings sync recognizes only listener outages, retries once and uses the latest settings without a panel', async () => {
+  for (const mode of ['recover', 'busy', 'still-down', 'repeat', 'disable', 'exit', 'late-disable', 'late-exit']) {
+    let attempts = 0, running = true
+    const harness = await load({
+      settings: { gatewayOrigin: 'http://127.0.0.1:1', autoSyncProvider: true },
+      nativeSend: createFakeGateway({
+        'gateway.status': () => makeGatewayState({ running }),
+        'bridge.exportInfo': () => {
+          attempts++
+          if (mode === 'busy') return { __error: { code: -32001, message: 'busy', data: { migrationReport: true } } }
+          if (attempts === 1 || mode === 'repeat') return { __error: { code: -32001, message: 'offline', data: { listenerDown: true } } }
+          return mode.startsWith('late-') ? { __noReply: true } : makeExportInfo()
+        },
+      }),
+    })
+    const reads = () => harness.native.sent.filter(m => m.method === 'gateway.status').length
+    const before = reads()
+    await harness.emit('settings.changed', { key: 'gatewayOrigin' })
+    await flushMicrotasks()
+    assert.equal(attempts, 1)
+    assert.equal(harness.providers.size, 0)
+    harness.setSetting('gatewayOrigin', makeGatewayState().baseUrl)
+    harness.setSecret('loopbackKey', TEST_LOOPBACK_KEY)
+    if (mode === 'still-down') running = false
+    if (mode.startsWith('late-')) await harness.advance(1000)
+    const held = harness.native.sent.at(-1)
+    if (mode.endsWith('disable')) {
+      harness.setSetting('autoSyncProvider', false)
+      await harness.emit('settings.changed', { key: 'autoSyncProvider', value: false })
+    }
+    if (mode.endsWith('exit')) await harness.native.exit({ outcome: 'ended' })
+    if (mode.startsWith('late-')) {
+      assert.equal(held.method, 'bridge.exportInfo')
+      assert.equal(attempts, 2)
+      // The host may still deliver a frame queued before the process exited.
+      await harness.emit('native.message', { message: { jsonrpc: '2.0', id: held.id, result: makeExportInfo() } })
+    }
+    await harness.advance(60000)
+    const retried = mode === 'recover' || mode === 'repeat' || mode.startsWith('late-')
+    assert.equal(attempts, retried ? 2 : 1, mode)
+    assert.equal(reads() - before, ['busy', 'exit'].includes(mode) ? 0 : 1, mode)
+    assert.equal(harness.providers.size, mode === 'recover' ? 1 : 0, mode)
+    if (mode === 'still-down') {
+      running = true
+      await harness.emit('background.wake', {})
+      await flushMicrotasks()
+      assert.equal(attempts, 2)
+      assert.equal(harness.providers.size, 1)
+    }
+  }
 })
 
 test('older status replies cannot overwrite another panel or a newer native event', async () => {

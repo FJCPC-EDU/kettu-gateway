@@ -168,19 +168,37 @@ test('http.request envelope, same-origin URLs and external URL refusal', async (
   assert.equal(requests.length, 2)
 })
 
-test('rate limiter caps at <=50 messages/s with no drops or reordering', async () => {
+test('rate limiter caps at <=50 messages/s with no drops or reordering', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const arrivals = []
   const seen = []
   const host = fakeHost((msg, h) => {
-    arrivals.push({ at: Date.now(), method: msg.method, type: msg.type, reqId: msg.reqId })
     seen.push(msg.reqId)
     h.reply(msg, { values: {} })
   })
+  // Measure the host boundary, not the reply microtask, which can run much later.
+  const post = host.postMessage
+  host.postMessage = msg => {
+    arrivals.push({ at: Date.now(), method: msg.method, type: msg.type, reqId: msg.reqId })
+    post(msg)
+  }
   const env = makeEnv({ host })
   const b = env.bridge
   assert.ok(b.RATE_MAX_PER_WINDOW <= 50, 'window cap must sit at or below Kettu 50/s')
   const total = 112
-  const out = await Promise.all(Array.from({ length: total }, (_, i) => b.bridge('uiState.get', { i })))
+  const send = i => b.bridge('uiState.get', { i })
+  const requests = Array.from({ length: 12 }, (_, i) => send(i))
+  // A busy turn can spread out the sends without running the fake host's
+  // microtasks. Those replies must not be counted as arrivals at the boundary.
+  t.mock.timers.tick(25)
+  for (let i = requests.length; i < total; i++) requests.push(send(i))
+  await Promise.resolve()
+  t.mock.timers.tick(979)
+  await Promise.resolve()
+  t.mock.timers.tick(25)
+  await Promise.resolve()
+  t.mock.timers.tick(1004)
+  const out = await Promise.all(requests)
   assert.equal(out.length, total)
   assert.equal(host.received.length, total)
   assert.equal(b.stats().dropped, 0)
@@ -194,6 +212,7 @@ test('rate limiter caps at <=50 messages/s with no drops or reordering', async (
     assert.equal(typeof msg.params.i, 'number')
   }
   assert.equal(new Set(seen).size, total)
+  assert.deepEqual(host.received.map(msg => msg.params.i), Array.from({ length: total }, (_, i) => i))
   // Sliding 1s window: at most 50 arrivals, whatever the scheduler did.
   let maxInWindow = 0
   for (let i = 0; i < arrivals.length; i++) {
@@ -775,12 +794,26 @@ test('stopped listener gets one visible recheck; events and teardown invalidate 
     return {
       seen,
       reads: () => host.received.filter(m => m.method === 'gateway.status'),
-      reply: async (i, running) => { host.reply(host.received[i], { running }); await Promise.resolve() },
+      reply: async (i, running, hostRecheck = false) => { host.reply(host.received[i], { running, hostRecheck }); await Promise.resolve() },
       event: running => env.bridge.emitEvent('state', { running }),
       hidden(value) { env.document.hidden = value; env.dispatchDoc('visibilitychange') },
       destroy: () => events.dispatchEvent(new Event('pagehide')),
     }
   }
+  // A host-owned recovery survives suspension and needs no second page timer.
+  const suspended = panel(), removed = panel(), visible = panel()
+  for (const p of [suspended, removed, visible]) await p.reply(0, false, true)
+  t.mock.timers.tick(300)
+  suspended.hidden(true)
+  removed.destroy()
+  t.mock.timers.tick(500)
+  suspended.event(true)
+  assert.deepEqual(suspended.seen, [false])
+  suspended.hidden(false)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(suspended.seen, [false, true])
+  for (const p of [suspended, removed, visible]) assert.equal(p.reads().length, 1)
+
   const slow = panel(), hidden = panel(), closed = panel(), live = panel()
   await live.reply(0, true)
   for (const p of [slow, hidden, closed]) await p.reply(0, false)

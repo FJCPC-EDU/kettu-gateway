@@ -175,7 +175,8 @@
         const state = await rpc('gateway.status', {}, { signal })
         if (signal.aborted) return
         apply(state)
-        if (!retry && state?.running === false) {
+        // New hosts broadcast recovery even when this panel is suspended.
+        if (!retry && state?.running === false && !state.hostRecheck) {
           retry = timers.setTimeout(read, 600)
           return
         }

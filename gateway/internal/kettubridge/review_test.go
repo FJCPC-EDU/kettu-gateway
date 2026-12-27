@@ -65,11 +65,11 @@ func TestWriteStoreOwnership(t *testing.T) {
 	} {
 		for _, path := range tc.paths {
 			req := httptest.NewRequest(http.MethodPost, "/api/"+path+"?test=1", nil)
-			if p, s := writeStores(req); p != tc.providers || s != tc.settings {
+			if p, s := writeStores(req, nil); p != tc.providers || s != tc.settings {
 				t.Errorf("POST %s: providers=%t settings=%t", path, p, s)
 			}
 			req.Method = http.MethodGet
-			if p, s := writeStores(req); p || s {
+			if p, s := writeStores(req, nil); p || s {
 				t.Errorf("GET %s took a write lock", path)
 			}
 		}
@@ -88,7 +88,7 @@ func TestLegacyLANReadsTakeSettingsLockOnlyForMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, path := range []string{"/api/settings", "/api/caller-keys"} {
-			if p, s := writeStores(httptest.NewRequest(http.MethodGet, path, nil)); p || s != tc.write {
+			if p, s := writeStores(httptest.NewRequest(http.MethodGet, path, nil), nil); p || s != tc.write {
 				t.Errorf("GET %s: providers=%t settings=%t", path, p, s)
 			}
 		}
