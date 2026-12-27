@@ -699,6 +699,49 @@ test('a background console waits for visibility then boots the saved groups view
   } finally { other.window.close() }
 })
 
+test('migration warns once after startup, only when visible, without exposing failure details', async () => {
+  assert.equal(d.querySelector('.kg-native-toast'), null, 'ordinary startup is quiet')
+  for (const conflict of [true, false]) {
+    const host = offlineHost(fixture())
+    const post = host.postMessage
+    const requests = []
+    const failure = 'synthetic-private-diagnostic'
+    host.locale = conflict ? 'en-US' : 'zh-CN'
+    host.postMessage = msg => {
+      if (msg.method !== 'migration') return post(msg)
+      requests.push(msg)
+      if (!conflict) host.listeners.message({ type: 'bridge.result', reqId: msg.reqId, ok: true,
+        result: { report: { ok: false, errors: [failure] } } })
+    }
+    const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+      beforeParse(win) { installPolyfills(win); win.kettu = host } })
+    try {
+      const doc = dom.window.document
+      const notices = () => doc.querySelectorAll('.kg-native-toast.err[role="status"]')
+      await waitFor(() => doc.querySelector('.row.provider'), 'providers render without waiting for migration')
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].params.force, false)
+      if (conflict) {
+        Object.defineProperty(doc, 'hidden', { configurable: true, value: true })
+        doc.dispatchEvent(new dom.window.Event('visibilitychange'))
+        host.listeners.message({ type: 'bridge.result', reqId: requests[0].reqId, ok: false,
+          error: { code: -32001, message: failure } })
+        await wait(30)
+        assert.equal(notices().length, 0)
+        Object.defineProperty(doc, 'hidden', { configurable: true, value: false })
+        doc.dispatchEvent(new dom.window.Event('visibilitychange'))
+      }
+      host.listeners.message({ event: 'migration.done', data: { ok: false, errors: [failure] } })
+      await waitFor(() => notices().length, 'migration warning')
+      assert.equal(notices().length, 1)
+      assert.match(notices()[0].textContent, conflict ? /Legacy import incomplete/ : /旧配置导入未完成/)
+      assert.match(notices()[0].textContent, /migration-report\.json/)
+      assert.ok(!doc.body.textContent.includes(failure))
+      assert.equal(requests.length, 1, 'never retry automatically')
+    } finally { dom.window.close() }
+  }
+})
+
 test('production view without Kettu reports an error and never boots a fake gateway', async () => {
   const bare = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
     beforeParse(win) { installPolyfills(win); delete win.kettu } })

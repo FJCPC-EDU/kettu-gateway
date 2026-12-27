@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 const (
@@ -329,13 +330,21 @@ func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.W
 
 // The GUI stores groups and providers together. Some model preferences and
 // cross-store operations also rewrite settings. Do not serialize probes or drafts.
-func writeStores(req *http.Request) (providers, settings bool) {
+func writeStores(req *http.Request) (providers, prefs bool) {
+	path := req.URL.Path
+	// These two reads can migrate a legacy LAN key and rewrite settings.
+	if req.Method == http.MethodGet && (path == "/api/settings" || path == "/api/caller-keys") {
+		s := settings.Shared()
+		return false, s.LANKey != "" && s.LANKeyID == ""
+	}
 	if req.Method != http.MethodPost {
 		return false, false
 	}
-	path := req.URL.Path
 	switch path {
-	case "/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
+	// Remote update and library operations do not edit either local store.
+	// Keep provider/models locked: Refetch may drop stale local picks.
+	case "/api/provider/pushlook", "/api/provider/pushupdate", "/api/provider/libraryback", "/api/provider/key",
+		"/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
 		"/api/provider/peekcert", "/api/provider/balance", "/api/proxies/test",
 		"/api/plugin-pages/read", "/api/plugin-pages/framed",
 		"/api/groups/draft", "/api/groups/replay", "/api/groups/plan", "/api/groups/patterns", "/api/groups/share":
@@ -345,10 +354,15 @@ func writeStores(req *http.Request) (providers, settings bool) {
 	case "/api/groups/community", "/api/groups/updates", "/api/groups/preview", "/api/groups/like",
 		"/api/groups/public", "/api/groups/publish", "/api/groups/unpublish", "/api/groups/passover":
 		return false, false
-	case "/api/provider/name", "/api/provider/save", "/api/provider/images", "/api/provider/efforts",
+	// Account removal also clears warm-up/reset preferences. Replacing a
+	// group can relist model picks; app import can fold their settings.
+	case "/api/login/forget", "/api/login/forget-many", "/api/provider/forget",
+		"/api/groups/restore", "/api/groups/import", "/api/importapps",
+		"/api/provider/name", "/api/provider/save", "/api/provider/images", "/api/provider/efforts",
 		"/api/provider/delete", "/api/providers/delete", "/api/groups/save", "/api/groups/delete":
 		return true, true
-	case "/api/providers/groups", "/api/providers/groups/fold", "/api/groups/defaults",
+	case "/api/provider-keys", "/api/usage/clear", "/api/plugins/builtin",
+		"/api/providers/groups", "/api/providers/groups/fold", "/api/groups/defaults",
 		"/api/privacy-model", "/api/image-reader", "/api/agents/here", "/api/usefor/hint",
 		"/api/window/quit", "/api/window/ontop", "/api/skydive/on", "/api/skydive/prefs",
 		"/api/library/servers/hub-note", "/api/library/servers/hub-tools", "/api/library/servers/hub-code", "/api/library/servers/no-track",
@@ -356,14 +370,14 @@ func writeStores(req *http.Request) (providers, settings bool) {
 		"/api/plugins/mirror", "/api/plugins/registry", "/api/usage/arrange", "/api/model-price", "/api/nav/fold",
 		"/api/agents-off", "/api/agent-fast", "/api/agents/arrange", "/api/usefor", "/api/usefor/show":
 		return false, true
-	case "/api/signin/import":
+	case "/api/signin/import", "/api/signin/claude-token", "/api/plugin-signin", "/api/usage/deleted":
 		return true, false
 	}
 	family, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/"), "/")
 	switch family {
 	case "provider", "providers", "groups", "keys", "login":
 		return true, false
-	case "settings", "plugin-pages", "proxies", "appearance", "agent-models":
+	case "settings", "caller-keys", "plugin-pages", "proxies", "appearance", "agent-models":
 		return false, true
 	}
 	return false, false

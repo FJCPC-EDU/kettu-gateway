@@ -75,6 +75,12 @@ func TestMigrationRetryOnceAndForce(t *testing.T) {
 func TestSharedWriteTransactions(t *testing.T) {
 	for _, paths := range [][2]string{
 		{"/api/settings/port", "/api/settings/cors"}, {"/api/provider/save", "/api/groups/save"},
+		{"/api/settings/port", "/api/login/forget"},
+		{"/api/settings/port", "/api/login/forget-many"},
+		{"/api/settings/port", "/api/provider/forget"},
+		{"/api/settings/port", "/api/groups/import"},
+		{"/api/settings/port", "/api/groups/restore"},
+		{"/api/settings/port", "/api/importapps"},
 		{"/api/settings/port", "/api/privacy-model"},
 		{"/api/settings/port", "/api/image-reader"},
 		{"/api/settings/archive", "/api/providers/groups"},

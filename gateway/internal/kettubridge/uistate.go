@@ -2,7 +2,6 @@ package kettubridge
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,10 +132,6 @@ func (b *Bridge) handleUIStateSet(raw json.RawMessage) (any, error) {
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeFileAtomicContext(context.Background(), path, data, mode)
-}
-
-func writeFileAtomicContext(ctx context.Context, path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -156,10 +151,6 @@ func writeFileAtomicContext(ctx context.Context, path string, data []byte, mode 
 		return cerr
 	}
 	_ = os.Chmod(tmp, mode)
-	if err := ctx.Err(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err

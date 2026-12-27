@@ -1,7 +1,7 @@
 package kettubridge
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -90,10 +90,7 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 		return nil, invalidParams("route", "unsupported export")
 	}
 	return b.saveAs(ctx, raw, func(f *os.File) (int64, error) {
-		var sink io.Writer
-		if archive {
-			sink = archiveSink{ctx, f}
-		}
+		sink := exportSink{ctx, f}
 		rec, err := b.serveHTTPTo(ctx, httpRequestParams{Method: http.MethodGet, Path: p.Route, Query: p.Query}, sink)
 		if err != nil {
 			return 0, err
@@ -103,14 +100,6 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 			return 0, invalid
 		}
 		mime := normalizeContentType(rec.header.Get("Content-Type"))
-		if !archive {
-			if mime != "text/csv" || !validCSV(rec.body.Bytes()) {
-				return 0, invalid
-			}
-			if _, err := rec.body.WriteTo(f); err != nil {
-				return 0, err
-			}
-		}
 		size, err := f.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return 0, err
@@ -118,13 +107,15 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 		if n := rec.header.Get("Content-Length"); n != "" && n != strconv.FormatInt(size, 10) {
 			return 0, invalid
 		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
 		if archive {
-			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				return 0, err
-			}
 			if mime != "application/json" || !validArchive(ctx, f) {
 				return 0, invalid
 			}
+		} else if mime != "text/csv" || !validCSV(ctx, f, size) {
+			return 0, invalid
 		}
 		return size, nil
 	})
@@ -179,31 +170,50 @@ func (target exportTarget) save(ctx context.Context, write func(*os.File) (int64
 	return map[string]any{"ok": true, "path": target.path, "bytes": size, "overwritten": target.selected != nil}, nil
 }
 
-type archiveSink struct {
+type exportSink struct {
 	ctx  context.Context
 	file *os.File
 }
 
-func (s archiveSink) Write(p []byte) (int, error) {
+func (s exportSink) Write(p []byte) (int, error) {
 	if err := s.ctx.Err(); err != nil {
 		return 0, err
 	}
 	return s.file.Write(p)
 }
 
-func validCSV(data []byte) bool {
-	if !utf8.Valid(data) {
+func validCSV(ctx context.Context, f *os.File, size int64) bool {
+	// WriteCSV always terminates each row. csv.Reader alone also accepts a
+	// truncated final field if the column count still happens to match.
+	var last [1]byte
+	if size == 0 {
 		return false
 	}
-	r := csv.NewReader(bytes.NewReader(data))
+	if _, err := f.ReadAt(last[:], size-1); err != nil || last[0] != '\n' {
+		return false
+	}
+	// Bound a single malformed (e.g. unterminated quoted) row, not the history.
+	input := &io.LimitedReader{R: bufio.NewReaderSize(f, 64<<10), N: httpMaxResponseBytes}
+	r := csv.NewReader(input)
 	r.ReuseRecord = true
 	header, err := r.Read()
 	if err != nil || !slices.Equal(header, usage.CSVHeader) {
 		return false
 	}
-	for {
-		if _, err := r.Read(); err != nil {
-			return err == io.EOF
+	for ctx.Err() == nil {
+		input.N = httpMaxResponseBytes
+		row, err := r.Read()
+		if err != nil {
+			return err == io.EOF && r.InputOffset() == size
+		}
+		if input.N == 0 {
+			return false
+		}
+		for _, field := range row {
+			if !utf8.ValidString(field) {
+				return false
+			}
 		}
 	}
+	return false
 }

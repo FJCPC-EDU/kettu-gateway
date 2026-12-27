@@ -55,8 +55,10 @@ func TestWriteStoreOwnership(t *testing.T) {
 	}{
 		{false, true, []string{"settings/port", "settings/archive", "privacy-model", "image-reader", "agents/here", "usefor/hint", "window/quit", "window/ontop", "skydive/on", "skydive/prefs", "library/servers/hub-note", "library/servers/hub-tools", "library/servers/hub-code", "library/servers/no-track"}},
 		{false, false, []string{"groups/like", "groups/preview", "plugin-pages/read", "plugin-pages/framed", "masking/preview", "masking/words/export"}},
-		{true, false, []string{"groups/import", "groups/pin", "providers/arrange"}},
-		{true, true, []string{"provider/save", "groups/save"}},
+		{false, false, []string{"provider/pushlook", "provider/pushupdate", "provider/libraryback", "provider/key"}},
+		{false, true, []string{"plugins/builtin", "usage/clear", "provider-keys", "caller-keys/add-key"}},
+		{true, false, []string{"groups/pin", "providers/arrange", "provider/models", "usage/deleted", "signin/import", "signin/claude-token", "plugin-signin"}},
+		{true, true, []string{"provider/save", "groups/save", "login/forget", "login/forget-many", "provider/forget", "importapps", "groups/import", "groups/restore"}},
 	} {
 		for _, path := range tc.paths {
 			req := httptest.NewRequest(http.MethodPost, "/api/"+path+"?test=1", nil)
@@ -71,9 +73,32 @@ func TestWriteStoreOwnership(t *testing.T) {
 	}
 }
 
+func TestLegacyLANReadsTakeSettingsLockOnlyForMigration(t *testing.T) {
+	b := newTestBridge(t, nil)
+	for _, tc := range []struct {
+		data  string
+		write bool
+	}{
+		{`{}`, false}, {`{"lanKey":"fixture"}`, true}, {`{"lanKey":"fixture","lanKeyId":"migrated"}`, false},
+	} {
+		if err := os.WriteFile(filepath.Join(b.MagpieDir(), "settings.json"), []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/api/settings", "/api/caller-keys"} {
+			if p, s := writeStores(httptest.NewRequest(http.MethodGet, path, nil)); p || s != tc.write {
+				t.Errorf("GET %s: providers=%t settings=%t", path, p, s)
+			}
+		}
+	}
+}
+
 func TestGroupLookupsDoNotBlockProviderSave(t *testing.T) {
+	paths := []string{"/api/provider/pushlook", "/api/provider/pushupdate", "/api/provider/libraryback"}
 	for _, action := range []string{"community", "updates", "preview", "like", "public", "publish", "unpublish", "passover", "plan", "replay", "patterns", "share"} {
-		t.Run(action, func(t *testing.T) {
+		paths = append(paths, "/api/groups/"+action)
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
 			entered, release, saved := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/provider/save" {
@@ -88,7 +113,7 @@ func TestGroupLookupsDoNotBlockProviderSave(t *testing.T) {
 				_, err := b.serveHTTP(t.Context(), httpRequestParams{Method: "POST", Path: path})
 				done <- err
 			}
-			go call("/api/groups/" + action)
+			go call(path)
 			<-entered
 			go call("/api/provider/save")
 			select {

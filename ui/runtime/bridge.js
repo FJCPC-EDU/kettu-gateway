@@ -318,7 +318,13 @@
       const result = await bridgeSend('uiState.get', {}, 1200)
       hydrate(result?.values || result)
     } catch { /* missing saved preferences do not prevent opening the page */ }
-    bridgeSend('migration', { force: false }, 45000).then(r => hydrate(r?.values)).catch(() => {})
+    // Keep startup independent of the import and never pass report contents to the UI.
+    const migrationFailed = bridgeSend('migration', { force: false }, 45000).then(r => {
+      const failed = r?.ok === false || r?.report?.ok === false || r?.report?.inProgress === true
+      if (!failed) hydrate(r?.values)
+      return failed
+    }, () => true)
+    return { migrationFailed }
   }
 
   // -------------------------------------------------------------- icons
@@ -581,7 +587,7 @@
       box.setAttribute('role', 'status')
       box.textContent = text
       D.body.appendChild(box)
-      W.setTimeout(() => box.remove(), 3200)
+      timers.setTimeout(() => box.remove(), 3200)
     } catch { /* ignore */ }
   }
 
