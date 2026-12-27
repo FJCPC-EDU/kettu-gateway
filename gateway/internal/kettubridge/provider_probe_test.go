@@ -4,74 +4,79 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 )
 
-func TestProviderProbeDoesNotHoldProviderTransaction(t *testing.T) {
-	for _, tc := range []struct {
-		action, body string
-	}{
-		{"test", `{"id":"saved"}`},
-		{"test", `{"id":"saved","typed":true,"test":["model"]}`},
-		{"test", `{"draft":"saved","new":true,"copyOf":"saved"}`},
-		{"test", `{"new":true}`},
-		{"teststop", `{"run":"stop"}`},
-		{"list", `{"id":"saved"}`},
-		{"detect", `{"new":true}`},
-		{"detect", `{"new":true,"copyOf":"saved"}`},
-		{"detect", `{"id":"saved","decide":"mock"}`},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/provider/"+tc.action, nil)
-		if p, s := writeStores(req, []byte(tc.body)); p || s {
-			t.Errorf("%s %s held a store transaction: providers=%t settings=%t", tc.action, tc.body, p, s)
-		}
-	}
-}
-
-func TestProviderProbeAllowsConcurrentGroupWrite(t *testing.T) {
-	entered, release, pinned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+func TestThreeSavedProbesOverlapAndLeaveGroupWritesFree(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan string, 3)
+	release := make(chan struct{})
 	b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/provider/test" {
-			close(entered)
+			var probe struct{ Account string }
+			if err := json.NewDecoder(r.Body).Decode(&probe); err != nil {
+				t.Error(err)
+				return
+			}
+			entered <- probe.Account
+			// All three vendor requests must fit in one network interval.
 			select {
 			case <-release:
 			case <-r.Context().Done():
+				return
 			}
-			return
 		}
-		if r.URL.Path == "/api/groups/pin" {
-			close(pinned)
-		}
+		w.WriteHeader(http.StatusNoContent)
 	}))
-	probeDone := make(chan error, 1)
-	go func() {
-		_, err := b.serveHTTP(t.Context(), httpRequestParams{Method: "POST", Path: "/api/provider/test", Body: json.RawMessage(`{"id":"saved"}`)})
-		probeDone <- err
-	}()
-	<-entered
-	pinDone := make(chan error, 1)
-	go func() {
-		_, err := b.serveHTTP(t.Context(), httpRequestParams{Method: "POST", Path: "/api/groups/pin", Body: json.RawMessage(`{}`)})
-		pinDone <- err
-	}()
-	select {
-	case err := <-pinDone:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(250 * time.Millisecond):
-		t.Fatal("group write queued behind provider network probe")
+	call := func(path string, body json.RawMessage) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			r, err := b.serveHTTP(ctx, httpRequestParams{Method: "POST", Path: path, Body: body})
+			if err == nil && r.status != http.StatusNoContent {
+				t.Errorf("%s: unexpected status %d", path, r.status)
+			}
+			done <- err
+		}()
+		return done
 	}
-	select {
-	case <-pinned:
-	default:
-		t.Fatal("group write did not reach handler while probe was blocked")
+	var probes []<-chan error
+	for _, account := range []string{"alpha", "beta", "gamma"} {
+		probes = append(probes, call("/api/provider/test", json.RawMessage(`{"id":"saved","test":["fake-model"],"account":"`+account+`"}`)))
+	}
+	seen := map[string]bool{}
+	for range probes {
+		select {
+		case account := <-entered:
+			seen[account] = true
+		case <-ctx.Done():
+			t.Fatal("three saved probes could not enter the simulated network wait together")
+		}
+	}
+	if len(seen) != len(probes) {
+		t.Fatal("expected three distinct account probes")
+	}
+	for _, path := range []string{"/api/groups/pin", "/api/provider/teststop"} {
+		select {
+		case err := <-call(path, json.RawMessage(`{}`)):
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s queued behind provider network probes", path)
+		}
 	}
 	close(release)
-	if err := <-probeDone; err != nil {
-		t.Fatal(err)
+	for _, done := range probes {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("probe did not complete within the common deadline")
+		}
 	}
 }
 

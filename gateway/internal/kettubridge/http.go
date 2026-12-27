@@ -297,7 +297,7 @@ func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.W
 				panicVal = v
 			}
 		}()
-		providers, settings := writeStores(req, bodyBytes)
+		providers, settings := writeStores(req)
 		// Migration takes both locks in the same order. Protect the whole upstream
 		// read-modify-write, not just the file save.
 		if providers {
@@ -330,7 +330,7 @@ func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.W
 
 // The GUI stores groups and providers together. Some model preferences and
 // cross-store operations also rewrite settings. Do not serialize probes or drafts.
-func writeStores(req *http.Request, body []byte) (providers, prefs bool) {
+func writeStores(req *http.Request) (providers, prefs bool) {
 	path := req.URL.Path
 	// These two reads can migrate a legacy LAN key and rewrite settings.
 	if req.Method == http.MethodGet && (path == "/api/settings" || path == "/api/caller-keys") {
@@ -341,12 +341,11 @@ func writeStores(req *http.Request, body []byte) (providers, prefs bool) {
 		return false, false
 	}
 	switch path {
-	case "/api/provider/test", "/api/provider/detect":
-		// Probes perform several slow, independent vendor requests. Their learned
-		// commits use upstream's provider transaction; never hold the bridge lock.
+	case "/api/provider/test", "/api/provider/detect", "/api/provider/models":
+		// Only the local learning commits take the provider transaction; vendor
+		// requests must not hold the bridge lock.
 		return false, false
 	// Remote update and library operations do not edit either local store.
-	// Keep provider/models locked: Refetch may drop stale local picks.
 	case "/api/provider/pushlook", "/api/provider/pushupdate", "/api/provider/libraryback", "/api/provider/key",
 		"/api/provider/teststop", "/api/provider/list",
 		"/api/provider/peekcert", "/api/provider/balance", "/api/proxies/test",

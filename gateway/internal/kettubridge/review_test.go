@@ -55,21 +55,21 @@ func TestWriteStoreOwnership(t *testing.T) {
 	}{
 		{false, true, []string{"settings/port", "settings/archive", "privacy-model", "image-reader", "agents/here", "usefor/hint", "window/quit", "window/ontop", "skydive/on", "skydive/prefs", "library/servers/hub-note", "library/servers/hub-tools", "library/servers/hub-code", "library/servers/no-track"}},
 		{false, false, []string{"groups/like", "groups/preview", "plugin-pages/read", "plugin-pages/framed", "masking/preview", "masking/words/export"}},
-		{false, false, []string{"provider/pushlook", "provider/pushupdate", "provider/libraryback", "provider/key"}},
+		{false, false, []string{"provider/pushlook", "provider/pushupdate", "provider/libraryback", "provider/key", "provider/models", "provider/test", "provider/detect", "provider/teststop", "provider/list"}},
 		{false, true, []string{"plugins/builtin", "usage/clear", "provider-keys", "caller-keys/add-key"}},
 		{true, false, []string{"plugins/add", "plugins/remove", "plugins/batch-remove", "settings/search-api", "settings/search-keys"}},
 		{false, false, []string{"plugins/check", "plugins/choose", "backup/look", "davsync/preview", "davsync/upload", "settings/search-key", "settings/search-quota"}},
 		{true, true, []string{"backup/import", "autobackup/restore", "davsync/save", "davsync/now", "davsync/sync-previewed", "davsync/undo-sync", "davsync/follow-server", "davsync/take-parked", "davsync/restore", "davsync/undo", "davsync/follow"}},
-		{true, false, []string{"groups/pin", "providers/arrange", "provider/models", "usage/deleted", "signin/import", "signin/claude-token", "plugin-signin"}},
+		{true, false, []string{"groups/pin", "providers/arrange", "usage/deleted", "signin/import", "signin/claude-token", "plugin-signin"}},
 		{true, true, []string{"provider/save", "groups/save", "login/forget", "login/forget-many", "provider/forget", "importapps", "groups/import", "groups/restore"}},
 	} {
 		for _, path := range tc.paths {
 			req := httptest.NewRequest(http.MethodPost, "/api/"+path+"?test=1", nil)
-			if p, s := writeStores(req, nil); p != tc.providers || s != tc.settings {
+			if p, s := writeStores(req); p != tc.providers || s != tc.settings {
 				t.Errorf("POST %s: providers=%t settings=%t", path, p, s)
 			}
 			req.Method = http.MethodGet
-			if p, s := writeStores(req, nil); p || s {
+			if p, s := writeStores(req); p || s {
 				t.Errorf("GET %s took a write lock", path)
 			}
 		}
@@ -88,7 +88,7 @@ func TestLegacyLANReadsTakeSettingsLockOnlyForMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, path := range []string{"/api/settings", "/api/caller-keys"} {
-			if p, s := writeStores(httptest.NewRequest(http.MethodGet, path, nil), nil); p || s != tc.write {
+			if p, s := writeStores(httptest.NewRequest(http.MethodGet, path, nil)); p || s != tc.write {
 				t.Errorf("GET %s: providers=%t settings=%t", path, p, s)
 			}
 		}
