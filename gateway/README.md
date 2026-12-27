@@ -67,6 +67,11 @@ includes linux-x64/arm64 and darwin-x64/arm64. Cross-compiling does not edit the
 manifest or package a Mac app; Kettu requires a .app even for a non-host Darwin
 entry. The Windows dialogs reuse go-ole and x/sys/windows with CGO_ENABLED=0.
 
+The root build supplies a temporary Go overlay for the pinned provider store:
+background model-list commits and group pinning share the provider transaction,
+without editing `upstream/magpie/`. The overlay and its synthetic regression are
+created under the system temp directory and removed after each target build.
+
 See `../upstream/README.md` for what the build tags mean. The binary is a
 console process (not `-H windowsgui`) because the Kettu host talks JSON-RPC
 over its stdin/stdout; stderr carries logs only.

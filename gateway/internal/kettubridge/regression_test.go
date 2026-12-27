@@ -81,8 +81,6 @@ func TestSharedWriteTransactions(t *testing.T) {
 		{"/api/settings/port", "/api/groups/import"},
 		{"/api/settings/port", "/api/groups/restore"},
 		{"/api/settings/port", "/api/importapps"},
-		{"/api/provider/test", "/api/groups/pin"},
-		{"/api/provider/detect", "/api/groups/pin"},
 		{"/api/plugins/add", "/api/groups/pin"},
 		{"/api/plugins/remove", "/api/groups/pin"},
 		{"/api/plugins/batch-remove", "/api/groups/pin"},

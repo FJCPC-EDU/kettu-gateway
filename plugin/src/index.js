@@ -240,6 +240,8 @@ function init(kettuApi) {
       if (activeSync !== call) return
       activeSync = null
       if (!listenerDown) return
+      // Reads dispatched before the outage cannot spend the recovery attempt.
+      appliedStatus = ++statusSeq
       syncOnRecovery = true
       // A second outage keeps the intent for the next real status change,
       // but must never start a status/export polling loop.

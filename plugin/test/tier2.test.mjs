@@ -1265,6 +1265,44 @@ test('a disappearing panel cannot strand a host recheck, and recovery sources co
   }
 })
 
+test('settings sync ignores status reads dispatched before a listener outage', async () => {
+  let hold = false, exports = 0
+  const harness = await load({
+    settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: false },
+    secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway({
+      'gateway.status': () => hold ? { __noReply: true } : makeGatewayState(),
+      'bridge.exportInfo': () => {
+        exports++
+        return exports === 1 ? { __error: { code: -32001, message: 'offline', data: { listenerDown: true } } } : makeExportInfo()
+      },
+    }),
+  })
+  await sendNativeEvent(harness, 'event.state', makeGatewayState())
+  hold = true
+  const before = harness.native.sent.filter(m => m.method === 'gateway.status').length
+  await pageCall(harness, { method: 'gateway.status', frame: 'leaving-panel' })
+  const stale = harness.native.sent.filter(m => m.method === 'gateway.status').at(-1)
+  assert(stale)
+  harness.setSetting('autoSyncProvider', true)
+  await harness.emit('settings.changed', { key: 'autoSyncProvider', value: true })
+  await flushMicrotasks(100)
+  assert.equal(exports, 1)
+  // This reply sampled running before listenerDown, but arrives after the conflict.
+  await harness.native.say({ jsonrpc: '2.0', id: stale.id, result: makeGatewayState() })
+  await flushMicrotasks()
+  assert.equal(harness.providers.size, 0)
+  assert.equal(harness.native.sent.filter(m => m.method === 'gateway.status').length, before + 1)
+  hold = false
+  await harness.advance(1000)
+  assert.equal(harness.native.sent.filter(m => m.method === 'gateway.status').length, before + 2, 'the stale read did not consume the retained host check')
+  assert.equal(exports, 2, 'only the post-outage status read consumes recovery')
+  assert.equal(harness.providers.size, 1)
+  await harness.advance(5000)
+  assert.equal(harness.native.sent.filter(m => m.method === 'gateway.status').length, before + 2)
+  assert.equal(exports, 2)
+})
+
 test('settings sync recognizes only listener outages, retries once and uses the latest settings without a panel', async () => {
   for (const mode of ['recover', 'busy', 'still-down', 'repeat', 'disable', 'exit', 'late-disable', 'late-exit']) {
     let attempts = 0, running = true

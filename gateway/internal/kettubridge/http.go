@@ -342,21 +342,9 @@ func writeStores(req *http.Request, body []byte) (providers, prefs bool) {
 	}
 	switch path {
 	case "/api/provider/test", "/api/provider/detect":
-		// Match the GUI's first JSON value without consuming the handler's body.
-		// Test can refetch picks; even a single-model probe can persist a /v1 fix.
-		var probe struct {
-			ID, CopyOf, Decide string
-			New                bool
-		}
-		if json.NewDecoder(bytes.NewReader(body)).Decode(&probe) != nil {
-			return false, false
-		}
-		if path == "/api/provider/test" {
-			// unsavedProvider clears the ID, including for a copy.
-			return !probe.New && probe.ID != "", false
-		}
-		// Detect keeps the source ID when probing a copy. DetectDecide does not learn URLs.
-		return strings.TrimSpace(probe.Decide) == "" && (probe.ID != "" || probe.New && probe.CopyOf != ""), false
+		// Probes perform several slow, independent vendor requests. Their learned
+		// commits use upstream's provider transaction; never hold the bridge lock.
+		return false, false
 	// Remote update and library operations do not edit either local store.
 	// Keep provider/models locked: Refetch may drop stale local picks.
 	case "/api/provider/pushlook", "/api/provider/pushupdate", "/api/provider/libraryback", "/api/provider/key",
