@@ -69,13 +69,15 @@ manifest or package a Mac app; Kettu requires a .app even for a non-host Darwin
 entry. The Windows dialogs reuse go-ole and x/sys/windows with CGO_ENABLED=0.
 
 The root build supplies a temporary Go overlay for the pinned provider store.
-Background model-list commits and group pinning share the provider transaction.
-If an ordinary group save wins first, the pick commit reapplies the same fetched
-list change to the latest provider file under the replacement lock. It reports
-only removals actually saved and returns file errors. Other read-modify-write
-operations reject stale snapshots instead of replacing newer data. Vendor
-requests run outside the transaction. The build removes its overlay after each
-target without editing `upstream/magpie/`.
+Each saved provider's last applied model IDs are checkpointed in `providers.json`
+with the pick changes. A failed write leaves that checkpoint intact, even if the
+fetched catalog is newer. The next refresh can still delist, restore, and
+Auto-include against it. If a group save wins first, the same fetched list is
+reapplied once to the latest picks and rules under the local replacement lock.
+The refresh reports only committed changes and returns file errors. Group pinning
+shares the local pick transaction; unrelated stale writes are still rejected.
+Vendor requests never hold the storage locks. The build removes its overlay
+without editing `upstream/magpie/`.
 
 To run the provider-store regressions from the repository root (Git Bash):
 
@@ -86,7 +88,7 @@ To run the provider-store regressions from the repository root (Git Bash):
   export TMP=$(cygpath -m "$tmp") TEMP=$(cygpath -m "$tmp")
   overlay=$(node scripts/provider-transaction-overlay.mjs --test) || exit
   go -C upstream/magpie test -overlay="$overlay" -tags nogui -count=1 \
-    -run '^(TestPinnedGroupAndBackgroundModelCommitShareTransaction|TestProviderStoreRejectsStaleSnapshot|TestRefetchTakingCommitsPicksWithSaveGroup|TestRefetchTakingReportsPickWriteFailure)$' ./internal/provider
+    -run '^(TestRefetchTaking|TestAutoInclude|TestPinnedGroupAndBackgroundModelCommitShareTransaction$|TestProviderStoreRejectsStaleSnapshot$)' ./internal/provider
 )
 ```
 
