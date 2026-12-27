@@ -518,7 +518,7 @@ function __kgNativeStart() {
     } catch { status(t('Could not sync Kettu provider'), 'err') }
     finally { button.disabled = protocol.disabled = false }
   }
-  window.__kgBridge.rpc('gateway.status', {}).then(state => { if (!__kgListener) __kgListenerChanged(state) }).catch(() => {})
+  window.__kgBridge.checkListener(__kgListenerChanged)
   __kgWrapRenderLan()
   __kgLanKick()
   // re-read the LAN list whenever Kettu's Gateway page becomes visible again

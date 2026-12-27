@@ -258,7 +258,7 @@ func (b *Bridge) migrate(ctx context.Context, force bool, save func(string, Migr
 		completed = valid && prior.Migrated && prior.OK
 		if !force {
 			if !valid || (prior.Migrated && !prior.OK) {
-				return nil, rpcError(CodeConflict, "Unreadable or unfinished migration report; check it before forcing a new import", nil)
+				return nil, rpcError(CodeConflict, "Unreadable or unfinished migration report; check it before forcing a new import", map[string]bool{"migrationReport": true})
 			}
 			if completed {
 				return map[string]any{"report": prior, "skipped": true}, nil

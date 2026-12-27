@@ -699,18 +699,55 @@ test('a background console waits for visibility then boots the saved groups view
   } finally { other.window.close() }
 })
 
+test('a second panel recovers both labels after a same-address restart without an event', async () => {
+  function panel(running) {
+    const data = fixture()
+    data.uiState['magpie.lastView'] = 'gateway'
+    const host = offlineHost(data), post = host.postMessage, reads = []
+    const reply = (request, up) => host.listeners.message({ type: 'rpc.result', reqId: request.reqId, ok: true,
+      result: { running: up, baseUrl: data.providers.gateway.url } })
+    host.postMessage = msg => {
+      if (msg.method !== 'gateway.status') return post(msg)
+      reads.push(msg)
+      if (reads.length === 1) reply(msg, running)
+    }
+    const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+      beforeParse(win) { installPolyfills(win); win.kettu = host } })
+    const doc = dom.window.document
+    return { dom, reads, reply, card: () => doc.querySelector('#gateway .state')?.textContent,
+      side: () => doc.querySelector('#sideGw')?.dataset.state, chat: () => doc.querySelector('#gateway .gw-chat') }
+  }
+  const first = panel(true), second = panel(false)
+  try {
+    await waitFor(() => first.chat() && second.card() && second.side() && second.reads.length === 2, 'second panel rechecks while stopped')
+    assert.notEqual(second.card(), first.card())
+    assert.notEqual(second.side(), first.side())
+    assert.equal(second.chat(), null, 'provider data alone cannot prove recovery')
+    second.reply(second.reads[1], true)
+    await waitFor(() => second.card() === first.card() && second.side() === first.side() && second.chat(), 'both labels recover without a state event')
+    assert.equal(first.reads.length, 1)
+    assert.equal(second.reads.length, 2)
+  } finally { second.dom.window.close(); first.dom.window.close() }
+})
+
 test('migration warns once after startup, only when visible, without exposing failure details', async () => {
   assert.equal(d.querySelector('.kg-native-toast'), null, 'ordinary startup is quiet')
-  for (const conflict of [true, false]) {
+  for (const [locale, error, expected, report] of [
+    ['en-US', { code: -32001, data: { migrationReport: true } }, /Legacy import incomplete/, true],
+    ['zh-CN', null, /旧配置导入未完成/, true],
+    ['zh-CN', { code: -32000, message: 'Gateway RPC timeout' }, /未能完成旧配置迁移检查/, false],
+    ['en-US', { code: -32000, message: 'Gateway exited' }, /Could not complete the legacy migration check/, false],
+    ['en-US', { code: -32001, message: 'too many pending requests' }, /Could not complete the legacy migration check/, false],
+  ]) {
     const host = offlineHost(fixture())
     const post = host.postMessage
     const requests = []
     const failure = 'synthetic-private-diagnostic'
-    host.locale = conflict ? 'en-US' : 'zh-CN'
+    host.locale = locale
     host.postMessage = msg => {
       if (msg.method !== 'migration') return post(msg)
       requests.push(msg)
-      if (!conflict) host.listeners.message({ type: 'bridge.result', reqId: msg.reqId, ok: true,
+      if (!error) host.listeners.message({ type: 'bridge.result', reqId: msg.reqId, ok: true,
         result: { report: { ok: false, errors: [failure] } } })
     }
     const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
@@ -721,11 +758,11 @@ test('migration warns once after startup, only when visible, without exposing fa
       await waitFor(() => doc.querySelector('.row.provider'), 'providers render without waiting for migration')
       assert.equal(requests.length, 1)
       assert.equal(requests[0].params.force, false)
-      if (conflict) {
+      if (error) {
         Object.defineProperty(doc, 'hidden', { configurable: true, value: true })
         doc.dispatchEvent(new dom.window.Event('visibilitychange'))
         host.listeners.message({ type: 'bridge.result', reqId: requests[0].reqId, ok: false,
-          error: { code: -32001, message: failure } })
+          error: { ...error, message: (error.message || 'conflict') + ': ' + failure } })
         await wait(30)
         assert.equal(notices().length, 0)
         Object.defineProperty(doc, 'hidden', { configurable: true, value: false })
@@ -734,8 +771,9 @@ test('migration warns once after startup, only when visible, without exposing fa
       host.listeners.message({ event: 'migration.done', data: { ok: false, errors: [failure] } })
       await waitFor(() => notices().length, 'migration warning')
       assert.equal(notices().length, 1)
-      assert.match(notices()[0].textContent, conflict ? /Legacy import incomplete/ : /旧配置导入未完成/)
-      assert.match(notices()[0].textContent, /migration-report\.json/)
+      assert.match(notices()[0].textContent, expected)
+      assert.equal(notices()[0].textContent.includes('migration-report.json'), report)
+      if (!report) assert.doesNotMatch(notices()[0].textContent, /import incomplete|导入未完成/)
       assert.ok(!doc.body.textContent.includes(failure))
       assert.equal(requests.length, 1, 'never retry automatically')
     } finally { dom.window.close() }

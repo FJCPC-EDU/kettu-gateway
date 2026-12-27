@@ -82,6 +82,8 @@ var LOCAL_METHODS = {
 
 function init(kettuApi) {
   var currentLocale = 'en'
+  // Panels share this badge. An earlier read must not roll back a later reply or event.
+  var statusSeq = 0, appliedStatus = 0
   var latestState = {
     running: false,
     port: 18425,
@@ -154,6 +156,7 @@ function init(kettuApi) {
     onEvent: function (method, params) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
+          appliedStatus = ++statusSeq
           latestState = params
           rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
@@ -170,6 +173,7 @@ function init(kettuApi) {
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
+      appliedStatus = ++statusSeq
       latestState = {
         running: false,
         port: latestState && latestState.port ? latestState.port : 18425,
@@ -192,20 +196,22 @@ function init(kettuApi) {
   var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
+  function readGatewayStatus(params, call) {
+    var seq = ++statusSeq
+    return rpcClient.call('gateway.status', params || {}, call).then(function (st) {
+      if (seq < appliedStatus || (call && call.cancelled)) return latestState
+      if (st && typeof st.running === 'boolean') {
+        appliedStatus = seq
+        latestState = st
+        updateStatusBar()
+        updateSidebarBadge(st.running ? null : true)
+      }
+      return latestState
+    })
+  }
+
   function refreshGatewayStatus() {
-    return rpcClient
-      .call('gateway.status', {})
-      .then(function (st) {
-        if (st && typeof st === 'object') {
-          latestState = st
-          updateStatusBar()
-          updateSidebarBadge(st.running ? null : true)
-        }
-        return latestState
-      })
-      .catch(function () {
-        return latestState
-      })
+    return readGatewayStatus().catch(function () { return latestState })
   }
 
   function dispatchRpc(method, params, reqId, locale) {
@@ -251,16 +257,7 @@ function init(kettuApi) {
     ) {
       return bridgeApi.nativeControl(nativeMethod, params, reqId, locale)
     }
-    if (nativeMethod === 'gateway.status') {
-      return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
-        if (st && typeof st === 'object') {
-          latestState = st
-          updateStatusBar()
-          updateSidebarBadge(st.running ? null : true)
-        }
-        return st
-      })
-    }
+    if (nativeMethod === 'gateway.status') return readGatewayStatus(params, reqId)
     return Promise.reject(
       utils.makeRpcError(-32601, utils.t(locale, 'Unknown RPC method: ' + method, '未知的 RPC 方法：' + method), {
         method: method,

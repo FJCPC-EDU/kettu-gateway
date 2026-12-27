@@ -67,8 +67,12 @@ func TestMigrationWriteBarrier(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(b.MagpieDir(), "settings.json"), []byte(`{"port":19193}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, rpcErr := rpcCall(t, b, "bridge.migration", nil); rpcErr == nil || rpcErr.Code != CodeConflict || readSettingsPort(t, b) != 19193 {
+			_, rpcErr := rpcCall(t, b, "bridge.migration", nil)
+			if rpcErr == nil || rpcErr.Code != CodeConflict || readSettingsPort(t, b) != 19193 {
 				t.Fatal("ordinary reopen replayed an interrupted import")
+			}
+			if flags, ok := rpcErr.Data.(map[string]bool); !ok || !flags["migrationReport"] || len(flags) != 1 {
+				t.Fatal("expected a report-specific conflict marker without report contents")
 			}
 			if _, rpcErr := rpcCall(t, b, "bridge.migration", map[string]bool{"force": true}); rpcErr != nil || readSettingsPort(t, b) != 19191 {
 				t.Fatal("explicit retry failed")

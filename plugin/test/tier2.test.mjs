@@ -1111,6 +1111,42 @@ test('bridge uiState.get/set map native shapes to the page bridge protocol', asy
   assert.deepEqual(sent[3].params, { key: 'magpie.nav', value: null })
 })
 
+test('older status replies cannot overwrite another panel or a newer native event', async () => {
+  let hold = false
+  const harness = await load({ settings: { autoSyncProvider: false }, nativeSend: createFakeGateway({
+    'gateway.status': () => hold ? { __noReply: true } : makeGatewayState(),
+  }) })
+  hold = true
+  const read = async frame => {
+    await pageCall(harness, { frame, reqId: frame, method: 'gateway.status' })
+    return harness.native.sent.at(-1).id
+  }
+  const answer = async (id, running) => {
+    await harness.native.say({ jsonrpc: '2.0', id, result: makeGatewayState({ running }) })
+    await flushMicrotasks()
+  }
+  const first = await read('first'), second = await read('second')
+  await answer(second, true)
+  await answer(first, false)
+  assert.equal(harness.badges.has('gateway-home'), false)
+  assert.equal(harness.posted.find(p => p.message.reqId === 'first').message.result.running, true)
+  const retry = await read('retry')
+  await sendNativeEvent(harness, 'event.state', makeGatewayState({ running: false }))
+  await answer(retry, true)
+  assert.equal(harness.badges.get('gateway-home'), true)
+  assert.equal(harness.posted.find(p => p.message.reqId === 'retry').message.result.running, false)
+})
+
+test('migration report conflicts keep their specific marker across the host bridge', async () => {
+  const harness = await load({ nativeSend: createFakeGateway({
+    'bridge.migration': () => ({ __error: { code: -32001, message: 'conflict', data: { migrationReport: true } } }),
+  }) })
+  const { message } = await pageCall(harness, { type: 'bridge', method: 'migration', params: { force: false } })
+  assert.equal(message.ok, false)
+  assert.equal(message.error.code, -32001)
+  assert.equal(message.error.data.migrationReport, true)
+})
+
 test('bridge migration maps the native report into the page answer', async () => {
   const harness = await load({
     locale: 'en',

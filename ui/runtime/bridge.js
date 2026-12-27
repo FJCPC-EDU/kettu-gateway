@@ -153,6 +153,38 @@
     flushQueue()
   }
 
+  // A same-address restart can fall entirely between two 500 ms native samples.
+  // Only a stopped boot snapshot needs a second read; later changes use events.
+  let stopListenerProbe
+  function checkListener(apply) {
+    const probe = new AbortController()
+    const { signal } = probe
+    let retry
+    function stop() {
+      timers.clearTimeout(retry)
+      W.removeEventListener('pagehide', onHide)
+      stopListenerProbe = null
+      probe.abort()
+    }
+    function onHide(event) { if (!event.persisted) stop() }
+    stopListenerProbe?.()
+    stopListenerProbe = stop
+    W.addEventListener('pagehide', onHide)
+    async function read() {
+      try {
+        const state = await rpc('gateway.status', {}, { signal })
+        if (signal.aborted) return
+        apply(state)
+        if (!retry && state?.running === false) {
+          retry = timers.setTimeout(read, 600)
+          return
+        }
+      } catch { /* a status failure is not evidence that the listener stopped */ }
+      if (!signal.aborted) stop()
+    }
+    read()
+  }
+
   // Incoming snapshots are replaceable. Control replies above never are.
   const eventPending = new Map(), eventLast = new Map(), eventTimers = new Map()
   function dispatchHostEvent(name) {
@@ -169,6 +201,8 @@
     if (name === 'gateway.state' || name === 'event.gateway.state') name = 'state'
     if (name === 'plugins.install') name = 'plugin.install'
     if (name !== 'state' && name !== 'usage' && name !== 'plugin.install') return
+    // Invalidate the older request on receipt, even for a coalesced or hidden event.
+    if (name === 'state' && typeof data?.running === 'boolean') stopListenerProbe?.()
     reads.clear()
     eventPending.set(name, data)
     if (D.hidden || eventTimers.has(name)) return
@@ -319,12 +353,12 @@
       hydrate(result?.values || result)
     } catch { /* missing saved preferences do not prevent opening the page */ }
     // Keep startup independent of the import and never pass report contents to the UI.
-    const migrationFailed = bridgeSend('migration', { force: false }, 45000).then(r => {
-      const failed = r?.ok === false || r?.report?.ok === false || r?.report?.inProgress === true
-      if (!failed) hydrate(r?.values)
-      return failed
-    }, () => true)
-    return { migrationFailed }
+    const migrationIssue = bridgeSend('migration', { force: false }, 45000).then(r => {
+      if (r?.report?.ok === false || r?.report?.inProgress === true) return 'report'
+      if (!r || r.ok === false) return 'check'
+      hydrate(r.values)
+    }, err => err.code === -32001 && err.data?.migrationReport === true ? 'report' : 'check')
+    return { migrationIssue }
   }
 
   // -------------------------------------------------------------- icons
@@ -633,7 +667,7 @@
     try { host.onLocale?.(applyLocale) } catch { /* optional */ }
   }
   W.__kgBridge = {
-    ready, whenVisible, timers, rpc, bridge: bridgeSend, fetch: fetchShim, httpRequest, openExternal, iconUrl,
+    ready, whenVisible, timers, checkListener, rpc, bridge: bridgeSend, fetch: fetchShim, httpRequest, openExternal, iconUrl,
     iconUrlSync: name => icons.get(name) || iconPlaceholder(name, false),
     iconMaskSync: name => icons.get(name + '|m') || iconPlaceholder(name, true),
     iconPlaceholder,

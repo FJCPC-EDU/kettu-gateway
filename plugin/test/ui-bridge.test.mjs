@@ -759,6 +759,75 @@ test('oversized JSON is refused before it can stop the page', async () => {
 })
 
 
+test('stopped listener gets one visible recheck; events and teardown invalidate old reads', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  function panel() {
+    const host = fakeHost(() => {})
+    const env = makeEnv({ host })
+    const events = new EventTarget()
+    env.w.AbortController = AbortController
+    env.w.addEventListener = events.addEventListener.bind(events)
+    env.w.removeEventListener = events.removeEventListener.bind(events)
+    const seen = []
+    const update = state => seen.push(state.running)
+    env.w.__kgAppEvents = { state: update }
+    env.bridge.checkListener(update)
+    return {
+      seen,
+      reads: () => host.received.filter(m => m.method === 'gateway.status'),
+      reply: async (i, running) => { host.reply(host.received[i], { running }); await Promise.resolve() },
+      event: running => env.bridge.emitEvent('state', { running }),
+      hidden(value) { env.document.hidden = value; env.dispatchDoc('visibilitychange') },
+      destroy: () => events.dispatchEvent(new Event('pagehide')),
+    }
+  }
+  const slow = panel(), hidden = panel(), closed = panel(), live = panel()
+  await live.reply(0, true)
+  for (const p of [slow, hidden, closed]) await p.reply(0, false)
+  hidden.hidden(true)
+  closed.destroy()
+  t.mock.timers.tick(500)
+  assert.equal(slow.reads().length, 1)
+  t.mock.timers.tick(200)
+  assert.equal(slow.reads().length, 2)
+  await slow.reply(1, false)
+  t.mock.timers.tick(60000)
+  assert.equal(slow.reads().length, 2, 'no permanent polling while down')
+  assert.deepEqual(slow.seen, [false, false])
+  slow.event(true)
+  assert.equal(slow.seen.at(-1), true, 'later recovery still comes through the watcher')
+  for (const p of [hidden, closed, live]) assert.equal(p.reads().length, 1)
+  hidden.hidden(false)
+  t.mock.timers.tick(1)
+  assert.equal(hidden.reads().length, 2)
+  hidden.event(true)
+  await hidden.reply(1, false)
+  assert.deepEqual(hidden.seen, [false, true], 'an old reply cannot undo recovery')
+  const repeated = panel()
+  await repeated.reply(0, false)
+  t.mock.timers.tick(700)
+  repeated.event(false)
+  await repeated.reply(1, true)
+  assert.equal(repeated.seen.at(-1), false, 'even an identical newer event invalidates a stale reply')
+  const gone = panel()
+  await gone.reply(0, false)
+  t.mock.timers.tick(700)
+  gone.destroy()
+  await gone.reply(1, true)
+  assert.deepEqual(gone.seen, [false])
+})
+
+test('migration check timeout is inconclusive, not proof of an interrupted import', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost((msg, h) => { if (msg.method === 'uiState.get') h.reply(msg, {}) })
+  const { bridge } = makeEnv({ host })
+  const { migrationIssue } = await bridge.ready()
+  t.mock.timers.tick(45001)
+  assert.equal(await migrationIssue, 'check')
+  assert.equal(host.received.at(-1).type, 'cancel')
+  assert.equal(host.received.filter(msg => msg.method === 'migration').length, 1)
+})
+
 test('rate-limited cancel wakes while hidden but normal messages wait', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
   const host = fakeHost((msg, h) => { if (msg.method === 'fast') h.reply(msg, {}) })
