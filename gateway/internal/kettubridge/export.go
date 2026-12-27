@@ -154,7 +154,7 @@ func (b *Bridge) handleExportInfo(raw json.RawMessage) (ExportInfo, error) {
 	if !validProtocol(proto) {
 		return ExportInfo{}, invalidParams("protocol", "protocol must be anthropic, chat, responses, or gemini")
 	}
-	running, port, lan := b.endpoint()
+	running, port, lan, host := b.endpoint()
 	if b.listenerAddr != nil && !running {
 		return ExportInfo{}, rpcError(CodeConflict, "Gateway is not listening", nil)
 	}
@@ -162,7 +162,7 @@ func (b *Bridge) handleExportInfo(raw json.RawMessage) (ExportInfo, error) {
 	if err != nil {
 		return ExportInfo{}, rpcError(CodeInternal, "load loopback key: "+err.Error(), nil)
 	}
-	baseURL := loopbackURL(port)
+	baseURL := endpointURL(host, port)
 	models := exposedModels()
 	modelIDs := make([]string, len(models))
 	for i, m := range models {

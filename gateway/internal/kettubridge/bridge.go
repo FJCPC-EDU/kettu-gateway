@@ -179,20 +179,28 @@ func (b *Bridge) listening() string {
 }
 
 // Never infer ownership by probing a port: another process may answer it.
-func (b *Bridge) endpoint() (running bool, port int, lan bool) {
+func (b *Bridge) endpoint() (running bool, port int, lan bool, host string) {
 	addr := b.listening()
 	if addr == "" {
-		return false, portFromAddr(gateway.Addr()), settings.Load().LAN
+		addr = gateway.Addr()
+		lan = settings.Load().LAN
+	} else {
+		running = true
 	}
-	host, _, _ := net.SplitHostPort(addr)
-	return true, portFromAddr(addr), net.ParseIP(host).IsUnspecified()
+	host, _, _ = net.SplitHostPort(addr)
+	return running, portFromAddr(addr), lan || host == "" || net.ParseIP(host).IsUnspecified(), host
 }
 
-func loopbackURL(port int) string { return "http://127.0.0.1:" + strconv.Itoa(port) }
+func endpointURL(host string, port int) string {
+	if host == "" || net.ParseIP(host).IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}).String()
+}
 
 func (b *Bridge) snapshotState() GatewayState {
 	now := time.Now()
-	running, port, lan := b.endpoint()
+	running, port, lan, listenHost := b.endpoint()
 	lanAddrs := gateway.LANHosts()
 	if lanAddrs == nil {
 		lanAddrs = []string{}
@@ -204,8 +212,7 @@ func (b *Bridge) snapshotState() GatewayState {
 		}
 	}
 	models := exposedModelIDs()
-	listenHost := "127.0.0.1"
-	if lan {
+	if listenHost == "" {
 		listenHost = "0.0.0.0"
 	}
 	network := buildLanNetwork(strconv.Itoa(port), lan)
@@ -214,7 +221,7 @@ func (b *Bridge) snapshotState() GatewayState {
 		Version:      b.version,
 		StartedAt:    b.startedAt.UnixMilli(),
 		Port:         port,
-		BaseURL:      loopbackURL(port),
+		BaseURL:      endpointURL(listenHost, port),
 		LANEnabled:   lan,
 		ListenHost:   listenHost,
 		LANAddresses: lanAddrs,

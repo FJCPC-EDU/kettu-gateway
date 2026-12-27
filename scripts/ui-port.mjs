@@ -601,6 +601,8 @@ addEventListener("resize", () => {
     change('modDrawing = Promise.all([modDrawing, p]);', 'modDrawing = Promise.all([modDrawing, p]).then(() => {});')
   }
   if (rel === 'plugins/gateway/client.js') {
+    change('function renderGateway() {\n  const g = providers.gateway;',
+      'function renderGateway() {\n  const g = { ...providers.gateway, ...__kgListener };')
     // Search retains matching model rows (and their controls); non-search
     // draws still replace them after a data, permission or selection change.
     change('function renderGatewayModels() {\n  const list = $("#gwModels");\n  list.replaceChildren();',

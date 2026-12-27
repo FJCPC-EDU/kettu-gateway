@@ -123,8 +123,9 @@
         } else return
         clearTimeout(item.timer)
         signal?.removeEventListener('abort', item.abort)
-        reject(error)
         flushQueue()
+        if (error.name === 'AbortError') reject(error)
+        else whenVisible(() => reject(error))
       }
       item.abort = () => stopRequest(abortError())
       signal?.addEventListener('abort', item.abort, { once: true })
@@ -240,8 +241,10 @@
   }
   D.addEventListener('visibilitychange', () => {
     if (D.hidden) {
-      clearTimeout(wake)
-      wake = 0
+      if (queue[0]?.message.type !== 'cancel') {
+        clearTimeout(wake)
+        wake = 0
+      }
       for (const id of eventTimers.values()) clearTimeout(id)
       eventTimers.clear()
       for (const job of jobs.values()) stop(job)

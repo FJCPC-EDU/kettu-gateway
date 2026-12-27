@@ -146,6 +146,8 @@ loop:
 							case sem <- struct{}{}:
 								defer func() { <-sem }()
 							case <-reqCtx.Done():
+							}
+							if runCtx.Err() != nil {
 								return
 							}
 							if resp := b.handleRequest(reqCtx, req); resp != nil && runCtx.Err() == nil {
@@ -264,6 +266,19 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 		b.cancelRequest(params)
 		return nil, nil
 	}
+	// Both the worker slot and cancellation can become ready together.
+	if ctx.Err() != nil {
+		switch method {
+		case "bridge.chooseFolder", "bridge.saveDialog", "bridge.openDialog", "bridge.saveExport":
+			return map[string]any{"path": "", "canceled": true}, nil
+		case "http.request":
+			var p httpRequestParams
+			if json.Unmarshal(params, &p) == nil && isPluginPicker(p) {
+				return httpInlineResponse{Status: 200, Headers: map[string]string{"content-type": "application/json"}, Body: `{"dir":""}`}, nil
+			}
+		}
+		return nil, rpcError(CodeInternal, "request cancelled: "+ctx.Err().Error(), nil)
+	}
 	switch method {
 	case "http.request":
 		res, err = b.handleHTTPRequest(ctx, params)
@@ -288,13 +303,13 @@ func (b *Bridge) dispatch(ctx context.Context, method string, params json.RawMes
 	case "bridge.chooseFolder":
 		res, err = b.handleChooseFolder(ctx, params)
 	case "bridge.saveDialog":
-		res, err = b.handleSaveDialog(ctx, params)
+		res, err = b.handleSaveDialog(ctx, params, nil)
 	case "bridge.openDialog":
 		res, err = b.handleOpenDialog(ctx, params)
 	case "bridge.saveExport":
 		res, err = b.handleSaveExport(ctx, params)
 	case "bridge.saveFile":
-		res, err = b.handleSaveFile(params)
+		res, err = b.handleSaveFile(ctx, params)
 	case "bridge.readFile":
 		res, err = b.handleReadFile(params)
 	case "bridge.openPath":

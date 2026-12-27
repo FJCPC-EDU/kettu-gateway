@@ -200,6 +200,28 @@ type migrationParams struct {
 	Force bool `json:"force"`
 }
 
+// Absence or JSON null must not decode as a recorded false and authorize replay.
+func readMigrationReport(data []byte) (MigrationReport, bool) {
+	var r MigrationReport
+	var required struct {
+		StartedAt, FinishedAt time.Time
+		OK, Migrated          *bool
+		Source                struct{ ConfigFound *bool }
+	}
+	if json.Unmarshal(data, &required) != nil || required.OK == nil || required.Migrated == nil || required.Source.ConfigFound == nil ||
+		required.StartedAt.IsZero() || required.FinishedAt.IsZero() || json.Unmarshal(data, &r) != nil {
+		return r, false
+	}
+	if r.Version != 1 || r.Source.ConfigPath == "" || r.Target.SettingsPath == "" || r.Errors == nil || r.OK != (len(r.Errors) == 0) {
+		return r, false
+	}
+	if r.Migrated {
+		return r, r.Source.ConfigFound && r.Source.ConfigVersion > 0
+	}
+	// A read/parse failure or a 0.3.1 no-op has no parsed config version.
+	return r, r.Source.ConfigVersion == 0 && (!r.OK || !r.Source.ConfigFound)
+}
+
 func (b *Bridge) handleMigration(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
 	var params migrationParams
 	if err := decodeParams(raw, &params); err != nil {
@@ -210,16 +232,19 @@ func (b *Bridge) handleMigration(ctx context.Context, raw json.RawMessage) (map[
 	b.settingsMu.Lock()
 	defer b.settingsMu.Unlock()
 	path := filepath.Join(b.dataDir, migrationReport)
-	if !params.Force {
-		var prior MigrationReport
-		data, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		if len(data) > 0 && json.Unmarshal(data, &prior) != nil {
-			return nil, rpcError(CodeConflict, "Unreadable migration report; check it before forcing a new import", nil)
-		}
-		if prior.OK && prior.Migrated && prior.Source.ConfigFound && prior.Source.ConfigVersion > 0 && prior.FinishedAt != "" {
+	previous, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	protect := false
+	if err == nil {
+		prior, valid := readMigrationReport(previous)
+		// 0.3.1 also recorded successful no-ops when config.json was absent.
+		protect = !valid || (prior.OK && prior.Migrated)
+		if protect && !params.Force {
+			if !valid {
+				return nil, rpcError(CodeConflict, "Unreadable migration report; check it before forcing a new import", nil)
+			}
 			return map[string]any{"report": prior, "skipped": true}, nil
 		}
 	}
@@ -228,7 +253,7 @@ func (b *Bridge) handleMigration(ctx context.Context, raw json.RawMessage) (map[
 	}
 	report := b.runMigration()
 	report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	if !report.Source.ConfigFound && report.OK {
+	if (!report.Source.ConfigFound && report.OK) || (protect && !report.OK) {
 		return map[string]any{"report": report}, nil
 	}
 	data, err := json.MarshalIndent(report, "", "  ")

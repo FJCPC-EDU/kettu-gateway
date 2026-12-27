@@ -11,13 +11,67 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/usage"
 )
 
+// Serialize only the final recheck and rename, never the download or dialog.
+var exportCommitMu sync.Mutex
+
+type exportTarget struct {
+	path     string
+	selected os.FileInfo
+}
+
+// Called before releasing the picker to the next Save As request.
+func (t *exportTarget) selectPath(p string) error {
+	path, err := safeSavePath(p, "")
+	if err != nil {
+		return invalidParams("path", err.Error())
+	}
+	t.path = path
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return invalidParams("path", "expected a regular file")
+	}
+	// Stat the handle: on Windows a path stat may look up the file ID lazily.
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	t.selected, err = f.Stat()
+	return err
+}
+
+func (t exportTarget) commit(ctx context.Context, tmp string) error {
+	exportCommitMu.Lock()
+	defer exportCommitMu.Unlock()
+	if t.selected != nil {
+		now, err := os.Lstat(t.path)
+		if err != nil || !now.Mode().IsRegular() || !os.SameFile(t.selected, now) || now.Size() != t.selected.Size() || !now.ModTime().Equal(t.selected.ModTime()) {
+			return rpcError(CodeConflict, "Destination changed; choose it again", nil)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if t.selected == nil {
+		// Link publishes the finished file atomically only if the name is free.
+		return os.Link(tmp, t.path)
+	}
+	return os.Rename(tmp, t.path)
+}
+
 // Only the native dialog chooses the destination; the page selects one of two routes.
-// Keep the exact bytes on this side, even for an archive larger than a frame.
 func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p struct {
 		Route string          `json:"route"`
@@ -26,48 +80,80 @@ func (b *Bridge) handleSaveExport(ctx context.Context, raw json.RawMessage) (any
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, err
 	}
-	if p.Route != "/api/archive/file" && p.Route != "/api/usage/requests.csv" {
+	archive := p.Route == "/api/archive/file"
+	if !archive && p.Route != "/api/usage/requests.csv" {
 		return nil, invalidParams("route", "unsupported export")
 	}
-	pick, err := b.handleSaveDialog(ctx, raw)
+	var target exportTarget
+	pick, err := b.handleSaveDialog(ctx, raw, &target)
 	if err != nil || pick["canceled"] == true {
 		return pick, err
 	}
-	path, err := safeSavePath(pick["path"].(string), "")
-	if err != nil {
-		return nil, invalidParams("path", err.Error())
-	}
-	rec, err := b.serveHTTP(ctx, httpRequestParams{Method: http.MethodGet, Path: p.Route, Query: p.Query})
+	f, err := os.CreateTemp(filepath.Dir(target.path), ".export-*.tmp")
 	if err != nil {
 		return nil, err
 	}
-	data := rec.body.Bytes()
-	size := rec.header.Get("Content-Length")
-	if rec.statusCode() != http.StatusOK || (size != "" && size != strconv.Itoa(len(data))) || !validExport(p.Route, normalizeContentType(rec.header.Get("Content-Type")), data) {
-		return nil, rpcError(CodeInternal, "Invalid or incomplete gateway export", nil)
+	defer os.Remove(f.Name())
+	defer f.Close()
+	var sink io.Writer
+	if archive {
+		sink = archiveSink{ctx, f}
 	}
-	if fi, err := os.Stat(filepath.Dir(path)); err != nil || !fi.IsDir() {
-		return nil, rpcError(CodeNotFound, "Destination folder unavailable", nil)
-	}
-	// The native dialog already confirmed replacement of an existing file.
-	if err := writeFileAtomicContext(ctx, path, data, 0o600); err != nil {
+	rec, err := b.serveHTTPTo(ctx, httpRequestParams{Method: http.MethodGet, Path: p.Route, Query: p.Query}, sink)
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "path": path, "bytes": len(data)}, nil
+	invalid := rpcError(CodeInternal, "Invalid or incomplete gateway export", nil)
+	if rec.statusCode() != http.StatusOK {
+		return nil, invalid
+	}
+	mime := normalizeContentType(rec.header.Get("Content-Type"))
+	if !archive {
+		if mime != "text/csv" || !validCSV(rec.body.Bytes()) {
+			return nil, invalid
+		}
+		if _, err := rec.body.WriteTo(f); err != nil {
+			return nil, err
+		}
+	}
+	size, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return nil, err
+	}
+	if n := rec.header.Get("Content-Length"); n != "" && n != strconv.FormatInt(size, 10) {
+		return nil, invalid
+	}
+	if archive {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		if mime != "application/json" || !validArchive(ctx, f) {
+			return nil, invalid
+		}
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	if err := target.commit(ctx, f.Name()); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "path": target.path, "bytes": size}, nil
 }
 
-func validExport(route, mime string, data []byte) bool {
+type archiveSink struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (s archiveSink) Write(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.file.Write(p)
+}
+
+func validCSV(data []byte) bool {
 	if !utf8.Valid(data) {
-		return false
-	}
-	if route == "/api/archive/file" {
-		var archive struct {
-			ID                string `json:"id"`
-			Request, Response *struct{}
-		}
-		return mime == "application/json" && json.Unmarshal(data, &archive) == nil && archive.ID != "" && archive.Request != nil && archive.Response != nil
-	}
-	if mime != "text/csv" {
 		return false
 	}
 	r := csv.NewReader(bytes.NewReader(data))

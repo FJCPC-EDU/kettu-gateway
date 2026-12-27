@@ -267,7 +267,7 @@ print(resp.choices[0].message.content)
 
 **Kettu 自定义页（沙箱）适配要点（0.2.8）**
 
-- Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词导出、请求存档下载、用量 CSV 导出、分享图片保存**改由网关写入系统「下载」目录，分享图片复制由网关写入剪贴板。
+- Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词、请求存档和用量 CSV** 通过原生「另存为」选择保存位置，仅在不支持原生对话框时回退到「下载」目录（见下文 `bridge.saveExport` 说明）。**分享图片**仍由网关保存到「下载」目录或复制到剪贴板。
 - Tier 2 对 `ui.message` 立即返回、按 `reqId` 异步回包：Kettu 宿主会串行投递同一页面的消息并等待监听器 Promise，慢的网关 API（插件目录、市场、GitHub 检查）不再阻塞脱敏页加载和后续按钮点击。
 - 未迁移进七页控制台的 Settings 子页入口在 0.2.8 全部清除：Routing / Usage 的「设置 ›」按钮从标记与页面移除，供应商编辑器的「在设置中修改」保持隐藏，内置插件行只链接到真实页面；Gateway 的「端口、允许的地址和模型 id › 设置 › 网络与共享」行删除（真实输入项保留在页内嵌设置），Masking 的「设置 › 隐私与安全」入口（开启/关闭脱敏后、无请求卡片、规则按钮、请求详情、上下文文本）改为无死链文案或页内「脱敏设置」锚点。构建期同时清理词典中的旧设置页面包屑（`设置 › 隐私与安全`、`设置 › 网络与共享` 等）。脱敏页的「统计数据接收方（第三方）」折叠块已整体删除。
 - **密钥管理**：Gateway 页常驻显示，直接复用上游 `/api/caller-keys` 密钥库（`caller-keys.json`）：列出内置本机回环默认密钥 `kettu` 与已创建密钥；「新建密钥」填写名称/备注后由网关随机生成 key，明文仅在创建时显示一次（也可在行内点「显示密钥」按需查看），复制通过现有 `/api/copy` → Kettu 宿主剪贴板；支持行内重命名、启停、轮换与移除/吊销，新密钥可用于 `/v1` 鉴权，重启后列表保留。

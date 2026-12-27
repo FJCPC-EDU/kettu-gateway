@@ -36,6 +36,7 @@ function makeEnv(opts = {}) {
   const historyCalls = { replaceState: 0, pushState: 0 }
   const sandbox = {
     console: opts.console || console,
+    Date,
     setTimeout,
     clearTimeout,
     setInterval,
@@ -757,6 +758,47 @@ test('oversized JSON is refused before it can stop the page', async () => {
   assert.equal(host.received.length, 0)
 })
 
+
+test('rate-limited cancel wakes while hidden but normal messages wait', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost((msg, h) => { if (msg.method === 'fast') h.reply(msg, {}) })
+  const env = makeEnv({ host })
+  for (let i = 1; i < env.bridge.RATE_MAX_PER_WINDOW; i++) await env.bridge.rpc('fast')
+  const ctrl = new AbortController()
+  const draft = env.bridge.rpc('draft', {}, { signal: ctrl.signal })
+  const reqId = host.received.at(-1).reqId
+  ctrl.abort()
+  env.document.hidden = true
+  env.dispatchDoc('visibilitychange')
+  await assert.rejects(draft, { name: 'AbortError' })
+  const next = env.bridge.rpc('fast')
+  assert.equal(host.received.at(-1).method, 'draft')
+  t.mock.timers.tick(1200)
+  assert.deepEqual(plain(host.received.at(-1)), { type: 'cancel', reqId })
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  await next
+  assert.equal(host.received.filter(m => m.type === 'cancel').length, 1)
+})
+
+test('hidden timeout frees the request and cancels now, but rejects on return', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost(() => {})
+  const env = makeEnv({ host })
+  let failure
+  const result = env.bridge.rpc('sync').catch(e => { failure = e })
+  env.document.hidden = true
+  env.dispatchDoc('visibilitychange')
+  t.mock.timers.tick(30001)
+  await Promise.resolve()
+  assert.equal(failure, undefined)
+  assert.deepEqual(plain(host.received[1]), { type: 'cancel', reqId: host.received[0].reqId })
+  host.reply(host.received[0], 'late')
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  await result
+  assert.match(failure.message, /timeout: sync/)
+})
 
 test('draft abort removes queued work, cancels only sent work and preserves AbortError', async () => {
   const host = fakeHost(() => {})

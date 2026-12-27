@@ -1688,6 +1688,51 @@ test('plugin folder browse survives the HTTP timeout; export uses its dedicated 
   assert.equal(result.message.result.canceled, true)
 })
 
+test('manual sync cancellation reaches both native attempts and stops late side effects', async () => {
+  const harness = await load({ nativeSend: createFakeGateway() })
+  for (const phase of ['first', 'fallback', 'settings-copy', 'settings-register']) {
+    const listeners = {}, sent = [], effects = []
+    let release
+    harness.exports.init({
+      on(name, fn) { listeners[name] = fn },
+      async call(name, value) {
+        if (name === 'native.send') {
+          sent.push(value)
+          if (value.method === 'gateway.status') listeners['native.message']({ message: { id: value.id, result: makeGatewayState() } })
+        }
+        if (name === 'settings.secret') return new Promise(resolve => { release = resolve })
+        if (name === 'settings.get' && value === 'gatewayOrigin') return makeExportInfo().provider.baseUrl
+        if (['system.clipboard.write', 'providers.register', 'providers.update', 'ui.toast'].includes(name)) effects.push(name)
+      },
+    })
+    await flushMicrotasks()
+    const send = type => listeners['ui.message']({ frame: 'x', message: { type, reqId: 'sync', method: 'kettu.syncRegisteredProvider' } })
+    send('rpc')
+    await flushMicrotasks()
+    assert.equal(sent.at(-1).method, 'bridge.exportInfo')
+    if (phase === 'fallback') {
+      listeners['native.message']({ message: { id: sent.at(-1).id, error: { code: -32601, message: 'unsupported' } } })
+      await flushMicrotasks()
+      assert.equal(sent.at(-1).method, 'kettu.exportInfo')
+    }
+    const id = sent.at(-1).id
+    const reply = () => listeners['native.message']({ message: { id, result: makeExportInfo() } })
+    if (phase.startsWith('settings')) {
+      reply()
+      await flushMicrotasks()
+      send('cancel')
+      release(phase === 'settings-copy' ? '' : TEST_LOOPBACK_KEY)
+    } else {
+      send('cancel')
+      await flushMicrotasks()
+      assert.ok(sent.some(m => m.method === 'cancel' && m.params.id === id))
+      reply()
+    }
+    await flushMicrotasks()
+    assert.deepEqual(effects, [], phase)
+  }
+})
+
 test('clipboard denial never claims a copied key or exposes it in a toast', async () => {
   const harness = await load({ nativeSend: createFakeGateway() })
   const listeners = {}, notices = []

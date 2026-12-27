@@ -54,6 +54,15 @@ func TestMigrationRetryOnceAndForce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(b.MagpieDir(), "settings.json"), []byte(`{"port":19193}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	legacy, err := os.ReadFile(filepath.Join(b.DataDir(), legacyConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLegacyConfig(t, b, "bad")
+	if run(true).OK {
+		t.Fatal("forced failure not returned")
+	}
+	writeLegacyConfig(t, b, json.RawMessage(legacy))
 	run(false)
 	if data, err := os.ReadFile(providers); err != nil || !bytes.Equal(data, deleted) || readSettingsPort(t, b) != 19193 {
 		t.Fatal("replayed deleted providers, groups or port")
@@ -64,8 +73,13 @@ func TestMigrationRetryOnceAndForce(t *testing.T) {
 }
 
 func TestSharedWriteTransactions(t *testing.T) {
-	for _, paths := range [][2]string{{"/api/settings/port", "/api/settings/cors"}, {"/api/provider/save", "/api/groups/save"}} {
-		t.Run(paths[0], func(t *testing.T) {
+	for _, paths := range [][2]string{
+		{"/api/settings/port", "/api/settings/cors"}, {"/api/provider/save", "/api/groups/save"},
+		{"/api/settings/archive", "/api/providers/groups"},
+		{"/api/settings/archive", "/api/providers/groups/fold"},
+		{"/api/settings/archive", "/api/groups/defaults"},
+	} {
+		t.Run(paths[0]+paths[1], func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			second := make(chan struct{})
 			b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

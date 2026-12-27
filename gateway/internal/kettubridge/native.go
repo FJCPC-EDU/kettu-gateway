@@ -263,7 +263,7 @@ func (b *Bridge) handleLan(raw json.RawMessage) (LanNetwork, error) {
 	if err := decodeParams(raw, &params); err != nil {
 		return LanNetwork{}, err
 	}
-	_, port, lan := b.endpoint()
+	_, port, lan, _ := b.endpoint()
 	return buildLanNetwork(strconv.Itoa(port), lan), nil
 }
 
@@ -328,7 +328,7 @@ func (b *Bridge) runPickFolder(ctx context.Context, picker Dialogs, title, def s
 // {path, canceled}: the destination the page then writes through
 // bridge.saveFile. It runs the same one-dialog-at-a-time rule and five
 // minute cap as bridge.chooseFolder.
-func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
+func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage, target *exportTarget) (map[string]any, error) {
 	var params struct {
 		Title       string `json:"title"`
 		DefaultName string `json:"defaultName"`
@@ -362,6 +362,9 @@ func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map
 		}
 		if err != nil {
 			return "", rpcError(CodeInternal, "save dialog failed: "+err.Error(), nil)
+		}
+		if target != nil && strings.TrimSpace(p) != "" {
+			err = target.selectPath(p)
 		}
 		return p, err
 	})
@@ -525,7 +528,7 @@ func cleanDialogText(s string, max int) string {
 // chose (a native "Save as" dialog's answer or a folder the user picked).
 // The parent folder must exist; an existing file is only replaced with
 // overwrite:true. Answer: {ok, path, bytes, overwritten}.
-func (b *Bridge) handleSaveFile(raw json.RawMessage) (map[string]any, error) {
+func (b *Bridge) handleSaveFile(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
 	var params struct {
 		Path      string `json:"path"`
 		Name      string `json:"name"`
@@ -576,7 +579,7 @@ func (b *Bridge) handleSaveFile(raw json.RawMessage) (map[string]any, error) {
 		}
 		overwritten = true
 	}
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
+	if err := writeFileAtomicContext(ctx, path, data, 0o600); err != nil {
 		return nil, rpcError(CodeInternal, "save file: "+err.Error(), nil)
 	}
 	return map[string]any{"ok": true, "path": path, "bytes": len(data), "overwritten": overwritten}, nil

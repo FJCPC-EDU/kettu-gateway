@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -83,6 +84,8 @@ type responseRecorder struct {
 	wroteHeader bool
 	body        bytes.Buffer
 	tooLarge    bool
+	sink        io.Writer // Native exports only.
+	writeErr    error
 }
 
 func newResponseRecorder() *responseRecorder {
@@ -102,6 +105,14 @@ func (r *responseRecorder) WriteHeader(code int) {
 func (r *responseRecorder) Write(p []byte) (int, error) {
 	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
+	}
+	if r.sink != nil {
+		if r.writeErr != nil {
+			return 0, r.writeErr
+		}
+		var n int
+		n, r.writeErr = r.sink.Write(p)
+		return n, r.writeErr
 	}
 	if r.body.Len()+len(p) > httpMaxResponseBytes {
 		r.tooLarge = true
@@ -125,12 +136,16 @@ func (r *responseRecorder) statusCode() int {
 	return r.status
 }
 
+func isPluginPicker(p httpRequestParams) bool {
+	return strings.EqualFold(strings.TrimSpace(p.Method), "POST") && strings.TrimPrefix(strings.SplitN(strings.TrimSpace(p.Path), "?", 2)[0], "/") == "api/plugins/choose"
+}
+
 func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p httpRequestParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, invalidParams("params", "invalid http.request params: "+err.Error())
 	}
-	if strings.EqualFold(strings.TrimSpace(p.Method), "POST") && strings.TrimPrefix(strings.SplitN(strings.TrimSpace(p.Path), "?", 2)[0], "/") == "api/plugins/choose" {
+	if isPluginPicker(p) {
 		return b.pluginsChoose(ctx)
 	}
 	rec, err := b.serveHTTP(ctx, p)
@@ -166,6 +181,10 @@ func (b *Bridge) handleHTTPRequest(ctx context.Context, raw json.RawMessage) (an
 }
 
 func (b *Bridge) serveHTTP(ctx context.Context, p httpRequestParams) (*responseRecorder, error) {
+	return b.serveHTTPTo(ctx, p, nil)
+}
+
+func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.Writer) (*responseRecorder, error) {
 	method := strings.ToUpper(strings.TrimSpace(p.Method))
 	if method == "" {
 		method = http.MethodGet
@@ -268,6 +287,7 @@ func (b *Bridge) serveHTTP(ctx context.Context, p httpRequestParams) (*responseR
 	req = req.WithContext(rctx)
 
 	rec := newResponseRecorder()
+	rec.sink = sink
 	var panicVal any
 	func() {
 		defer func() {
@@ -294,6 +314,9 @@ func (b *Bridge) serveHTTP(ctx context.Context, p httpRequestParams) (*responseR
 	if panicVal != nil {
 		return nil, rpcError(CodeInternal, fmt.Sprintf("handler panic: %v", panicVal), nil)
 	}
+	if rec.writeErr != nil {
+		return nil, rec.writeErr
+	}
 	if rec.tooLarge {
 		return nil, rpcError(CodeInternal, fmt.Sprintf("response exceeds %d bytes", httpMaxResponseBytes), nil)
 	}
@@ -313,12 +336,14 @@ func writeStores(req *http.Request) (providers, settings bool) {
 	path := req.URL.Path
 	switch path {
 	case "/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
-		"/api/provider/peekcert", "/api/provider/balance", "/api/groups/draft", "/api/proxies/test":
+		"/api/provider/peekcert", "/api/provider/balance", "/api/groups/draft", "/api/proxies/test",
+		"/api/groups/community", "/api/groups/updates", "/api/groups/preview":
 		return false, false
 	case "/api/provider/name", "/api/provider/save", "/api/provider/images", "/api/provider/efforts",
 		"/api/provider/delete", "/api/providers/delete", "/api/groups/save", "/api/groups/delete":
 		return true, true
-	case "/api/settings", "/api/set", "/api/masking/import", "/api/masking/allow", "/api/gateway/restart",
+	case "/api/providers/groups", "/api/providers/groups/fold", "/api/groups/defaults",
+		"/api/settings", "/api/set", "/api/masking/import", "/api/masking/allow", "/api/gateway/restart",
 		"/api/plugins/mirror", "/api/plugins/registry", "/api/usage/arrange", "/api/model-price", "/api/nav/fold",
 		"/api/agents-off", "/api/agent-fast", "/api/agents/arrange", "/api/usefor", "/api/usefor/show":
 		return false, true

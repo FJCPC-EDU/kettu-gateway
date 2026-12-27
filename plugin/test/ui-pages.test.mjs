@@ -417,6 +417,21 @@ test('hidden pages: 0 DOM writes on host events while Gateway is shown; idle is 
   assert.equal(d.querySelector('#status')?.textContent || '', '')
 })
 
+test('listener failure and recovery override stale provider data on both gateway labels', async () => {
+  const side = d.querySelector('#sideGw')
+  const card = () => d.querySelector('#gateway .state').textContent
+  const listener = running => w.__kgBridge.__onHostMessage({ type: 'event', event: 'state', data: { running, baseUrl: golden.providers.gateway.url } })
+  const runningLabel = card()
+  listener(false)
+  await waitFor(() => side.classList.contains('off') && card() !== runningLabel, 'stopped on both labels')
+  const stoppedLabel = side.dataset.state
+  assert.equal(d.querySelector('#gateway .gw-chat'), null)
+  listener(true)
+  await waitFor(() => !side.classList.contains('off') && card() === runningLabel, 'listener recovered')
+  assert.notEqual(side.dataset.state, stoppedLabel)
+  assert.ok(d.querySelector('#gateway .gw-chat'))
+})
+
 test('hidden document: 0 DOM writes; deferred host events flush once visible', async () => {
   // Start on Providers so the flush is observable there.
   d.querySelector('#nav [data-view="providers"]').click()

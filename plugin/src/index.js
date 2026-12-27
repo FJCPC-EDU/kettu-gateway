@@ -213,7 +213,7 @@ function init(kettuApi) {
       return hostBridge.importProvidersDraft()
     }
     if (local === 'syncRegisteredProvider') {
-      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale })
+      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale, call: reqId })
     }
     if (local === 'openExternal') {
       return hostBridge.openExternal(params || {}, locale)

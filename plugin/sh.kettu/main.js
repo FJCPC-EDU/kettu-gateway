@@ -1485,11 +1485,11 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function exportInfo(protocol) {
+  function exportInfo(protocol, call) {
     var params = { protocol: protocol }
-    return rpcClient.call('bridge.exportInfo', params).catch(function (err) {
+    return rpcClient.call('bridge.exportInfo', params, call).catch(function (err) {
       if (err && err.code === -32601) {
-        return rpcClient.call('kettu.exportInfo', params)
+        return rpcClient.call('kettu.exportInfo', params, call)
       }
       throw err
     })
@@ -1504,8 +1504,11 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
-    if (!silent) lastSyncedProtocols[protocol] = true
-    return exportInfo(protocol).then(function (info) {
+    function checkActive() {
+      if (opts.call && opts.call.cancelled) throw utils.makeRpcError(-32000, 'Request cancelled')
+    }
+    return exportInfo(protocol, opts.call).then(function (info) {
+      checkActive()
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
       }
@@ -1516,6 +1519,8 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         kettuApi.call('settings.secret', 'loopbackKey'),
         kettuApi.call('settings.get', 'gatewayOrigin'),
       ]).then(function (pair) {
+        checkActive()
+        if (!silent) lastSyncedProtocols[protocol] = true
         var savedSecret = pair[0]
         var savedOrigin = pair[1]
 
@@ -1534,6 +1539,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
             ? kettuApi.call('system.clipboard.write', loopbackKey).then(function () { return true }, function () { return false })
             : Promise.resolve(false)
           return copyPromise.then(function (copied) {
+            checkActive()
             var notice = copied ? utils.t(
               locale,
               'Loopback key copied. Paste it into Plugin Settings -> Loopback Gateway Key to finish syncing.',
@@ -1625,6 +1631,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         var doRegister = function () {
+          checkActive()
           return kettuApi.call('providers.register', registration).then(function (res) {
             registeredIds[registration.id] = true
             lastSyncedProtocols[protocol] = true
@@ -1662,6 +1669,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         return promise.then(function (out) {
+          checkActive()
           if (!silent) {
             var okMsg = utils.t(
               locale,
@@ -2080,7 +2088,7 @@ function init(kettuApi) {
       return hostBridge.importProvidersDraft()
     }
     if (local === 'syncRegisteredProvider') {
-      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale })
+      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale, call: reqId })
     }
     if (local === 'openExternal') {
       return hostBridge.openExternal(params || {}, locale)

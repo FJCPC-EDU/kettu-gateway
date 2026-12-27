@@ -58,8 +58,10 @@ calm = () => true
 let __kgListener
 function __kgListenerChanged(state) {
   if (typeof state?.running !== 'boolean') return
-  __kgListener = { running: state.running, url: state.baseUrl }
+  if (__kgListener?.running === state.running && __kgListener.url === state.baseUrl) return
+  __kgListener = { running: state.running, mine: state.running, url: state.baseUrl }
   renderSideGw()
+  if (view === 'gateway' && providers?.gateway && !document.hidden && !$('#view-gateway').classList.contains('loading')) renderGateway()
 }
 const __kgSideGateway = renderSideGw
 renderSideGw = function (gateway) {
@@ -539,7 +541,7 @@ function __kgNativeStart() {
     } catch { status(t('Could not sync Kettu provider'), 'err') }
     finally { button.disabled = protocol.disabled = false }
   }
-  window.__kgBridge.rpc('gateway.status', {}).then(__kgListenerChanged).catch(() => {})
+  window.__kgBridge.rpc('gateway.status', {}).then(state => { if (!__kgListener) __kgListenerChanged(state) }).catch(() => {})
   __kgWrapRenderLan()
   __kgLanKick()
   // re-read the LAN list whenever Kettu's Gateway page becomes visible again
