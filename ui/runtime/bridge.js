@@ -431,7 +431,7 @@
     })
     if (expected) {
       const n = bytes(body)
-      if (n !== expected) W.console.warn('[kettu-bridge] chunk bytes mismatch: expected ' + expected + ', got ' + n)
+      if (n !== expected) throw new Error('chunk bytes mismatch: expected ' + expected + ', got ' + n)
     }
     return body
   }

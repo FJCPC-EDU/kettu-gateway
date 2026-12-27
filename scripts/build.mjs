@@ -10,10 +10,8 @@ const pluginRoot = path.join(repoRoot, 'plugin')
 const gatewayRoot = path.join(repoRoot, 'gateway')
 const manifestPath = path.join(pluginRoot, 'plugin.json')
 
-// Native program targets (0.3.0 Tier 3): one program per platform/arch pair
-// declared in plugin/plugin.json native.programs. The Go code is portable
-// (Windows PowerShell dialogs, macOS osascript, Linux zenity/kdialog); the
-// default build builds the host target, --all cross-compiles all of them.
+// Compilation targets, not Kettu installation entries. In particular, the
+// Darwin binaries need packaging as .app bundles before they can be declared.
 const TARGETS = [
   { platform: 'win32', arch: 'x64', goos: 'windows', goarch: 'amd64', filename: 'kettu-gateway-win32-x64.exe' },
   { platform: 'linux', arch: 'x64', goos: 'linux', goarch: 'amd64', filename: 'kettu-gateway-linux-x64' },
@@ -52,28 +50,26 @@ function buildPluginJS() {
   })
 }
 
+function validateLocalPrograms(manifest) {
+  const programs = manifest.extensions?.['sh.kettu']?.native?.programs
+  if (!Array.isArray(programs) || programs.length !== 1) {
+    throw new Error('Declare only the local program in plugin.json, not the --all matrix')
+  }
+  const [program] = programs
+  const local = TARGETS.find(t => t.platform === 'win32' && t.arch === 'x64')
+  if (program.platform !== local.platform || program.arch !== local.arch ||
+      program.path !== `./sh.kettu/bin/${local.filename}` || program.url !== undefined) {
+    throw new Error('Expected the local win32-x64 gateway executable in native.programs')
+  }
+}
+
 function buildGateway(targets, version) {
   const goBin = resolveGoBinary()
-  const manifest = readManifest()
-  const declaredPrograms = manifest.extensions?.['sh.kettu']?.native?.programs || []
-  const declaredByKey = new Map(
-    declaredPrograms.map((p) => [`${p.platform}-${p.arch}`, p.path])
-  )
-
   const ldflags = `-s -w -X main.Version=${version}`
 
   for (const target of targets) {
     const key = `${target.platform}-${target.arch}`
-    const relPath = declaredByKey.get(key)
-    if (!relPath) {
-      throw new Error(`Target ${key} is not declared in plugin/plugin.json native.programs`)
-    }
-    const expectedPath = `./sh.kettu/bin/${target.filename}`
-    if (relPath !== expectedPath) {
-      throw new Error(`Manifest path mismatch for ${key}: expected ${expectedPath}, got ${relPath}`)
-    }
-
-    const outPath = path.resolve(pluginRoot, relPath)
+    const outPath = path.join(pluginRoot, 'sh.kettu', 'bin', target.filename)
     fs.mkdirSync(path.dirname(outPath), { recursive: true })
 
     console.log(`[build] Building Go gateway for ${key} (${target.goos}/${target.goarch}) -> ${path.relative(repoRoot, outPath)}`)
@@ -108,6 +104,7 @@ function main() {
   const manifest = readManifest()
   const version = manifest.version || '0.1.0'
 
+  validateLocalPrograms(manifest)
   buildPluginJS()
 
   let selected = TARGETS

@@ -8,7 +8,7 @@ var chunkMod = require('./chunk')
 var bridgeMod = require('./bridge')
 var eventQueueMod = require('./event-queue')
 
-var MAX_PAGE_MESSAGE_BYTES = 1024 * 1024 - 4096
+var MAX_PAGE_MESSAGE_BYTES = rpcMod.MAX_NATIVE_FRAME_BYTES
 
 // Native event notifications (Go bridge contract v1) mapped to page events.
 var EVENT_MAP = {
@@ -279,7 +279,17 @@ function init(kettuApi) {
       }
     }
     return kettuApi.call('ui.postMessage', message, target).catch(function () {
-      return 0
+      // The host can also refuse a burst. Don't replay the operation or
+      // include the rejected payload / host exception in a log or reply.
+      return kettuApi.call('ui.postMessage', {
+        type: replyType,
+        reqId: message.reqId,
+        ok: false,
+        error: utils.makeRpcError(-32000, 'Kettu rejected the gateway reply'),
+      }, target).catch(function () {
+        console.warn('[kettu-gateway] Could not deliver page reply')
+        return 0
+      })
     })
   }
 

@@ -29,8 +29,8 @@ gateway/
                              bridge.capabilities, bridge.chooseFolder,
                              bridge.saveDialog, bridge.openDialog,
                              bridge.saveFile, bridge.readFile, bridge.openPath
-    choosefolder.go          platform dialog commands (PowerShell FolderBrowser/
-                             SaveFile/OpenFile dialogs, osascript, zenity/kdialog)
+    choosefolder_windows.go  Windows Shell COM (IFileOpenDialog/IFileSaveDialog)
+    choosefolder.go          macOS osascript, Linux zenity/kdialog
 ```
 
 The module path of `gateway/` is `github.com/yetone/magpie/gateway` and its
@@ -54,7 +54,7 @@ node scripts/build.mjs
 ```
 
 which bundles `plugin/sh.kettu/main.js` and runs, from `gateway/` (host target
-shown; `node scripts/build.mjs --all` builds every `native.programs` target):
+shown; `node scripts/build.mjs --all` cross-compiles the five raw binaries):
 
 ```
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
@@ -63,11 +63,10 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   -o plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe ./cmd/kettugw
 ```
 
-The Go code is portable (the platform-specific part is the dialog command in
-`internal/kettubridge/choosefolder.go`: Windows PowerShell dialogs, macOS
-`osascript`, Linux `zenity`/`kdialog`). `plugin/plugin.json` `native.programs`
-declares win32-x64, linux-x64/arm64 and darwin-x64/arm64; only the Windows
-target is tested on Windows in this branch's verification.
+The local development manifest declares only win32-x64. The build matrix also
+includes linux-x64/arm64 and darwin-x64/arm64. Cross-compiling does not edit the
+manifest or package a Mac app; Kettu requires a .app even for a non-host Darwin
+entry. The Windows dialogs reuse go-ole and x/sys/windows with CGO_ENABLED=0.
 
 See `../upstream/README.md` for what the build tags mean. The binary is a
 console process (not `-H windowsgui`) because the Kettu host talks JSON-RPC
@@ -76,8 +75,9 @@ over its stdin/stdout; stderr carries logs only.
 Tests and vet from `gateway/`:
 
 ```
-go vet ./...
-go test ./...            # kettubridge unit tests; uses loopback ports 19425+
+go vet -tags nogui ./...
+gofmt -l .
+go test -tags nogui -count=1 ./...            # kettubridge unit tests; uses loopback ports 19425+
 ```
 
 ## Runtime and data directory
@@ -113,7 +113,10 @@ object per line on stdout; logs on stderr). Error codes match the old
 contract: `-32700` parse, `-32600` invalid request, `-32601` method not found,
 `-32602` invalid params (`data.field`), `-32000` internal, `-32001` conflict,
 `-32002` not found. A request without an `id` is a notification (runs, no
-response). Frames over 4 MiB get a parse error.
+response). Input lines over 4 MiB get a parse error. Kettu messages in either direction
+are budgeted at 1,000,000 serialized UTF-8 bytes. Oversized non-chunked replies
+(including encoded file reads) become a small -32000 error with the request id;
+oversized notifications are omitted with a content-free warning.
 
 ### Methods
 
@@ -129,7 +132,7 @@ response). Frames over 4 MiB get a parse error.
 | `gateway.status` | `{}` | current state snapshot `{running, version, startedAt, port, baseUrl, lanEnabled, listenHost, lanAddresses, lanUrls, modelCount, models, uptimeSec, network}` (0.3.0: `network` carries the same block as `bridge.lan`) |
 | `bridge.lan` | `{}` | `{hostname, interfaces:[{name, addresses}], addresses:[{address, url, kind, interface}], primary, primaryUrl, gatewayPort, lanEnabled}` — every up non-loopback interface and the usable LAN IPv4 addresses on the current gateway port (same filter as Magpie's `gateway.LANHosts`: private first, shared/Tailscale next, static public last; proxy TUNs and container/VM host-only bridges left out), regardless of LAN sharing |
 | `bridge.capabilities` | `{}` | `{tier:3, version, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs:[...]}` — what native host features this build and computer have |
-| `bridge.chooseFolder` | `{title?, defaultPath?}` | `{path, canceled}` — system folder picker (Windows: PowerShell FolderBrowserDialog, macOS: osascript, Linux: zenity/kdialog). `""` + `canceled:true` when the user cancels (or the caller cancels); `-32000` when no picker is available; `-32001` when another dialog is open; capped at 5 minutes |
+| `bridge.chooseFolder` | `{title?, defaultPath?}` | `{path, canceled}` — system folder picker (Windows: IFileOpenDialog with FOS_PICKFOLDERS, macOS: osascript, Linux: zenity/kdialog). `""` + `canceled:true` when the user cancels (or the caller cancels); `-32000` when no picker is available; `-32001` when another dialog is open; capped at 5 minutes |
 | `bridge.saveDialog` | `{title?, defaultName?, defaultDir?}` | `{path, canceled}` — system "Save as" dialog (Windows: SaveFileDialog). Defaults are passed to the dialog through the environment, never interpolated into a script. `defaultName` must be a file name, not a path (`-32602`) |
 | `bridge.openDialog` | `{title?, defaultDir?}` | `{path, canceled}` — system "Open file" dialog (Windows: OpenFileDialog) |
 | `bridge.saveFile` | `{path, text \| base64, overwrite?}` | `{ok, path, bytes, overwritten}` — writes the content to the absolute file path the user chose. The parent folder must exist (`-32002`); an existing file is refused without `overwrite:true` (`-32001`); content ≤ 24 MiB; both `text` and `base64` or neither is `-32602` |
@@ -144,7 +147,7 @@ A request with a JSON-RPC `id` can be cancelled mid-flight by a notification:
 {"jsonrpc":"2.0","method":"cancel","params":{"id":"<the request id>"}}
 ```
 
-The request's context is cancelled; `bridge.chooseFolder` / `bridge.saveDialog` / `bridge.openDialog` close their dialog and answer `{path:"", canceled:true}`, and the same applies to `POST /api/plugins/choose` (answered by the bridge directly with the request's context, `{dir}` shape as the vendored route). The `cancel` notification itself has no response. Only one system dialog runs at a time (`-32001` conflict for a second one). The dialog command is argv/env only: the title, starting folder and suggested file name travel as `KG_DLG_TITLE`, `KG_DLG_DEFAULT` and `KG_DLG_DIR` environment variables (macOS/Linux: argument after `--`), never as script text.
+The request's context is cancelled; `bridge.chooseFolder` / `bridge.saveDialog` / `bridge.openDialog` close their dialog and answer `{path:"", canceled:true}`, and the same applies to `POST /api/plugins/choose` (answered by the bridge directly with the request's context, `{dir}` shape as the vendored route). The `cancel` notification itself has no response. Only one system dialog runs at a time (`-32001` conflict for a second one). Windows reports `windows-shell` without invoking COM. An explicit picker request creates the Shell dialog on a locked STA thread. Its modal loop handles cancellation via IFileDialog::Close; names and paths are UTF-16 and Save As requests overwrite confirmation. No script interpreter is involved. The default tests never show a picker: TestServePickerCancellation injects a fake and exercises the HTTP route over stdio. Set KETTU_TEST_REAL_DIALOG=1 only for the interactive Node integration test.
 
 Details worth knowing when wiring the Tier 2 script:
 

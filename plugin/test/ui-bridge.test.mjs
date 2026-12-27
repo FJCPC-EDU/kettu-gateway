@@ -206,6 +206,16 @@ test('rate limiter caps at <=50 messages/s with no drops or reordering', async (
   assert.ok(arrivals[arrivals.length - 1].at - arrivals[0].at >= 1500, 'burst must be throttled across windows')
 })
 
+test('a truncated listing is not delivered as a successful response', async () => {
+  const host = fakeHost((msg, h) => {
+    if (msg.method === 'http.request') h.reply(msg, { chunked: true, transfer: 'short', bytes: 30, chunks: 1 })
+    else if (msg.method === 'http.chunk') h.reply(msg, { data: '{"listings":[]}' })
+    else h.reply(msg, {})
+  })
+  const env = makeEnv({ host })
+  await assert.rejects(env.bridge.httpRequest({ path: '/api/plugins/market' }), /chunk bytes mismatch/)
+})
+
 test('chunked HTTP responses (>700KB) reassemble via http.chunk, 1-based and 0-based', async () => {
   const body = JSON.stringify({ data: 'x'.repeat(800 * 1024) })
   const bytes = Buffer.byteLength(body)

@@ -20,11 +20,6 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-var (
-	execLookPath = exec.LookPath
-	runtimeGOOS  = runtime.GOOS
-)
-
 // Tier 3 (0.3.0): native host capabilities the Tier 2 QuickJS sandbox cannot
 // reach on its own — LAN interface discovery, a native folder picker, native
 // "save as" exports and revealing a saved file in the system file manager.
@@ -45,23 +40,8 @@ type Dialogs interface {
 	OpenFile(ctx context.Context, title, defaultDir string) (string, error)
 }
 
-// HostDialogs is the process's real dialogs: Windows.chooseFolder /
-// savePathCommand / openFilePathCommand (PowerShell dialogs on Windows,
-// osascript on macOS, zenity/kdialog on Linux). Its gui.Windows ChooseFolder
-// stays the headless no-op because the GUI interface has no caller context.
+// HostDialogs uses the platform picker only on an explicit dialog request.
 type HostDialogs struct{}
-
-func (HostDialogs) PickFolder(ctx context.Context, title, defaultPath string) (string, error) {
-	return Windows{}.chooseFolder(ctx, title, defaultPath)
-}
-
-func (HostDialogs) SavePath(ctx context.Context, title, defaultName, defaultDir string) (string, error) {
-	return savePathCommand(ctx, title, defaultName, defaultDir)
-}
-
-func (HostDialogs) OpenFile(ctx context.Context, title, defaultDir string) (string, error) {
-	return openFilePathCommand(ctx, title, defaultDir)
-}
 
 // FolderPicker is the dialogs value a Bridge uses when Options.Dialogs is
 // nil; cmd/kettugw keeps the default (HostDialogs).
@@ -225,17 +205,15 @@ type Capabilities struct {
 	ReadFile       bool     `json:"readFile"`
 	RevealPath     bool     `json:"revealPath"`
 	LanInfo        bool     `json:"lanInfo"`
-	Dialogs        []string `json:"dialogs"` // what the picker runs: powershell | osascript | zenity | kdialog
+	Dialogs        []string `json:"dialogs"` // picker backend: windows-shell | osascript | zenity | kdialog
 }
 
-// dialogBackend names the native dialog program available on this host, ""
+// dialogBackend names the native dialog backend available on this host, ""
 // when none (so the page falls back to typed paths).
 func dialogBackend(goos string, look func(string) (string, error)) string {
 	switch goos {
 	case "windows":
-		if _, err := look("powershell.exe"); err == nil {
-			return "powershell"
-		}
+		return "windows-shell" // in-process; no executable lookup or COM activation
 	case "darwin":
 		if _, err := look("osascript"); err == nil {
 			return "osascript"
@@ -250,12 +228,9 @@ func dialogBackend(goos string, look func(string) (string, error)) string {
 	return ""
 }
 
-// dialogLook is exec.LookPath, a variable so tests can pin a host.
-var dialogLook = execLookPath
-
 var (
-	dialogGoos   = runtimeGOOS
-	dialogLookup = dialogLook
+	dialogGoos   = runtime.GOOS
+	dialogLookup = exec.LookPath
 )
 
 func (b *Bridge) handleCapabilities(raw json.RawMessage) (Capabilities, error) {
@@ -336,7 +311,7 @@ func (b *Bridge) runPickFolder(ctx context.Context, picker Dialogs, title, def s
 	pickCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	dir, err := picker.PickFolder(pickCtx, title, def)
-	if ctx.Err() != nil {
+	if pickCtx.Err() != nil {
 		return map[string]any{"path": "", "canceled": true}, nil
 	}
 	if err != nil {
@@ -382,7 +357,10 @@ func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map
 		pickCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		p, err := picker.SavePath(pickCtx, title, name, dir)
-		if err != nil && ctx.Err() == nil {
+		if pickCtx.Err() != nil {
+			return "", nil
+		}
+		if err != nil {
 			return "", rpcError(CodeInternal, "save dialog failed: "+err.Error(), nil)
 		}
 		return p, err
@@ -430,7 +408,10 @@ func (b *Bridge) handleOpenDialog(ctx context.Context, raw json.RawMessage) (map
 		pickCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		p, err := picker.OpenFile(pickCtx, title, dir)
-		if err != nil && ctx.Err() == nil {
+		if pickCtx.Err() != nil {
+			return "", nil
+		}
+		if err != nil {
 			return "", rpcError(CodeInternal, "file dialog failed: "+err.Error(), nil)
 		}
 		return p, err

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -377,6 +376,135 @@ func TestEventEmitterCoalescesAndRateLimits(t *testing.T) {
 	}
 }
 
+type frameSink chan string
+
+func (s frameSink) Write(p []byte) (int, error) {
+	s <- string(p)
+	return len(p), nil
+}
+
+func TestServePickerCancellation(t *testing.T) {
+	d := &fakeDialogs{block: make(chan struct{}), blockCalls: make(chan struct{}, 1)}
+	b := newNativeTestBridge(t, d)
+	in, send := io.Pipe()
+	out := make(frameSink, 32)
+	done := make(chan error, 1)
+	go func() { done <- b.Serve(t.Context(), in, out) }()
+	defer func() {
+		close(d.block)
+		send.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	next := func(id string) json.RawMessage {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case line := <-out:
+				var msg rpcResponse
+				if json.Unmarshal([]byte(line), &msg) != nil || msg.Error != nil {
+					t.Fatal("invalid JSON-RPC response")
+				}
+				if msg.ID == nil { // event
+					continue
+				}
+				if string(msg.ID) != id {
+					t.Fatalf("expected response %s, got %s", id, msg.ID)
+				}
+				return msg.Result
+			case <-deadline:
+				t.Fatalf("no response for %s", id)
+			}
+		}
+	}
+	fmt.Fprintln(send, `{"jsonrpc":"2.0","id":1,"method":"http.request","params":{"method":"POST","path":"/api/plugins/choose"}}`)
+	select {
+	case <-d.blockCalls:
+	case <-time.After(3 * time.Second):
+		t.Fatal("mock picker never opened")
+	}
+	fmt.Fprintln(send, `{"jsonrpc":"2.0","id":2,"method":"bridge.capabilities"}`)
+	next("2") // the slow picker must not block the next message
+	fmt.Fprintln(send, `{"jsonrpc":"2.0","method":"cancel","params":{"id":1}}`)
+	var res httpInlineResponse
+	if json.Unmarshal(next("1"), &res) != nil || res.Status != 200 || res.Body != `{"dir":""}` {
+		t.Fatal("cancelled picker did not return HTTP 200 with an empty directory")
+	}
+}
+
+func TestWireListingsAndOversizedRead(t *testing.T) {
+	var body []byte
+	b := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	var out bytes.Buffer
+	b.setOut(&out)
+	call := func(method string, params any) rpcResponse {
+		t.Helper()
+		request, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "wire", "method": method, "params": params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if err := b.writeJSON(b.handleLine(t.Context(), request)); err != nil {
+			t.Fatal(err)
+		}
+		line := out.Bytes()
+		if len(line) < 2 || line[len(line)-1] != '\n' || bytes.ContainsAny(line[:len(line)-1], "\r\n") || len(line)-1 > 1_000_000 {
+			t.Fatalf("%s: expected one bounded JSON line, got %d bytes", method, len(line))
+		}
+		var resp rpcResponse
+		if json.Unmarshal(line, &resp) != nil || string(resp.ID) != `"wire"` || resp.JSONRPC != "2.0" {
+			t.Fatalf("%s: invalid response envelope", method)
+		}
+		return resp
+	}
+	for _, n := range []int{1, 42000} {
+		body = []byte("{\r\n\"listings\":[" + strings.Repeat(`{"name":"目录\n\"test\""},`, n) + "{}]\n}\n")
+		resp := call("http.request", map[string]string{"path": "/api/plugins/market"})
+		var meta httpChunkedResponse
+		if json.Unmarshal(resp.Result, &meta) != nil || meta.Chunked != (n > 1) {
+			t.Fatal("unexpected chunk decision")
+		}
+		var got []byte
+		if !meta.Chunked {
+			var inline httpInlineResponse
+			if err := json.Unmarshal(resp.Result, &inline); err != nil {
+				t.Fatal(err)
+			}
+			got = []byte(inline.Body)
+		} else {
+			for i := 0; i < meta.Chunks; i++ {
+				part := call("http.chunk", httpChunkParams{Transfer: meta.Transfer, Seq: i})
+				var chunk httpChunkResult
+				if json.Unmarshal(part.Result, &chunk) != nil || chunk.Seq != i || chunk.Last != (i == meta.Chunks-1) {
+					t.Fatalf("invalid chunk %d", i)
+				}
+				data, err := base64.StdEncoding.DecodeString(chunk.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, data...)
+			}
+		}
+		if !bytes.Equal(body, got) || !json.Valid(got) {
+			t.Fatal("listing bytes changed in transit")
+		}
+	}
+	// Below the file limit and the wire limit before JSON escaping.
+	file := filepath.Join(t.TempDir(), "large.txt")
+	if err := os.WriteFile(file, []byte("private-marker"+strings.Repeat("\n\"", 270000)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resp := call("bridge.readFile", map[string]string{"path": file})
+	if resp.Error == nil || resp.Error.Code != CodeInternal || !strings.Contains(resp.Error.Message, "1 MB") || out.Len() > 512 || bytes.Contains(out.Bytes(), []byte("private-marker")) {
+		t.Fatal("oversized file result must return a small error without content")
+	}
+}
+
 func TestNotificationFrame(t *testing.T) {
 	b, err := New(Options{DataDir: t.TempDir(), Version: "1.2.3"})
 	if err != nil {
@@ -660,12 +788,9 @@ func TestWindowsImpl(t *testing.T) {
 		t.Fatalf("tint should be false in headless mode")
 	}
 	w.SetTextSize(110)
-	// 0.3.0: ChooseFolder opens the system picker (the platform dialog). Its
-	// process runner is swapped here so no real dialog opens; the picked
-	// folder comes from the dialog's stdout.
-	was := runDialogCmd
-	t.Cleanup(func() { runDialogCmd = was })
-	runDialogCmd = func(cmd *exec.Cmd) ([]byte, error) { return []byte("C:/picked/folder\r\n"), nil }
+	was := FolderPicker
+	t.Cleanup(func() { FolderPicker = was })
+	FolderPicker = &fakeDialogs{folder: "C:/picked/folder"}
 	if dir, err := w.ChooseFolder("pick"); err != nil || dir != "C:/picked/folder" {
 		t.Fatalf("ChooseFolder = %q %v", dir, err)
 	}

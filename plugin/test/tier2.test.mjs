@@ -15,7 +15,7 @@ let reqCounter = 0
 function makeGatewayState(overrides = {}) {
   return {
     running: true,
-    version: '0.3.0',
+    version: '0.3.1',
     startedAt: 1766500000000,
     port: 18425,
     baseUrl: 'http://127.0.0.1:18425',
@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.3.0')
-  assert.equal(pkg.version, '0.3.0')
+  assert.equal(manifest.version, '0.3.1')
+  assert.equal(pkg.version, '0.3.1')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -249,22 +249,14 @@ test('manifest, version and bundle meet Kettu plugin constraints', () => {
     assert.ok(ext.permissions.includes(perm), `missing permission ${perm}`)
   }
 
-  // Native program declarations: one entry per platform/arch (0.3.0 Tier 3),
-  // each a local `path` under sh.kettu/bin (never URL-only: a local build has
-  // no release), and the host target (win32-x64) first.
-  assert.ok(Array.isArray(ext.native.programs) && ext.native.programs.length >= 1)
+  // Kettu validates every entry, even on Windows. Cross-compile targets
+  // aren't local programs; Darwin in particular needs a packaged .app.
+  assert.deepEqual(ext.native.programs, [
+    { platform: 'win32', arch: 'x64', path: './sh.kettu/bin/kettu-gateway-win32-x64.exe' },
+  ])
   assert.equal(ext.native.source, 'https://github.com/FJCPC-EDU/kettu-gateway')
   assert.equal(ext.native.start, 'demand')
   assert.equal(ext.native.headless, true)
-  for (const p of ext.native.programs) {
-    assert.ok(['darwin', 'win32', 'linux'].includes(p.platform), 'platform: ' + p.platform)
-    assert.ok(['arm64', 'x64', 'universal'].includes(p.arch), 'arch: ' + p.arch)
-    assert.match(p.path, /^\.\/sh\.kettu\/bin\/kettu-gateway-[a-z0-9]+-[a-z0-9]+(?:\.exe)?$/, 'local program path: ' + p.path)
-    assert.equal(p.url, undefined, 'local builds use path, not url')
-  }
-  const targets = new Set(ext.native.programs.map((p) => `${p.platform}-${p.arch}`))
-  assert.ok(targets.has('win32-x64'), 'host target win32-x64 declared')
-  assert.equal(new Set([...targets]).size, ext.native.programs.length, 'no duplicate platform/arch pair')
 
   for (const locale of ['en', 'zh-CN']) {
     const about = manifest.locales?.[locale]?.about
@@ -393,6 +385,44 @@ test('oversized native reply is replaced with a small -32000 error reply', async
   assert.equal(reply.message.ok, false)
   assert.equal(reply.message.error.code, -32000)
   assert.match(reply.message.error.message, /1 MB/)
+})
+
+test('both outgoing envelopes count UTF-8 bytes after JSON escaping', async () => {
+  const text = '汉\n"'.repeat(145000)
+  const harness = await load({ nativeSend: createFakeGateway({
+    'http.request': () => ({ status: 200, headers: {}, body: text }),
+  }) })
+  const before = harness.native.sent.length
+  const request = await pageCall(harness, { method: 'http.request', params: { method: 'POST', path: '/api/big', body: text } })
+  assert.equal(request?.message.error?.code, -32602)
+  assert.equal(harness.native.sent.length, before)
+  const response = await pageCall(harness, { method: 'http.request', params: { path: '/api/big' } })
+  assert.equal(response?.message.error?.code, -32000)
+  assert.ok(Buffer.byteLength(JSON.stringify(response.message)) < 512)
+})
+
+test('host rejection of a page reply yields a small error for the same frame, never the rejected content', async () => {
+  const harness = await load({ nativeSend: createFakeGateway() })
+  const listeners = {}, posts = []
+  harness.exports.init({
+    on: (name, fn) => { listeners[name] = fn },
+    async call(name, value, target) {
+      if (name === 'native.send') {
+        listeners['native.message']({ message: { id: value.id, result: value.method === 'gateway.status' ? makeGatewayState() : { body: 'private-marker' } } })
+      }
+      if (name === 'ui.postMessage' && value.reqId === 'failed-post') {
+        posts.push({ value, target })
+        if (posts.length === 1) throw new Error('private-marker')
+      }
+    },
+  })
+  await flushMicrotasks()
+  assert.equal(listeners['ui.message']({ frame: 'frame-x', message: { type: 'rpc', reqId: 'failed-post', method: 'http.request', params: { path: '/api/test' } } }), undefined)
+  await flushMicrotasks()
+  assert.equal(posts.length, 2)
+  assert.equal(posts[1].target.frame, 'frame-x')
+  assert.equal(posts[1].value.error.code, -32000)
+  assert.doesNotMatch(JSON.stringify([posts[1], harness.logs]), /private-marker/)
 })
 
 test('http.chunk maps 1-based page seq to 0-based native seq, decodes base64, and carries split UTF-8 across chunks', async () => {
@@ -1419,7 +1449,7 @@ test('declarative views, actions, status.set and ui.setBadge keep working', asyn
   const pageData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'zh-CN' })
   assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
-  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.0'))
+  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.1'))
   assert.equal(pageData.actions, undefined)
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })

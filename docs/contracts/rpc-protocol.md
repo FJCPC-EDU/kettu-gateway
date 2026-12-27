@@ -25,7 +25,7 @@
 ### 1.1 宿主对 Tier 2 ↔ 网关通道的硬约束
 
 - `native.send(message)`：把一个 JSON 值作为**一行**写到网关标准输入；超过 1 MB 的 JSON 失败。
-- `native.message` 事件：网关在标准输出写了**一行 JSON**，其值为 `message`。
+- `native.message` 事件：网关在标准输出写了**一行 JSON**，其值为 `message`。宿主会跳过超长行。0.3.1 起，桥接两侧保守按 1,000,000 字节（含 JSON 转义与封套，不含分隔换行）检查。HTTP 大响应继续用 `http.chunk`，页面拒绝字节数不符的结果；其余超限响应返回同 id 的小型 `-32000` 错误，超限通知仅记录固定告警，不写内容。
 - 网关的**标准错误不是通道**：`stderr` 只写日志，Tier 2 永远不读它。
 - `native.send` 按调用顺序写入；`native.message` 按网关输出顺序到达。
 - 网关自己退出时宿主发 `native.exited`（`outcome`：`stopped` / `ended` / `restarting` / `down`）。Tier 2 只把 `gateway.state` 事件转发给页面，不自行重启网关。

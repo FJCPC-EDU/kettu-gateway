@@ -7,9 +7,9 @@ var DEFAULT_RPC_TIMEOUT_MS = 45000
 // http.request and http.chunk may wait on an upstream call; the page itself
 // gives up at 60 s, so Tier 2 allows the native bridge more headroom.
 var HTTP_RPC_TIMEOUT_MS = 120000
-// Kettu refuses native.send frames over 1 MB of JSON; keep a small margin
-// for the wrapper around the parameters.
-var MAX_NATIVE_FRAME_BYTES = 1024 * 1024 - 4096
+// Count serialized UTF-8 bytes, using the same conservative 1 MB budget
+// as the custom page and the native stdout writer.
+var MAX_NATIVE_FRAME_BYTES = 1000000
 
 function createRpcClient(kettuApi, options) {
   var opts = options || {}

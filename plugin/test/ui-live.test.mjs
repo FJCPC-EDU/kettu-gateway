@@ -90,7 +90,7 @@ async function startGateway(opts = {}) {
     },
   })
   let buf = ''
-  let stderr = ''
+  let stderr = '', invalidLines = 0
   let seq = 0
   const pending = new Map()
   const rawWaiters = new Map()
@@ -101,9 +101,9 @@ async function startGateway(opts = {}) {
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i)
       buf = buf.slice(i + 1)
-      if (!line.trim()) continue
       let msg
-      try { msg = JSON.parse(line) } catch { continue }
+      try { msg = JSON.parse(line) } catch { invalidLines++; continue }
+      if (msg?.jsonrpc !== '2.0' || Buffer.byteLength(line) > 1_000_000) invalidLines++
       if (msg.id !== undefined && pending.has(String(msg.id))) {
         const p = pending.get(String(msg.id))
         pending.delete(String(msg.id))
@@ -157,8 +157,8 @@ async function startGateway(opts = {}) {
       await r.text()
       if (r.status === 200) break
     } catch { /* starting */ }
-    if (child.exitCode !== null) throw new Error('gateway exited early: ' + stderr.slice(-800))
-    if (Date.now() > deadline) throw new Error('gateway did not start: ' + stderr.slice(-800))
+    if (child.exitCode !== null) throw new Error('gateway exited early: ' + child.exitCode)
+    if (Date.now() > deadline) throw new Error('gateway did not start')
     await new Promise((r) => setTimeout(r, 120))
   }
   async function stop(keepData) {
@@ -171,6 +171,7 @@ async function startGateway(opts = {}) {
     if (!keepData) {
       try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
     }
+    assert.equal(invalidLines, 0, 'gateway stdout must contain only bounded JSON-RPC lines')
   }
   return { port, dataDir, tmp, home, downloads, http: httpCall, rpc, send, onResponse, stop, stderr: () => stderr }
 }
@@ -458,7 +459,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.equal(caps.readFile, true)
       assert.equal(caps.revealPath, true)
       assert.equal(caps.lanInfo, true)
-      assert.ok(Array.isArray(caps.dialogs) && caps.dialogs.includes('powershell'), 'Windows picker backend listed: ' + JSON.stringify(caps.dialogs))
+      assert.ok(Array.isArray(caps.dialogs) && caps.dialogs.includes('windows-shell'), 'Windows picker backend listed: ' + JSON.stringify(caps.dialogs))
 
       // bridge.lan lists the real interfaces and addresses on the gateway port.
       const lan = await gw.rpc('bridge.lan', {})
@@ -521,11 +522,23 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok(emptyPath && /-32602|required/.test(String(emptyPath.message)), 'openPath empty: ' + (emptyPath && emptyPath.message))
     })
 
-    await t.test('Tier 3 folder picker: the real /api/plugins/choose route opens and can be cancelled', async () => {
-      // The Plugins page's browse button posts /api/plugins/choose, which runs
-      // Windows.ChooseFolder (the system FolderBrowserDialog). Here the request
-      // is started with its own id and a "cancel" notification closes the
-      // dialog at once, so no user click is needed in the test.
+    await t.test('escaped file replies respect the wire limit without exposing content on stderr', async () => {
+      const file = path.join(gw.tmp, 'wire.txt')
+      const marker = 'private-wire-marker'
+      const text = marker + '\n"目录"\r\n'
+      fs.writeFileSync(file, text)
+      assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
+      fs.writeFileSync(file, text.repeat(40000))
+      await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
+      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.1')
+      assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
+    })
+
+    // The default suite exercises the same route and cancel frame with
+    // fakeDialogs in TestServePickerCancellation. Never pop UI in CI.
+    await t.test('Tier 3 folder picker: the real /api/plugins/choose route opens and can be cancelled', {
+      skip: process.env.KETTU_TEST_REAL_DIALOG !== '1' && 'interactive: set KETTU_TEST_REAL_DIALOG=1 to opt in',
+    }, async () => {
       const id = 'live-choose'
       const choose = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('folder picker route did not answer')), 20000)

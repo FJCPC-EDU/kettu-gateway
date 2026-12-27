@@ -7,11 +7,11 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.0-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.0"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.1"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
-  <a href="#安装与快速开始"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-52525b?style=flat-square&labelColor=27272a" alt="Windows / macOS / Linux"></a>
+  <a href="#安装与快速开始"><img src="https://img.shields.io/badge/platform-Windows%20x64-52525b?style=flat-square&labelColor=27272a" alt="Windows x64"></a>
 </p>
 
 <p>
@@ -138,8 +138,10 @@ flowchart LR
 ```bash
 # 需要 Node.js >= 22 与 Go 1.27+
 node scripts/build.mjs          # 打包 Tier 2 main.js，并构建当前平台的 Go 网关二进制
-# 跨平台构建时传入 --all（构建 plugin.json native.programs 声明的全部平台：win32-x64、linux-x64/arm64、darwin-x64/arm64）
+# 可选：node scripts/build.mjs --all 交叉编译 win32-x64、linux-x64/arm64、darwin-x64/arm64 的裸程序，不改清单。
 ```
+
+0.3.1 的本地开发清单只声明 Windows x64 可执行文件。Kettu 在所有系统上校验每一项；跨平台构建不等于可安装包，macOS 需要先制作 `.app`，不能声明裸程序。
 
 然后在 Kettu 中安装插件：打开「市场 → 已安装 → 从文件夹安装」，选择本仓库的 `plugin/` 目录；也可以把 `plugin/` 目录复制到 Kettu 的插件目录后重启。安装后 Kettu 会自动启动后台网关进程，左侧边栏出现 **Kettu 网关** 入口。
 
@@ -274,10 +276,10 @@ print(resp.choices[0].message.content)
 
 | 原生方法 | 能力 | 补回/改进的旧妥协 | 安全边界 |
 | --- | --- | --- | --- |
-| `bridge.capabilities` | 报告 `tier:3`、平台与可用对话框（`powershell`/`osascript`/`zenity`/`kdialog`） | 页面按能力显示原生按钮，不再假设宿主一定有 | 只读、无参数 |
+| `bridge.capabilities` | 报告 `tier:3`、平台与可用对话框（`windows-shell`/`osascript`/`zenity`/`kdialog`） | 页面按能力显示原生按钮，不再假设宿主一定有 | 只读、无参数 |
 | `bridge.lan` | 本机主机名、上线的非回环网卡（名称 + IPv4）、可用局域网 IPv4 列表（与 Magpie `/api/providers` 同一过滤：私网/共享/静态公网优先，代理 TUN、容器/VM 虚拟网桥排除），带 `http://<ip>:<端口>` 与类型（`local`/`internet`） | Gateway 页新增「本机局域网地址」行：即使局域网共享关闭也显示真实网卡 IP、所属网卡与主机名（旧版 `lanURLs` 只在共享开启时返回，关闭时只看到 127.0.0.1）；`gateway.status` 也带 `network` 字段 | 只读本机网络接口，不探测、不外发 |
 | `bridge.chooseFolder` | 原生文件夹选择对话框，回答 `{path, canceled}` | 插件页 `.pm-browse`「选择本机文件夹」按钮恢复显示并可用（`POST /api/plugins/choose` 也改走同一带上下文的原生选择器）；旧版 `ChooseFolder` 是空操作，只能手填路径 | 只回答用户选中的路径；请求的 `cancel` 帧或 5 分钟超时可关闭对话框；同一时间只允许一个对话框（并发 `-32001`） |
-| `bridge.saveDialog` | 原生「另存为」对话框，回答 `{path, canceled}` | 脱敏词「存为文件」、用量请求 CSV 导出、请求存档下载可用原生另存为；旧版固定写系统 Downloads | 取消则不写；默认文件名/起始目录只经环境变量传给对话框，不拼接脚本 |
+| `bridge.saveDialog` | 原生「另存为」对话框，回答 `{path, canceled}` | 脱敏词「存为文件」、用量请求 CSV 导出、请求存档下载可用原生另存为；旧版固定写系统 Downloads | 取消则不写；默认文件名和起始目录作为参数传给对话框，不拼接脚本 |
 | `bridge.openDialog` | 原生「打开文件」对话框，回答 `{path, canceled}` | 脱敏词「导入 › 选择文件」等文件选择可用原生打开对话框 | 仅返回用户选中的路径 |
 | `bridge.saveFile` | `{path, text\|base64, overwrite}` 写文件，回答 `{ok, path, bytes, overwritten}` | 原生另存为的实际写盘；旧版页面无法下载 | 仅接受绝对文件路径；父目录必须存在（否则 `-32002`）；同名文件默认拒绝覆盖（`-32001`），只有对话框确认后的 `overwrite:true` 才替换；单次 ≤ 24 MiB 文本/二进制 |
 | `bridge.readFile` | `{path, as}` 读文件（UTF-8 文本或 base64） | 原生打开对话框选中的文件内容回传页面（如脱敏词导入、证书导入） | 仅绝对文件路径、≤ 8 MiB，不存在 `-32002`、目录 `-32602` |
@@ -285,7 +287,7 @@ print(resp.choices[0].message.content)
 
 Tier 2 转发：`kettu.chooseFolder` / `kettu.saveDialog` / `kettu.openDialog` / `kettu.saveFile` / `kettu.readFile` / `kettu.openPath` / `kettu.lan` / `kettu.capabilities`（以及 `bridge.*`/裸名别名）→ 原生 `bridge.*`；对话框方法单独用 5 分钟 + 余量超时（`NATIVE_DIALOG_TIMEOUT_MS = 310000`），其余走默认 45 s。页面侧 `ui/runtime/bridge.js` 暴露 `__kgBridge.nativeFolder / nativeSavePath / nativeSaveFile / nativeReadFile / nativeOpenFile / nativeReveal / nativeLan / nativeCapabilities`；原生方法不可用（旧网关 `-32601`、宿主无对话框、取消或失败）时，调用方回退到 0.2.8 的旧路径（手填路径、网关写 Downloads），页面布局与 0.2.8 一致。
 
-Tier 2 原生生命周期健壮性（0.3.0）：`native.send` 在程序已退出但 `native.exited` 尚未到达时失败，Tier 2 会重置运行标记并 `native.start` 重试该调用一次；程序被 Kettu 连续 3 次后「保持停止」（`down`）时 `native.start` 被拒绝，调用得到 `-32000` 且不再继续发送。`bridge.saveDialog`/`bridge.chooseFolder` 期间发送 `{"jsonrpc":"2.0","method":"cancel","params":{"id":"<请求 id>"}}` 通知可取消该请求。Win32 后端使用 PowerShell `FolderBrowserDialog`/`SaveFileDialog`/`OpenFileDialog`（`-STA -NonInteractive -WindowStyle Hidden`，标题与路径仅经 `KG_DLG_TITLE`/`KG_DLG_DEFAULT`/`KG_DLG_DIR` 环境变量传入），macOS 用 `osascript`、Linux 用 `zenity`/`kdialog`；对话框程序的字面量在 Go 侧单测覆盖。
+Tier 2 原生生命周期健壮性（0.3.0）：`native.send` 在程序已退出但 `native.exited` 尚未到达时失败，Tier 2 会重置运行标记并 `native.start` 重试该调用一次；程序被 Kettu 连续 3 次后「保持停止」（`down`）时 `native.start` 被拒绝，调用得到 `-32000` 且不再继续发送。`bridge.saveDialog`/`bridge.chooseFolder` 期间发送 `{"jsonrpc":"2.0","method":"cancel","params":{"id":"<请求 id>"}}` 通知可取消该请求。0.3.1 起 Windows 在点击后通过进程内 Shell COM 调用 `IFileOpenDialog`（文件夹模式 `FOS_PICKFOLDERS`）和 `IFileSaveDialog`（确认覆盖），不启动脚本宿主；启动、刷新和能力探测不打开对话框。macOS 用 `osascript`、Linux 用 `zenity`/`kdialog`；Go 侧使用无界面模拟验证取消。
 
 **插件设置**（Kettu「插件设置 → Kettu 网关」）
 
@@ -346,11 +348,13 @@ kettu-gateway/
 # 安装插件测试依赖（链接 packages/plugin-api）
 npm.cmd --prefix plugin ci
 
-# 运行插件测试（Tier 2 沙箱 + Tier 1 jsdom 渲染 + 真实网关集成测试；共 100+ 项）
+# 先构建本机二进制以运行隔离网关集成测试；默认不显示选择器。
+node scripts/build.mjs
 node --test plugin/test/*.test.mjs
 
 # 运行 Go 网关测试（含 kettubridge）
-cd gateway && "$LOCALAPPDATA/Programs/Go/bin/go.exe" test -tags nogui ./...
+cd gateway && "$LOCALAPPDATA/Programs/Go/bin/go.exe" test -tags nogui -count=1 ./...
+# 同目录：go vet -tags nogui ./... 及 gofmt -l .
 
 # 重建单文件控制台（≤ 5,000,000 B）
 node scripts/ui-port.mjs upstream/magpie
@@ -361,6 +365,8 @@ node plugin/src/build.mjs
 # 完整构建：Tier 2 脚本 + 当前平台 Go 网关二进制 → plugin/sh.kettu/bin/
 node scripts/build.mjs
 ```
+
+默认套件通过模拟选择器覆盖完整 RPC 取消流程。仅在需要人工验证、允许弹窗的 Windows 桌面，显式设置 `KETTU_TEST_REAL_DIALOG=1` 后运行 `node --test plugin/test/ui-live.test.mjs`。文件方法的大小上限不替代 Kettu 单条 JSON 1 MB 限制，超限时直接返回错误。
 
 改动协议或配置结构前请先阅读 [`docs/contracts/rpc-protocol.md`](./docs/contracts/rpc-protocol.md) 与 [`docs/contracts/config-schema.json`](./docs/contracts/config-schema.json)：两条轨道（Go 网关 / 插件）都按契约实现，需要变更时先改契约再改代码。
 

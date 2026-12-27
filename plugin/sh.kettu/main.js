@@ -682,9 +682,9 @@ var DEFAULT_RPC_TIMEOUT_MS = 45000
 // http.request and http.chunk may wait on an upstream call; the page itself
 // gives up at 60 s, so Tier 2 allows the native bridge more headroom.
 var HTTP_RPC_TIMEOUT_MS = 120000
-// Kettu refuses native.send frames over 1 MB of JSON; keep a small margin
-// for the wrapper around the parameters.
-var MAX_NATIVE_FRAME_BYTES = 1024 * 1024 - 4096
+// Count serialized UTF-8 bytes, using the same conservative 1 MB budget
+// as the custom page and the native stdout writer.
+var MAX_NATIVE_FRAME_BYTES = 1000000
 
 function createRpcClient(kettuApi, options) {
   var opts = options || {}
@@ -1881,7 +1881,7 @@ var chunkMod = require('./chunk')
 var bridgeMod = require('./bridge')
 var eventQueueMod = require('./event-queue')
 
-var MAX_PAGE_MESSAGE_BYTES = 1024 * 1024 - 4096
+var MAX_PAGE_MESSAGE_BYTES = rpcMod.MAX_NATIVE_FRAME_BYTES
 
 // Native event notifications (Go bridge contract v1) mapped to page events.
 var EVENT_MAP = {
@@ -2152,7 +2152,17 @@ function init(kettuApi) {
       }
     }
     return kettuApi.call('ui.postMessage', message, target).catch(function () {
-      return 0
+      // The host can also refuse a burst. Don't replay the operation or
+      // include the rejected payload / host exception in a log or reply.
+      return kettuApi.call('ui.postMessage', {
+        type: replyType,
+        reqId: message.reqId,
+        ok: false,
+        error: utils.makeRpcError(-32000, 'Kettu rejected the gateway reply'),
+      }, target).catch(function () {
+        console.warn('[kettu-gateway] Could not deliver page reply')
+        return 0
+      })
     })
   }
 

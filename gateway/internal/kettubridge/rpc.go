@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"sync"
 	"time"
 )
@@ -267,9 +268,23 @@ func (b *Bridge) writeJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	// json.Marshal escapes CR/LF inside strings; the trailing newline is the
-	// only line break in a frame.
-	data = append(bytes.TrimRight(data, "\r\n"), '\n')
+	// Kettu discards oversized stdout lines before Tier 2 sees the id.
+	// Measure the actual envelope, including JSON escaping, not the raw file.
+	const messageLimit = 1_000_000
+	if len(data) > messageLimit {
+		resp, ok := v.(*rpcResponse)
+		if !ok {
+			log.Print("[kettugw] notification exceeds the 1 MB message limit")
+			return nil
+		}
+		tooLarge := rpcError(CodeInternal, "Response exceeds the 1 MB message limit", nil)
+		data, err = json.Marshal(errorResponse(resp.ID, tooLarge))
+		if err != nil || len(data) > messageLimit { // even the supplied id cannot fit
+			data, _ = json.Marshal(errorResponse(nil, tooLarge))
+		}
+	}
+	// json.Marshal escapes CR/LF inside strings; this is the only line break.
+	data = append(data, '\n')
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
 	if b.out == nil {

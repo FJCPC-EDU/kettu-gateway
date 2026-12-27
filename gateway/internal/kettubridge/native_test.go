@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,7 +91,7 @@ func newNativeTestBridge(t *testing.T, d Dialogs) *Bridge {
 	if err := os.WriteFile(filepath.Join(magpieDir, "settings.json"), []byte(`{"port":18425}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := New(Options{DataDir: dir, Version: "0.3.0", Dialogs: d})
+	b, err := New(Options{DataDir: dir, Version: "0.3.1", Dialogs: d})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,9 +422,7 @@ func TestCapabilitiesReportBackend(t *testing.T) {
 	t.Cleanup(func() { dialogGoos, dialogLookup = wasGoos, wasLook })
 	dialogGoos = "windows"
 	dialogLookup = func(name string) (string, error) {
-		if name == "powershell.exe" {
-			return `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, nil
-		}
+		t.Fatalf("Windows capabilities must not look up %s", name)
 		return "", errors.New("not found")
 	}
 	b := newNativeTestBridge(t, &fakeDialogs{})
@@ -436,71 +433,16 @@ func TestCapabilitiesReportBackend(t *testing.T) {
 	if caps.Tier != 3 || caps.Platform != "windows" || !caps.FolderPicker || !caps.SaveDialog || !caps.OpenFileDialog {
 		t.Fatalf("caps = %+v", caps)
 	}
-	if len(caps.Dialogs) != 1 || caps.Dialogs[0] != "powershell" {
+	if len(caps.Dialogs) != 1 || caps.Dialogs[0] != "windows-shell" {
 		t.Fatalf("dialogs = %v", caps.Dialogs)
 	}
 	// A host without any dialog program: the dialog flags are false so the
 	// page hides the native buttons and keeps the typed-path fallback.
+	dialogGoos = "linux"
 	dialogLookup = func(string) (string, error) { return "", errors.New("not found") }
 	caps, _ = b.handleCapabilities(json.RawMessage("{}"))
 	if caps.Tier != 3 || caps.FolderPicker || caps.SaveDialog || len(caps.Dialogs) != 0 {
 		t.Fatalf("no-dialog caps = %+v", caps)
-	}
-}
-
-func TestChooseFolderCmdIsArgvEnvOnly(t *testing.T) {
-	ctx := context.Background()
-	// Windows: title and default go through the environment, never argv.
-	cmd, err := chooseFolderCmd(ctx, "windows", `a"; Remove-Item -Recurse C:\`+"\n"+`x`, `C:\Start`)
-	if err != nil {
-		t.Skipf("windows dialog command unavailable: %v", err)
-	}
-	script := strings.Join(cmd.Args, " ")
-	if strings.Contains(script, "Remove-Item") || strings.Contains(script, "C:\\Start") {
-		t.Fatalf("title/default interpolated into the script: %q", script)
-	}
-	foundTitle, foundDefault := false, false
-	for _, kv := range cmd.Env {
-		if strings.HasPrefix(kv, "KG_DLG_TITLE=") {
-			foundTitle = true
-		}
-		if strings.HasPrefix(kv, "KG_DLG_DEFAULT=") {
-			foundDefault = true
-		}
-	}
-	if !foundTitle || !foundDefault {
-		t.Fatalf("dialog env missing: %v", cmd.Env)
-	}
-	if err := ctx.Err(); err != nil {
-		t.Fatal(err)
-	}
-	// A newline in the title is stripped from the environment value.
-	for _, kv := range cmd.Env {
-		if strings.HasPrefix(kv, "KG_DLG_TITLE=") && strings.ContainsAny(kv, "\r\n") {
-			t.Fatalf("title kept a line break: %q", kv)
-		}
-	}
-	// macOS: title is an argument after "--", never part of the script.
-	mac, err := chooseFolderCmd(ctx, "darwin", "Pick; rm -rf /", "")
-	if err == nil {
-		if mac.Args[len(mac.Args)-2] != "--" || mac.Args[len(mac.Args)-1] != "Pick; rm -rf /" {
-			t.Fatalf("osascript args = %v", mac.Args)
-		}
-		if strings.Contains(mac.Args[2], "rm -rf") {
-			t.Fatalf("title interpolated into osascript script")
-		}
-	}
-	// Linux: zenity/kdialog absent on this host answers an error, not a panic.
-	if _, err := chooseFolderCmd(ctx, "plan9", "x", ""); err == nil {
-		t.Fatalf("unsupported goos should error")
-	}
-	// Save dialog: the suggested name goes through env, not the script.
-	sc, err := saveDialogCmd(ctx, "windows", `t"x`, `name".csv`, `C:\Dir`)
-	if err == nil {
-		joined := strings.Join(sc.Args, " ")
-		if strings.Contains(joined, `name".csv`) || strings.Contains(joined, "C:\\Dir") {
-			t.Fatalf("save dialog args interpolate values: %q", joined)
-		}
 	}
 }
 
@@ -573,19 +515,5 @@ func TestOpenDialogAndReadFile(t *testing.T) {
 	}
 	if _, rpcErr := rpcCall(t, b, "bridge.readFile", map[string]any{"path": "rel.txt"}); rpcErr == nil || rpcErr.Code != CodeInvalidParams {
 		t.Fatalf("relative readFile = %+v", rpcErr)
-	}
-}
-
-func TestSavePathCommandParsesStdoutAndCancel(t *testing.T) {
-	was := runDialogCmd
-	t.Cleanup(func() { runDialogCmd = was })
-	runDialogCmd = func(cmd *exec.Cmd) ([]byte, error) { return []byte("C:/out/file.csv\r\n"), nil }
-	got, err := savePathCommand(context.Background(), "Save", "file.csv", "")
-	if err != nil || got != "C:/out/file.csv" {
-		t.Fatalf("savePathCommand = %q %v", got, err)
-	}
-	runDialogCmd = func(cmd *exec.Cmd) ([]byte, error) { return nil, errors.New("exit status 1") }
-	if got, err := savePathCommand(context.Background(), "Save", "file.csv", ""); err != nil || got != "" {
-		t.Fatalf("cancelled savePathCommand = %q %v", got, err)
 	}
 }

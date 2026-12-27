@@ -1025,7 +1025,7 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
 
 /* Tier 3 (0.3.0): the native gateway opens the system folder picker for the
  * Plugins page's browse button (POST /api/plugins/choose -> Windows
- * FolderBrowserDialog / osascript / zenity), so the upstream .pm-browse
+ * IFileOpenDialog / osascript / zenity), so the upstream .pm-browse
  * button shows again. A host without a picker answers an error the page
  * reports; the typed path field keeps working. */
 .kg-port .pm-browse { display: inline-flex; }
