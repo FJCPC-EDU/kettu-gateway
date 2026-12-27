@@ -81,6 +81,13 @@ func TestSharedWriteTransactions(t *testing.T) {
 		{"/api/settings/port", "/api/groups/import"},
 		{"/api/settings/port", "/api/groups/restore"},
 		{"/api/settings/port", "/api/importapps"},
+		{"/api/plugins/add", "/api/groups/pin"},
+		{"/api/plugins/remove", "/api/groups/pin"},
+		{"/api/plugins/batch-remove", "/api/groups/pin"},
+		{"/api/backup/import", "/api/groups/pin"},
+		{"/api/davsync/restore", "/api/settings/port"},
+		{"/api/settings/search-api", "/api/groups/pin"},
+		{"/api/settings/search-keys", "/api/groups/pin"},
 		{"/api/settings/port", "/api/privacy-model"},
 		{"/api/settings/port", "/api/image-reader"},
 		{"/api/settings/archive", "/api/providers/groups"},
@@ -117,6 +124,11 @@ func TestSharedWriteTransactions(t *testing.T) {
 				call("GET", "/api/settings")
 				call("GET", "/api/privacy-model")
 				call("GET", "/api/image-reader")
+				call("GET", "/api/plugins")
+				call("GET", "/api/plugins/scan")
+				call("POST", "/api/plugins/check")
+				call("POST", "/api/backup/look")
+				call("POST", "/api/davsync/preview")
 				call("POST", "/api/groups/like")
 				call("POST", "/api/groups/draft")
 				call("POST", "/api/provider/test")

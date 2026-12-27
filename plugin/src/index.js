@@ -84,6 +84,12 @@ function init(kettuApi) {
   var currentLocale = 'en'
   // Panels share this badge. An earlier read must not roll back a later reply or event.
   var statusSeq = 0, appliedStatus = 0
+  var statusRetry = null, syncOnRecovery = false
+  function nextStatus() {
+    if (statusRetry !== null) clearTimeout(statusRetry)
+    statusRetry = null
+    return ++statusSeq
+  }
   var latestState = {
     running: false,
     port: 18425,
@@ -156,13 +162,14 @@ function init(kettuApi) {
     onEvent: function (method, params) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
-          appliedStatus = ++statusSeq
+          appliedStatus = nextStatus()
           latestState = params
           rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
           updateSidebarBadge(params.running ? null : true)
           refreshDeclarativeViews()
           if (hostBridge && params.running) {
+            syncOnRecovery = false
             hostBridge.autoSyncIfEnabled(currentLocale)
           }
         }
@@ -173,7 +180,8 @@ function init(kettuApi) {
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
-      appliedStatus = ++statusSeq
+      appliedStatus = nextStatus()
+      syncOnRecovery = false
       latestState = {
         running: false,
         port: latestState && latestState.port ? latestState.port : 18425,
@@ -196,22 +204,35 @@ function init(kettuApi) {
   var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
-  function readGatewayStatus(params, call) {
-    var seq = ++statusSeq
+  function readGatewayStatus(params, call, recheck) {
+    var seq = nextStatus()
     return rpcClient.call('gateway.status', params || {}, call).then(function (st) {
-      if (seq < appliedStatus || (call && call.cancelled)) return latestState
+      if (seq < appliedStatus || (recheck && seq !== statusSeq) || (call && call.cancelled)) return latestState
       if (st && typeof st.running === 'boolean') {
         appliedStatus = seq
         latestState = st
         updateStatusBar()
         updateSidebarBadge(st.running ? null : true)
+        // A same-address restart can fit between two 500 ms samples. The
+        // custom page owns its own retry; host reads share just one timer.
+        if (!st.running && !call && !recheck && seq === statusSeq) {
+          statusRetry = setTimeout(function () {
+            statusRetry = null
+            if (seq === statusSeq && rpcClient.isRunning()) refreshGatewayStatus(true)
+          }, 600)
+        }
+        if (st.running && recheck) refreshDeclarativeViews()
+        if (st.running && syncOnRecovery) {
+          syncOnRecovery = false
+          hostBridge.autoSyncIfEnabled(currentLocale)
+        }
       }
       return latestState
     })
   }
 
-  function refreshGatewayStatus() {
-    return readGatewayStatus().catch(function () { return latestState })
+  function refreshGatewayStatus(recheck) {
+    return readGatewayStatus(null, null, recheck).catch(function () { return latestState })
   }
 
   function dispatchRpc(method, params, reqId, locale) {
@@ -310,26 +331,24 @@ function init(kettuApi) {
 
   kettuApi.on('settings.changed', function (payload) {
     if (!payload || typeof payload !== 'object') return
-    if (payload.key === 'loopbackKey' || payload.key === 'gatewayOrigin') {
-      if (payload.key === 'loopbackKey') {
-        broadcastToConsole({
-          type: 'event',
-          event: 'host.settings',
-          data: {
-            key: payload.key,
-            secret: !!payload.secret,
-            value: payload.secret ? null : payload.value,
-          },
-        })
-      }
-      if (latestState.running && rpcClient.isRunning()) {
-        hostBridge.autoSyncIfEnabled(currentLocale)
-      }
+    if (payload.key === 'loopbackKey') {
+      broadcastToConsole({
+        type: 'event',
+        event: 'host.settings',
+        data: {
+          key: payload.key,
+          secret: !!payload.secret,
+          value: payload.secret ? null : payload.value,
+        },
+      })
+    } else if (payload.key === 'autoSyncProvider' && payload.value === false) {
+      syncOnRecovery = false
       return
-    }
-    if (payload.key === 'autoSyncProvider' && payload.value !== false && latestState.running && rpcClient.isRunning()) {
-      hostBridge.autoSyncIfEnabled(currentLocale)
-    }
+    } else if (payload.key !== 'gatewayOrigin' && payload.key !== 'autoSyncProvider') return
+    if (!rpcClient.isRunning()) return
+    // Keep only the intent, never a setting value. Recovery reads the latest settings.
+    syncOnRecovery = !latestState.running
+    if (!syncOnRecovery) hostBridge.autoSyncIfEnabled(currentLocale)
   })
 
   kettuApi.on('background.wake', function () {

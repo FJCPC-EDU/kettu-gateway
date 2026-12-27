@@ -1111,6 +1111,110 @@ test('bridge uiState.get/set map native shapes to the page bridge protocol', asy
   assert.deepEqual(sent[3].params, { key: 'magpie.nav', value: null })
 })
 
+test('host-only stopped reads recover once without a state event and allow settings sync', async () => {
+  for (const entry of ['view.data', 'background.wake']) {
+    let running = true
+    const harness = await load({
+      settings: { gatewayOrigin: 'http://127.0.0.1:18425', autoSyncProvider: true },
+      secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+      nativeSend: createFakeGateway({ 'gateway.status': () => makeGatewayState({ running }) }),
+    })
+    const count = method => harness.native.sent.filter(m => m.method === method).length
+    const read = () => entry === 'view.data' ? harness.hook(entry, { view: 'status' }) : harness.emit(entry, {})
+    const change = () => harness.emit('settings.changed', { key: 'gatewayOrigin' })
+    running = false
+    await read()
+    assert.equal(harness.badges.get('gateway-home'), true)
+    const stopped = count('gateway.status')
+    running = true
+    await harness.advance(500)
+    assert.equal(count('gateway.status'), stopped)
+    await harness.advance(4500)
+    assert.equal(count('gateway.status'), stopped + 1, entry)
+    assert.equal(harness.badges.has('gateway-home'), false)
+    assert.ok(harness.statuses.at(-1).includes(':18425'))
+    assert.equal(count('bridge.exportInfo'), 0, 'a status read alone must not register')
+    await change()
+    await flushMicrotasks()
+    assert.equal(count('bridge.exportInfo'), 1)
+    assert.ok(harness.providers.has('kettu-gateway-anthropic'))
+
+    running = false
+    await read()
+    await read()
+    const before = count('gateway.status')
+    await harness.advance(60000)
+    assert.equal(count('gateway.status'), before + 1, 'one shared retry, no polling while stopped')
+    assert.equal(harness.badges.get('gateway-home'), true)
+    await change()
+    await flushMicrotasks()
+    assert.equal(count('bridge.exportInfo'), 1, 'genuinely stopped listener cannot sync')
+  }
+})
+
+test('settings changes during the stopped window coalesce and a newer status invalidates a late retry', async () => {
+  let state = makeGatewayState()
+  const harness = await load({
+    settings: { gatewayOrigin: state.baseUrl, autoSyncProvider: true }, secrets: { loopbackKey: TEST_LOOPBACK_KEY },
+    nativeSend: createFakeGateway({ 'gateway.status': () => state }),
+  })
+  const reads = () => harness.native.sent.filter(m => m.method === 'gateway.status')
+  const syncs = () => harness.native.sent.filter(m => m.method === 'bridge.exportInfo').length
+  const wake = () => harness.emit('background.wake', {})
+  state = makeGatewayState({ running: false })
+  await wake()
+  for (const key of ['loopbackKey', 'gatewayOrigin']) await harness.emit('settings.changed', { key })
+  assert.equal(syncs(), 0)
+  state = makeGatewayState()
+  await harness.advance(1000)
+  assert.equal(syncs(), 1)
+  assert.equal(harness.badges.has('gateway-home'), false)
+
+  for (const by of ['read', 'event']) {
+    state = makeGatewayState({ running: false })
+    await wake()
+    const n = reads().length
+    state = { __noReply: true }
+    await harness.advance(1000)
+    assert.equal(reads().length, n + 1)
+    const retry = reads().at(-1)
+    state = makeGatewayState()
+    if (by === 'read') await wake()
+    else await sendNativeEvent(harness, 'event.state', state)
+    await harness.native.say({ jsonrpc: '2.0', id: retry.id, result: makeGatewayState({ running: false }) })
+    await flushMicrotasks()
+    assert.equal(harness.badges.has('gateway-home'), false, by)
+    await harness.advance(1000)
+    assert.equal(reads().length, n + (by === 'read' ? 2 : 1))
+  }
+  assert.equal(syncs(), 2, 'only the deferred settings change and the native event sync')
+  state = makeGatewayState({ running: false })
+  await wake()
+  const n = reads().length
+  await harness.native.exit({ outcome: 'ended' })
+  await harness.advance(5000)
+  assert.equal(reads().length, n, 'no restart after exit')
+})
+
+test('a newer page request supersedes a host retry before either answers, without a second host timer', async () => {
+  let state = makeGatewayState()
+  const harness = await load({ nativeSend: createFakeGateway({ 'gateway.status': () => state }) })
+  state = makeGatewayState({ running: false })
+  await harness.emit('background.wake', {})
+  state = { __noReply: true }
+  await harness.advance(1000)
+  const retry = harness.native.sent.at(-1)
+  await pageCall(harness, { method: 'gateway.status', reqId: 'panel-read' })
+  const page = harness.native.sent.at(-1)
+  assert.notEqual(retry.id, page.id)
+  await harness.native.say({ jsonrpc: '2.0', id: retry.id, result: makeGatewayState() })
+  await flushMicrotasks()
+  assert.equal(harness.badges.get('gateway-home'), true, 'the late retry cannot clear the badge')
+  await harness.native.say({ jsonrpc: '2.0', id: page.id, result: makeGatewayState({ running: false }) })
+  await harness.advance(5000)
+  assert.equal(harness.native.sent.at(-1).id, page.id, 'the page already owns its follow-up')
+})
+
 test('older status replies cannot overwrite another panel or a newer native event', async () => {
   let hold = false
   const harness = await load({ settings: { autoSyncProvider: false }, nativeSend: createFakeGateway({

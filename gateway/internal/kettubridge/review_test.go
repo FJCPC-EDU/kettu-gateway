@@ -57,6 +57,9 @@ func TestWriteStoreOwnership(t *testing.T) {
 		{false, false, []string{"groups/like", "groups/preview", "plugin-pages/read", "plugin-pages/framed", "masking/preview", "masking/words/export"}},
 		{false, false, []string{"provider/pushlook", "provider/pushupdate", "provider/libraryback", "provider/key"}},
 		{false, true, []string{"plugins/builtin", "usage/clear", "provider-keys", "caller-keys/add-key"}},
+		{true, false, []string{"plugins/add", "plugins/remove", "plugins/batch-remove", "settings/search-api", "settings/search-keys"}},
+		{false, false, []string{"plugins/check", "plugins/choose", "backup/look", "davsync/preview", "davsync/upload", "settings/search-key", "settings/search-quota"}},
+		{true, true, []string{"backup/import", "autobackup/restore", "davsync/save", "davsync/now", "davsync/sync-previewed", "davsync/undo-sync", "davsync/follow-server", "davsync/take-parked", "davsync/restore", "davsync/undo", "davsync/follow"}},
 		{true, false, []string{"groups/pin", "providers/arrange", "provider/models", "usage/deleted", "signin/import", "signin/claude-token", "plugin-signin"}},
 		{true, true, []string{"provider/save", "groups/save", "login/forget", "login/forget-many", "provider/forget", "importapps", "groups/import", "groups/restore"}},
 	} {

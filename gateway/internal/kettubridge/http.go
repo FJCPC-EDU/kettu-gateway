@@ -347,6 +347,7 @@ func writeStores(req *http.Request) (providers, prefs bool) {
 		"/api/provider/test", "/api/provider/teststop", "/api/provider/detect", "/api/provider/list",
 		"/api/provider/peekcert", "/api/provider/balance", "/api/proxies/test",
 		"/api/plugin-pages/read", "/api/plugin-pages/framed",
+		"/api/settings/search-key", "/api/settings/search-quota",
 		"/api/groups/draft", "/api/groups/replay", "/api/groups/plan", "/api/groups/patterns", "/api/groups/share":
 		return false, false
 	// Community metadata uses shared-groups.json, not providers.json. Import
@@ -370,7 +371,16 @@ func writeStores(req *http.Request) (providers, prefs bool) {
 		"/api/plugins/mirror", "/api/plugins/registry", "/api/usage/arrange", "/api/model-price", "/api/nav/fold",
 		"/api/agents-off", "/api/agent-fast", "/api/agents/arrange", "/api/usefor", "/api/usefor/show":
 		return false, true
-	case "/api/signin/import", "/api/signin/claude-token", "/api/plugin-signin", "/api/usage/deleted":
+	// Restores and applied sync plans can replace both stores and restore
+	// plugin picks. Preview and upload-only operations do not apply a plan.
+	case "/api/backup/import", "/api/autobackup/restore",
+		"/api/davsync/save", "/api/davsync/now", "/api/davsync/sync-previewed", "/api/davsync/undo-sync",
+		"/api/davsync/follow-server", "/api/davsync/take-parked", "/api/davsync/restore", "/api/davsync/undo", "/api/davsync/follow":
+		return true, true
+	// setAside/takeBackLeft and search API edits rewrite providers.json.
+	case "/api/plugins/add", "/api/plugins/remove", "/api/plugins/batch-remove",
+		"/api/settings/search-api", "/api/settings/search-keys",
+		"/api/signin/import", "/api/signin/claude-token", "/api/plugin-signin", "/api/usage/deleted":
 		return true, false
 	}
 	family, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/"), "/")
