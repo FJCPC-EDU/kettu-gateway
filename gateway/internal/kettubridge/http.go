@@ -298,15 +298,28 @@ func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.W
 			}
 		}()
 		providers, settings := writeStores(req)
-		// Migration takes both locks in the same order. Protect the whole upstream
-		// read-modify-write, not just the file save.
-		if providers {
-			b.providersMu.Lock()
-			defer b.providersMu.Unlock()
+		// Migration takes both locks in the same order. Protect each upstream
+		// read-modify-write, but let the Save overlay park them during a probe.
+		lock := func() {
+			if providers {
+				b.providersMu.Lock()
+			}
+			if settings {
+				b.settingsMu.Lock()
+			}
 		}
-		if settings {
-			b.settingsMu.Lock()
-			defer b.settingsMu.Unlock()
+		unlock := func() {
+			if settings {
+				b.settingsMu.Unlock()
+			}
+			if providers {
+				b.providersMu.Unlock()
+			}
+		}
+		lock()
+		defer unlock()
+		if providers && settings && req.URL.Path == "/api/provider/save" {
+			req = req.WithContext(providerSaveContext{Context: rctx, lock: lock, unlock: unlock})
 		}
 		if rctx.Err() == nil {
 			b.handler.ServeHTTP(rec, req)
@@ -326,6 +339,23 @@ func (b *Bridge) serveHTTPTo(ctx context.Context, p httpRequestParams, sink io.W
 	}
 
 	return rec, nil
+}
+
+// The pinned GUI overlay invokes this only between the local Save phases.
+// A probe can publish results via local before the handler resumes locked.
+type providerSaveContext struct {
+	context.Context
+	lock, unlock func()
+}
+
+func (c providerSaveContext) KettuProviderSaveProbe(probe func(local func(func()))) {
+	c.unlock()
+	defer c.lock()
+	probe(func(commit func()) {
+		c.lock()
+		defer c.unlock()
+		commit()
+	})
 }
 
 // The GUI stores groups and providers together. Some model preferences and

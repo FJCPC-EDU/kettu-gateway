@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { addProviderSaveOverlay } from './provider-save-overlay.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const providerDir = path.join(root, 'upstream', 'magpie', 'internal', 'provider')
@@ -15,6 +16,7 @@ const groupPath = path.join(providerDir, 'group.go')
 const storePath = path.join(providerDir, 'provider.go')
 const autoListPath = path.join(providerDir, 'autolist.go')
 const modelsPath = path.join(providerDir, 'models.go')
+const keyRefreshPath = path.join(providerDir, 'key_models_refresh.go')
 const marker = 'func PinGroup(id string, on bool) error {\n'
 const original = fs.readFileSync(groupPath, 'utf8')
 let store = fs.readFileSync(storePath, 'utf8')
@@ -24,8 +26,9 @@ store = replaceOnce(store, 'type file struct {\n', `type file struct {
 \tkettuRevision uint64
 
 \t// The fetched catalog can advance even when a pick update cannot be saved.
-\t// Keep the comparison list in the same generation as the saved picks.
-\tKettuAppliedLists map[string][]string \`json:"kettuAppliedLists,omitempty"\`
+\t// Keep the comparison lists in the same generation as the saved picks.
+\tKettuAppliedLists    map[string][]string            \`json:"kettuAppliedLists,omitempty"\`
+\tKettuAppliedKeyLists map[string]map[string][]string \`json:"kettuAppliedKeyLists,omitempty"\`
 
 `)
 store = replaceOnce(store, 'var fileReads atomic.Int64', 'var fileReads atomic.Int64\nvar kettuStoreRevision atomic.Uint64')
@@ -47,7 +50,7 @@ const normalize = `\t// a group as it was read has the models its patterns match
 \t// whatever this magpie writes is from after the carry (CarryNativeFetch)
 \tf.NativeFetchCarried = true
 `
-const pruneApplied = `\tif len(f.KettuAppliedLists) > 0 {
+const pruneApplied = `\tif len(f.KettuAppliedLists) > 0 || len(f.KettuAppliedKeyLists) > 0 {
 \t\tpresent := make(map[string]bool, len(f.Providers))
 \t\tfor _, q := range f.Providers {
 \t\t\tpresent[q.ID] = true
@@ -55,6 +58,7 @@ const pruneApplied = `\tif len(f.KettuAppliedLists) > 0 {
 \t\tfor id := range f.KettuAppliedLists {
 \t\t\tif !present[id] {
 \t\t\t\tdelete(f.KettuAppliedLists, id)
+\t\t\t\tdelete(f.KettuAppliedKeyLists, id)
 \t\t\t}
 \t\t}
 \t}
@@ -132,7 +136,7 @@ func (p Provider) kettuRefetch(ctx context.Context) (ms []catalog.Model, dropped
 \t\t}, stampKept)
 \t\treturn ms, nil, taken, before, err
 \t}
-\tlast, err := kettuSeedAppliedList(p.ID)
+\tlast, err := kettuSeedAppliedList(p.ID, len(p.KeysOn()) > 1 || p.plansMixed())
 \tif err != nil {
 \t\treturn nil, nil, nil, nil, err
 \t}
@@ -140,12 +144,10 @@ func (p Provider) kettuRefetch(ctx context.Context) (ms []catalog.Model, dropped
 \tfor _, id := range last {
 \t\tbefore[id] = true
 \t}
-\tmarks := keyMarks(p.ID)
 \tms, err = p.fetch(ctx)
 \tif err != nil {
 \t\treturn ms, nil, nil, before, err
 \t}
-\trefreshKeyModels(p.ID, marks, keyMarks(p.ID))
 \tif p.listsDecisions() {
 \t\tif _, derr := p.fetchDecide(p.Via(ctx)); derr != nil {
 \t\t\tlog.Println(p.ID + ": " + derr.Error())
@@ -155,7 +157,11 @@ func (p Provider) kettuRefetch(ctx context.Context) (ms []catalog.Model, dropped
 \tif len(now) == 0 {
 \t\treturn ms, nil, nil, before, nil
 \t}
-\tdropped, taken, err = p.kettuApplyList(last, now)
+\tvar keyLists map[string]map[string]bool
+\tif len(p.KeysOn()) > 1 || p.plansMixed() {
+\t\tkeyLists = keyMarks(p.ID)
+\t}
+\tdropped, taken, err = p.kettuApplyList(last, now, keyLists)
 \treturn ms, dropped, taken, before, err
 }
 
@@ -223,7 +229,51 @@ const patchedGroup = path.join(dir, 'group.go')
 const patchedStore = path.join(dir, 'provider.go')
 const patchedAutoList = path.join(dir, 'autolist.go')
 const patchedModels = path.join(dir, 'models.go')
-const overlay = { Replace: { [groupPath]: patchedGroup, [storePath]: patchedStore, [autoListPath]: patchedAutoList, [modelsPath]: patchedModels } }
+const keyRefresh = fs.readFileSync(keyRefreshPath, 'utf8')
+const keySelection = keyRefresh.slice(keyRefresh.indexOf('\t// every model the keys\' lists'), keyRefresh.indexOf('\tif n == 0 {'))
+let applyKeys = replaceOnce(keySelection, '\tvar am map[string][]string\n\tn := 0\n', '\tchanged := false\n')
+applyKeys = replaceOnce(applyKeys, `\t\to, w := before[kid], now[kid]
+\t\tif len(w) == 0 {
+\t\t\tcontinue
+\t\t}`, `\t\tw := now[kid]
+\t\tif len(w) == 0 {
+\t\t\tcontinue // unknown: keep the key's last applied list
+\t\t}
+\t\told, listed := before[kid], kettuListIDs(w)
+\t\tif !slices.Equal(old, listed) {
+\t\t\tbefore[kid] = listed
+\t\t\tchanged = true
+\t\t}
+\t\to := make(map[string]bool, len(old))
+\t\tfor _, id := range old {
+\t\t\to[id] = true
+\t\t}`)
+applyKeys = replaceOnce(applyKeys, '\t\t\t\tif o[own] && !w[own] {', '\t\t\t\tif o[own] && !w[own] && !p.typedByHand(m) {')
+applyKeys = replaceOnce(applyKeys, `\t\tif am == nil {
+\t\t\tam = map[string][]string{}
+\t\t}
+\t\tam[accountKey(kid)] = list
+\t\tn++`, `\t\tif p.AccountModels == nil {
+\t\t\tp.AccountModels = make(map[string][]string)
+\t\t}
+\t\tp.AccountModels[accountKey(kid)] = list
+\t\tchanged = true`)
+const patchedKeyRefresh = path.join(dir, 'key_models_refresh.go')
+const keyStart = keyRefresh.indexOf('// refreshKeyModels carries')
+const keyEnd = keyRefresh.indexOf('// KeyListed is')
+if (keyStart < 0 || keyEnd <= keyStart) throw new Error('Pinned key refresh source changed; review the overlay')
+fs.writeFileSync(patchedKeyRefresh, replaceOnce(keyRefresh, keyRefresh.slice(keyStart, keyEnd), `// Apply the same per-key deltas to the provider being committed, not to
+// the network request's snapshot of the user's picks.
+func applyKeyModels(f *file, p *Provider, now map[string]map[string]bool) bool {
+\tbefore, seeded := f.KettuAppliedKeyLists[p.ID]
+\tif !seeded || len(now) == 0 {
+\t\treturn false
+\t}
+${applyKeys}\treturn changed
+}
+
+`))
+const overlay = { Replace: { [groupPath]: patchedGroup, [storePath]: patchedStore, [autoListPath]: patchedAutoList, [modelsPath]: patchedModels, [keyRefreshPath]: patchedKeyRefresh } }
 fs.writeFileSync(patchedStore, store)
 let autoList = fs.readFileSync(autoListPath, 'utf8')
 autoList = replaceOnce(autoList, ')\n\n// MinRefreshEvery', ')\n\nvar providerPickCommitTestHook = func() {}\n\n// MinRefreshEvery')
@@ -337,18 +387,32 @@ ${commitPicks}}
 // Seed once from the pre-fetch cache (including an empty list). If the
 // seed itself cannot be saved, do not replace that cache. Once seeded,
 // the checkpoint is advanced only by the commit that applies the picks.
-func kettuSeedAppliedList(id string) (last []string, err error) {
+func kettuSeedAppliedList(id string, keyed bool) (last []string, err error) {
 \terr = kettuCommitPicks(id, stampKept, func(f *file, q *Provider) bool {
 \t\tvar seeded bool
 \t\tlast, seeded = f.KettuAppliedLists[id]
-\t\tif seeded || q == nil {
+\t\t_, seededKeys := f.KettuAppliedKeyLists[id]
+\t\tif q == nil || seeded && (!keyed || seededKeys) {
 \t\t\treturn false
 \t\t}
-\t\tif f.KettuAppliedLists == nil {
-\t\t\tf.KettuAppliedLists = make(map[string][]string)
+\t\tif !seeded {
+\t\t\tif f.KettuAppliedLists == nil {
+\t\t\t\tf.KettuAppliedLists = make(map[string][]string)
+\t\t\t}
+\t\t\tlast = kettuListIDs(kettuLiveIDs(id))
+\t\t\tf.KettuAppliedLists[id] = last
 \t\t}
-\t\tlast = kettuListIDs(kettuLiveIDs(id))
-\t\tf.KettuAppliedLists[id] = last
+\t\tif keyed && !seededKeys {
+\t\t\tif f.KettuAppliedKeyLists == nil {
+\t\t\t\tf.KettuAppliedKeyLists = make(map[string]map[string][]string)
+\t\t\t}
+\t\t\tmarks := keyMarks(id)
+\t\t\tlists := make(map[string][]string, len(marks))
+\t\t\tfor key, ids := range marks {
+\t\t\t\tlists[key] = kettuListIDs(ids)
+\t\t\t}
+\t\t\tf.KettuAppliedKeyLists[id] = lists
+\t\t}
 \t\treturn true
 \t})
 \treturn last, err
@@ -363,7 +427,7 @@ func kettuListIDs(ids map[string]bool) []string {
 \treturn out
 }
 
-func (p Provider) kettuApplyList(previous []string, now map[string]bool) (dropped, taken []string, err error) {
+func (p Provider) kettuApplyList(previous []string, now map[string]bool, keyLists map[string]map[string]bool) (dropped, taken []string, err error) {
 \tlatest := kettuListIDs(now)
 \t// Decorate the changed list once outside the write transaction. A
 \t// restored checkpoint can still be handled using the same local catalog.
@@ -385,6 +449,9 @@ func (p Provider) kettuApplyList(previous []string, now map[string]bool) (droppe
 \t\tbefore, listed := aliases.ids(before), aliases.ids(now)
 \t\tvar changed bool
 \t\tdropped, changed = applyFetchedPicks(q, before, listed)
+\t\tif applyKeyModels(f, q, keyLists) {
+\t\t\tchanged = true
+\t\t}
 \t\tif slices.Equal(last, latest) {
 \t\t\treturn changed
 \t\t}
@@ -510,6 +577,87 @@ func TestProviderStoreRejectsStaleSnapshot(t *testing.T) {
   const imports = tests.includes('"time"') ? tests : tests.replace(/import \(([^]*?)\)/, (_, block) => `import (${block}\n\t"time"\n)`)
   autoList = replaceOnce(autoList, commitPicks, '\tproviderPickCommitTestHook()\n' + commitPicks)
   const refreshTests = `
+func TestRefetchMigratesKeyPicksAfterFailedCommit(t *testing.T) {
+	prefillHome(t)
+	var moved atomic.Bool
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		requests.Add(1)
+		var stable string
+		var hasMoving bool
+		switch r.Header.Get("Authorization") {
+		case "Bearer fixture-a":
+			stable, hasMoving = "stable-a", !moved.Load()
+		case "Bearer fixture-b":
+			stable, hasMoving = "stable-b", moved.Load()
+		default:
+			http.Error(w, "unexpected key", 401)
+			return
+		}
+		tail := ""
+		if hasMoving { tail = \x60,{"id":"moving"}\x60 }
+		_, _ = w.Write([]byte(\x60{"data":[{"id":"\x60 + stable + \x60"}\x60 + tail + \x60]}\x60))
+	}))
+	defer srv.Close()
+	const id = "key-relay"
+	if err := Save(Provider{ID: id, Name: "Relay", Chat: srv.URL + "/v1", Key: "fixture-a", Keys: []KeyAccount{{Key: "fixture-b"}}}); err != nil { t.Fatal(err) }
+	fetch := func() error {
+		p, err := Find(id)
+		if err != nil { t.Fatal(err) }
+		_, err = p.Fetch(t.Context())
+		return err
+	}
+	if err := fetch(); err != nil { t.Fatal(err) }
+	a, b := keyID("fixture-a"), keyID("fixture-b")
+	if err := SetAccountModels(id, a, []string{"moving", "stable-a", "manual-a"}); err != nil { t.Fatal(err) }
+	before := kettuListIDs(kettuLiveIDs(id))
+	group := Group{ID: "demo", Name: "Before refresh", Match: []string{"stable*"}}
+	if err := SaveGroup(group); err != nil { t.Fatal(err) }
+	bak := Path() + ".bak"
+	if err := os.Remove(bak); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(bak, 0o700); err != nil { t.Fatal(err) }
+	moved.Store(true)
+	err := fetch()
+	if err == nil || !strings.Contains(err.Error(), ".bak") {
+		t.Fatalf("key-only change must report the selection write failure, got %v", err)
+	}
+	if !slices.Equal(before, kettuListIDs(kettuLiveIDs(id))) || !keyMarks(id)[b]["moving"] || requests.Load() != 4 {
+		t.Fatalf("expected one round per fetch, with the same provider IDs and new key list; requests=%d", requests.Load())
+	}
+	check := func(wantA, wantB []string, name string) {
+		t.Helper()
+		f, err := read()
+		if err != nil { t.Fatal(err) }
+		p := f.Providers[0]
+		keys := f.KettuAppliedKeyLists[id]
+		listedB := slices.Clone(wantB)
+		slices.Sort(listedB)
+		if !slices.Equal(f.KettuAppliedLists[id], before) || !slices.Equal(keys[a], wantA[:len(wantA)-1]) || !slices.Equal(keys[b], listedB) {
+			t.Fatalf("checkpoint not in the same generation as picks: provider=%v, keys=%v", f.KettuAppliedLists[id], keys)
+		}
+		if !slices.Equal(p.AccountModels[a], wantA) || !slices.Equal(p.AccountModels[b], wantB) || f.Groups[0].Name != name {
+			t.Fatalf("saved key picks A=%v B=%v, group=%q", p.AccountModels[a], p.AccountModels[b], f.Groups[0].Name)
+		}
+	}
+	check([]string{"moving", "stable-a", "manual-a"}, []string{"stable-b"}, group.Name)
+	if err := os.Remove(bak); err != nil { t.Fatal(err) }
+	group.Name = "Edited during retry"
+	providerPickCommitTestHook = func() {
+		providerPickCommitTestHook = func() {}
+		if err := SaveGroup(group); err != nil { t.Fatal(err) }
+	}
+	defer func() { providerPickCommitTestHook = func() {} }()
+	if err := fetch(); err != nil { t.Fatal(err) }
+	check([]string{"stable-a", "manual-a"}, []string{"stable-b", "moving"}, group.Name)
+	providerPickCommitTestHook = func() { t.Fatal("identical next list tried another pick write") }
+	if err := fetch(); err != nil { t.Fatal(err) }
+	if requests.Load() != 8 { t.Fatalf("got %d requests, want one per key per fetch", requests.Load()) }
+}
+
 func TestRefetchTakingCommitsPicksWithSaveGroup(t *testing.T) {
 \tp, relay := providerRefreshFixture(t)
 \tgroup := Group{ID: "demo", Name: "Before refresh", Match: []string{"kept*"}}
@@ -629,9 +777,9 @@ func providerRefreshFixture(t *testing.T) (Provider, *relayList) {
 \treturn f.Providers[0], r
 }
 `
-  fs.writeFileSync(testReplacement, imports.replace('\t"net/http/httptest"\n', '\t"net/http/httptest"\n\t"os"\n') + regression + refreshTests)
+  fs.writeFileSync(testReplacement, imports.replace('\t"net/http/httptest"\n', '\t"net/http/httptest"\n\t"os"\n\t"sync/atomic"\n') + regression + refreshTests)
 }
-fs.writeFileSync(patchedModels, models)
+fs.writeFileSync(patchedModels, addProviderSaveOverlay(root, dir, overlay, models, replaceOnce))
 fs.writeFileSync(patchedAutoList, autoList)
 fs.writeFileSync(patchedGroup, replaceOnce(original, marker, marker + injected))
 const overlayPath = path.join(dir, 'overlay.json')
