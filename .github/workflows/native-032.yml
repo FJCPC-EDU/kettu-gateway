@@ -1,0 +1,48 @@
+name: Attest Kettu Gateway 0.3.2 for Windows
+on:
+  push:
+    branches: [release/native-v0.3.2]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      SOURCE: 2d897b3e6c7c34278d33c4e299b408f3f9c7492f
+      EXE: plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 2d897b3e6c7c34278d33c4e299b408f3f9c7492f
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build the pinned production gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C upstream/magpie rev-parse HEAD)" = 4a359a7a6e7172ebfb11b539c80377bd4b443ba8
+          node scripts/build.mjs
+          git diff --exit-code
+          test "$("$EXE" --version)" = 0.3.2
+          go version -m "$EXE" | grep -F "vcs.revision=$SOURCE"
+          go version -m "$EXE" | grep -F 'vcs.modified=false'
+          sha256sum "$EXE"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe
+      - name: Create the release at the original merge commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.3.2 "$EXE" --target "$SOURCE" --title 'Kettu Gateway 0.3.2 (Windows x64)' --notes 'Fixes concurrent provider and routing changes, cancellation, gateway state updates and Windows native exports. Built from 2d897b3 with GitHub Actions provenance.'
