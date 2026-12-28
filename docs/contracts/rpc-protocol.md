@@ -1,9 +1,8 @@
-# Kettu Gateway 协议契约（RPC / 消息桥）
+# 历史协议：重建前的 Kettu Gateway（仅供旧配置迁移参考）
 
 > 本文仅说明协议与流程。OAuth 客户端标识、密钥及相关编号均使用占位符，不是可用配置。接入时请使用经授权的应用配置，勿将实际凭据写入仓库。
 
-本文冻结网关（Go）与插件 Tier 2 脚本（`plugin/sh.kettu/main.js`）、插件页面（`plugin/sh.kettu/ui/*.html`）之间的全部通信格式。
-`docs/contracts/config-schema.json` 定义配置数据；本文定义**方法、参数、返回值与事件**。两条轨道都不得偏离本文；需要变更时先改本文再改实现。
+当前版本使用 [Go 桥协议](../../gateway/README.md#bridge-contract-v1) 和 [控制台页面协议](../../ui/README.md)。以下旧方法、数据文件与请求 ID 约定不适用于当前版本。
 
 宿主行为依据本机 Kettu 0.1.101 的 `app.asar` 与随附的 `@kettuai/plugin-api` 1.0.0（已提取到 `packages/plugin-api/`），下文凡标注「宿主」的句子都是核实过的事实。
 
@@ -15,7 +14,7 @@
 |---|---|---|
 | Tier 1 页面 | `plugin/sh.kettu/ui/*.html` | 插件自己的 HTML 面板（`custom` 视图）。页面里只有一个全局 `kettu`：没有网络、没有 `kettu.call`。 |
 | Tier 2 脚本 | `plugin/sh.kettu/main.js` | Kettu 沙盒脚本，持有 `kettu.call` / `kettu.on`。负责与宿主和网关通信。 |
-| 网关 | `gateway/`（Go 标准库） | 本机 HTTP 网关 + JSON-RPC 控制面。作为插件的 `native` 程序运行（Windows x64 二进制名：`kettu-gateway-win32-x64.exe`）。 |
+| 网关 | `gateway/`（旧版 Go） | 本机 HTTP 网关 + JSON-RPC 控制面。作为插件的 `native` 程序运行（Windows x64 二进制名：`kettu-gateway-win32-x64.exe`）。 |
 
 ```
 页面  ── kettu.postMessage ──▶  Tier 2  ── native.send ──▶  网关 stdin   (JSON-RPC 请求，每行一个 JSON)

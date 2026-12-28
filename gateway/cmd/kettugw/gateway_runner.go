@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yetone/magpie/gateway/internal/kettubridge"
@@ -27,20 +29,22 @@ type gatewayRunner struct {
 	mu      sync.Mutex
 	parent  context.Context
 	win     kettubridge.Windows
-	current *gateway.Server
+	current atomic.Pointer[gateway.Server]
 	cancel  context.CancelFunc
 	done    chan struct{}
 	stopped bool
 }
 
 func newGatewayRunner(parent context.Context, win kettubridge.Windows, gw *gateway.Server) *gatewayRunner {
-	r := &gatewayRunner{parent: parent, win: win, current: gw}
+	r := &gatewayRunner{parent: parent, win: win}
 	if gw != nil {
+		r.current.Store(gw)
 		ctx, cancel := context.WithCancel(parent)
 		done := make(chan struct{})
 		r.cancel, r.done = cancel, done
 		go func() {
 			defer close(done)
+			defer r.current.CompareAndSwap(gw, nil)
 			if err := gw.ListenAndServe(ctx); err != nil {
 				// A bind error leaves the control plane alive, as the old
 				// gateway did: the UI can still read state and change the port.
@@ -49,6 +53,15 @@ func newGatewayRunner(parent context.Context, win kettubridge.Windows, gw *gatew
 		}()
 	}
 	return r
+}
+
+func (r *gatewayRunner) Addr() string {
+	if gw := r.current.Load(); gw != nil && r.parent.Err() == nil {
+		if addr := gw.Addr(); r.current.Load() == gw {
+			return addr
+		}
+	}
+	return ""
 }
 
 // Stop ends the gateway this runner serves and waits for it, up to timeout.
@@ -63,10 +76,12 @@ func (r *gatewayRunner) stopLocked(timeout time.Duration) bool {
 	if r.cancel == nil {
 		return true
 	}
+	// Shutdown stops accepting before it finishes draining existing calls.
+	r.current.Store(nil)
 	r.cancel()
 	select {
 	case <-r.done:
-		r.current, r.cancel, r.done = nil, nil, nil
+		r.cancel, r.done = nil, nil
 		return true
 	case <-time.After(timeout):
 		return false
@@ -89,8 +104,12 @@ func (r *gatewayRunner) Restart() map[string]any {
 	ctx, cancel := context.WithCancel(r.parent)
 	done := make(chan struct{})
 	errCh := make(chan error, 1)
+	r.current.Store(gw)
+	r.cancel, r.done = cancel, done
+	r.registerServed(gw)
 	go func() {
 		defer close(done)
+		defer r.current.CompareAndSwap(gw, nil)
 		errCh <- gw.ListenAndServe(ctx)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
@@ -103,28 +122,18 @@ func (r *gatewayRunner) Restart() map[string]any {
 			if err != nil {
 				out["error"] = err.Error()
 			}
-			r.current, r.cancel, r.done = nil, nil, nil
-			r.registerServed(nil)
 			return out
 		default:
 		}
-		if gateway.Running() {
+		if r.Addr() != "" {
 			break
 		}
 		if time.Now().After(deadline) {
-			cancel()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-			}
-			r.current, r.cancel, r.done = nil, nil, nil
-			r.registerServed(nil)
+			r.stopLocked(2 * time.Second)
 			return map[string]any{"ok": false, "reason": "taken", "port": gateway.Port(), "error": "the gateway did not answer after restarting"}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	r.current, r.cancel, r.done = gw, cancel, done
-	r.registerServed(gw)
 	return map[string]any{"ok": true}
 }
 
@@ -139,12 +148,28 @@ func (r *gatewayRunner) registerServed(gw *gateway.Server) {
 }
 
 // gatewayRestartHandler answers POST /api/gateway/restart for the embedded
-// gateway and leaves every other request to the vendored handler.
+// gateway. A successful port change can also recover a failed initial bind.
 func gatewayRestartHandler(next http.Handler, runner *gatewayRunner) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/gateway/restart" {
 			rw.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(rw).Encode(runner.Restart())
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/settings/port" && runner.Addr() == "" {
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			if rec.Code/100 == 2 && runner.Addr() == "" {
+				if result := runner.Restart(); result["ok"] != true {
+					http.Error(rw, "Gateway could not bind the selected port", http.StatusConflict)
+					return
+				}
+			}
+			for k, v := range rec.Header() {
+				rw.Header()[k] = v
+			}
+			rw.WriteHeader(rec.Code)
+			_, _ = rw.Write(rec.Body.Bytes())
 			return
 		}
 		next.ServeHTTP(rw, r)

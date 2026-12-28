@@ -55,9 +55,17 @@ navMorph = (change) => change()
 // Prefer the upstream reduced-motion rendering path: no flying birds,
 // per-frame list movement, animated counters or modal morphs in a panel.
 calm = () => true
+let __kgListener
+function __kgListenerChanged(state) {
+  if (typeof state?.running !== 'boolean') return
+  if (__kgListener?.running === state.running && __kgListener.url === state.baseUrl) return
+  __kgListener = { running: state.running, mine: state.running, url: state.baseUrl }
+  renderSideGw()
+  if (view === 'gateway' && providers?.gateway && !document.hidden && !$('#view-gateway').classList.contains('loading')) renderGateway()
+}
 const __kgSideGateway = renderSideGw
 renderSideGw = function (gateway) {
-  __kgSideGateway(gateway)
+  __kgSideGateway(__kgListener ? { ...(gateway || sideGwAt), ...__kgListener } : gateway)
   const status = $('#sideGw')
   if (!status || status.hidden) return
   const state = t(sideGwAt.running ? 'Running' : 'Stopped')
@@ -276,65 +284,14 @@ function __kgRedirectView(v) {
  * dialog is the answer to a click of the user, who can always cancel it.
  */
 
-// Native folder picker: {ok, dir} | {ok:true, canceled} | {ok:false, unsupported}.
-function __kgNativeFolder(defaultPath) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeFolder) return Promise.resolve({ ok: false, unsupported: true })
-  return B.nativeFolder(defaultPath || '').then((dir) => {
-    if (dir === null || dir === undefined) return { ok: false, unsupported: true }
-    return { ok: true, dir: dir || '', canceled: !dir }
-  })
-}
-
-// Native "Save as" dialog only: answers the chosen path, '' when cancelled,
-// or null when no native dialog is available (fall back to the gateway
-// route). The user can always cancel; nothing is written before a pick.
-function __kgNativeSavePath(defaultName, title, defaultDir) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeSavePath) return Promise.resolve(null)
-  return B.nativeSavePath(defaultName || 'kettu-gateway', title || 'Save file', defaultDir || '').then(
-    (path) => (typeof path === 'string' ? path : null),
-    () => null,
-  )
-}
-
-// Native "Save as" then write: the user picks the path in the system dialog
-// and can cancel it there; the file is written only to that path. Falls back
-// to {ok:false, unsupported:true} when the bridge has no dialog.
-function __kgNativeSaveAs(defaultName, title, data, defaultDir) {
-  return __kgNativeSavePath(defaultName, title, defaultDir).then((path) => {
-    if (path === null) return { ok: false, unsupported: true }
-    if (!path) return { ok: false, canceled: true }
-    return __kgNativeSaveFile(path, data, true).then(
-      (r) => ({ ok: true, path: (r && r.path) || path, bytes: r && r.bytes }),
-      (e) => ({ ok: false, error: e }),
-    )
-  })
-}
-
-// Writes text or {base64} to the chosen path (the user picked it in a native
-// dialog); overwrite:true replaces a same-named file the dialog already
-// confirmed. Rejects with the bridge's error (-32001 conflict, -32002
-// missing folder, ...).
-function __kgNativeSaveFile(path, data, overwrite) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeSaveFile) return Promise.reject(new Error('native save unavailable'))
-  return B.nativeSaveFile(path, data, !!overwrite)
-}
-
-// Raw bytes of a gateway file response for native export: {base64} | null.
-function __kgNativeReadArchive(q) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeFileBase64) return Promise.resolve(null)
-  return B.nativeFileBase64('/api/archive/file', q).catch(() => null)
-}
-
-// The gateway's usage CSV text (GET /api/usage/requests.csv) for the native
-// save path: the same rows Export CSV shows, exactly as the gateway sends them.
-function __kgNativeReadCsv(q) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeReadCsv) return Promise.resolve(null)
-  return B.nativeReadCsv(q).catch(() => null)
+// Keep the destination entirely native, even if the page becomes hidden.
+async function __kgNativeSaveAs(defaultName, title, data) {
+  try {
+    return await window.__kgBridge.nativeCall('saveWords', { defaultName, title, text: data.text }, 385000)
+  } catch (error) {
+    if (error.code === -32601 || error.data?.unavailable) return { unsupported: true }
+    return { error }
+  }
 }
 
 // Native "Open file" for a text file (masking word list import, transfer of a
@@ -344,114 +301,25 @@ function __kgNativeReadCsv(q) {
 //   ''                     the user cancelled
 //   null                   the native dialog is unavailable (caller falls
 //                          back to the page's <input type=file>)
-function __kgNativeOpenText(maxBytes) {
+async function __kgNativeOpenText(maxBytes) {
   const B = window.__kgBridge
-  if (!B || !B.nativeOpenFile || !B.nativeReadFile) return Promise.resolve(null)
-  return B.nativeOpenFile('Choose a file', '').then(
-    (path) => {
-      if (path === null || path === undefined) return null
-      if (!path) return ''
-      const name = String(path).split(/[\\/]/).pop() || 'file'
-      return B.nativeReadFile(path, 'text').then(
-        (r) => {
-          if (!r || typeof r.text !== 'string') return ''
-          if (typeof maxBytes === 'number' && maxBytes > 0 && r.bytes > maxBytes) return { name: name, text: '', tooBig: true }
-          return { name: name, text: r.text }
-        },
-        () => '',
-      )
-    },
-    () => null,
-  )
-}
-// Save into the folder the user picked (or the default folder when empty).
-function __kgNativeSaveTo(folder, name, data, overwrite) {
-  const B = window.__kgBridge
-  if (!B || !B.nativeSaveFile) return Promise.resolve({ ok: false, unsupported: true })
-  const path = folder ? String(folder).replace(/[\\/]+$/, '') + (String(folder).includes('\\') ? '\\' : '/') + name : ''
-  return B.nativeSaveFile(path, data, !!overwrite).then(
-    (r) => ({ ok: true, path: (r && r.path) || path, bytes: r && r.bytes, overwritten: !!(r && r.overwritten) }),
-    (e) => ({ ok: false, error: e }),
-  )
+  if (!B?.nativeOpenFile || !B.nativeReadFile) return null
+  const path = await B.nativeOpenFile('Choose a file', '')
+  if (!path) return path
+  const name = path.split(/[\\/]/).pop() || 'file'
+  const r = await B.nativeReadFile(path, 'text')
+  if (typeof r?.text !== 'string' || r.ok === false) throw new Error('Invalid word list')
+  return { name, text: r.text, tooBig: r.bytes > maxBytes }
 }
 
-// A small notice in the console's own status line (not window.alert).
-function __kgNotify(text, tone) {
+// Only an unavailable native dialog allows the upstream Downloads fallback.
+async function __kgSaveExport(route, query, name, title) {
   try {
-    if (typeof status === 'function') status(String(text), tone || 'ok')
-  } catch (e) { /* best effort */ }
-}
-
-// File-picker fallback for non-native hosts: a plain <input type=file> that
-// the user clicks (the sandboxed page may or may not open it).
-function __kgPickFileDialog(accept, multiple) {
-  return new Promise((resolve) => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    if (accept) input.accept = accept
-    input.multiple = !!multiple
-    input.hidden = true
-    let done = false
-    const finish = (files) => {
-      if (done) return
-      done = true
-      input.remove()
-      resolve(files || [])
-    }
-    input.onchange = () => finish([...(input.files || [])])
-    // focus returns to the page when the dialog closes without a pick
-    input.oncancel = () => finish([])
-    document.body.appendChild(input)
-    try {
-      input.click()
-    } catch (e) {
-      finish([])
-    }
-  })
-}
-
-// Reads the user's chosen files (or, with the native dialog, one file the Go
-// bridge opened for reading): [{ name, data: Uint8Array }].
-function __kgNativeOpenFiles(opts) {
-  const o = opts || {}
-  const B = window.__kgBridge
-  if (B && B.nativeOpenFile && B.nativeReadFile && !o.multiple) {
-    return B.nativeOpenFile(o.title || 'Open file', o.defaultDir || '').then(
-      (path) => {
-        if (!path) return []
-        return B.nativeReadFile(path, o.as || 'base64').then((r) => {
-          const bytes = r && typeof r.base64 === 'string' ? __kgBase64Bytes(r.base64) : __kgUtf8Encode(String((r && r.text) || ''))
-          const name = String(path).split(/[\\/]/).pop() || 'file'
-          return [{ name: name, data: bytes }]
-        })
-      },
-      () => [],
-    )
-  }
-  return __kgPickFileDialog(o.accept || '', !!o.multiple).then(async (files) => {
-    const out = []
-    for (const f of files) {
-      try {
-        out.push({ name: f.name || 'file', data: new Uint8Array(await f.arrayBuffer()) })
-      } catch (e) { /* skip unreadable */ }
-    }
-    return out
-  })
-}
-
-function __kgBase64Bytes(b64) {
-  const bin = atob(String(b64 || '').replace(/\s+/g, ''))
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-function __kgUtf8Encode(text) {
-  return new TextEncoder().encode(String(text == null ? '' : text))
-}
-function __kgBytesToBase64(bytes) {
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-  return btoa(bin)
+    const result = await window.__kgBridge.nativeSaveExport(route, query, name, title)
+    if (result === null) return false
+    if (!result.canceled) status(t('Saved to {path}', { path: result.path }), 'ok')
+  } catch { status(t('Could not save the file'), 'err') }
+  return true
 }
 
 // Live LAN interfaces for the Gateway page: merged into the state snapshot
@@ -637,74 +505,21 @@ function __kgLanKick() {
  * path the user picked in the dialog.
  */
 
-// Plugin page "browse" button (.pm-browse): open the system folder picker,
-// put the returned folder in the install field. Falls back to the typed
-// field when the bridge has no native picker.
-function __kgInstallNativePicker() {
-  const B = window.__kgBridge
-  const form = document.querySelector('#view-plugins .pm-manual')
-  if (!form) return
-  const spec = form.querySelector('.pm-minput')
-  if (!spec) return
-  // The upstream "browse" button is not rendered in the sandbox (no picker),
-  // so add our own next to the field when the bridge supports it.
-  if (!B || !B.nativeFolder) return
-  if (form.querySelector('.kg-native-browse')) return
-  const b = document.createElement('button')
-  b.type = 'button'
-  b.className = 'pm-browse kg-native-browse'
-  b.title = '选择本机上的一个文件夹'
-  b.setAttribute('aria-label', '选择本机上的一个文件夹')
-  b.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.8 2h8.9A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>'
-  let busy = false
-  b.onclick = async () => {
-    if (busy) return
-    busy = true
-    b.disabled = true
-    try {
-      const r = await __kgNativeFolder(spec.value && spec.value.length ? '' : '')
-      if (r && r.ok && r.dir) {
-        spec.value = r.dir
-        spec.dispatchEvent(new Event('input', { bubbles: true }))
-        spec.focus()
-      } else if (r && r.ok && !r.dir) {
-        // cancelled: nothing changes
-      } else if (r && r.error && typeof status === 'function') {
-        status('无法打开文件夹选择器：' + (r.error.message || r.error), 'err')
-      }
-    } finally {
-      busy = false
-      b.disabled = false
-    }
-  }
-  // Place it right before the Install button, inside the .pm-mrow row.
-  const row = form.querySelector('.pm-mrow') || spec
-  if (row && row.classList && row.classList.contains('pm-mrow')) row.append(b)
-  else spec.after(b)
-}
-
-function __kgObserveInstallForm() {
-  const v = document.querySelector('#view-plugins')
-  if (!v) return
-  let scheduled = false
-  const schedule = () => {
-    if (scheduled) return
-    scheduled = true
-    setTimeout(() => {
-      scheduled = false
-      __kgInstallNativePicker()
-    }, 60)
-  }
-  try {
-    new MutationObserver(schedule).observe(v, { childList: true, subtree: true })
-  } catch (e) { /* ignore */ }
-  schedule()
-}
-
 // Start the native UI hooks after the app boots.
 function __kgNativeStart() {
+  const button = $('#kgSyncProvider')
+  if (button) button.onclick = async () => {
+    const protocol = $('#kgProtocol')
+    button.disabled = protocol.disabled = true
+    try {
+      const result = await window.__kgBridge.rpc('kettu.syncRegisteredProvider', { protocol: protocol.value })
+      if (result?.synced) status(t('Kettu provider synced'), 'ok')
+      else status(result?.message || t('Could not sync Kettu provider'), 'err')
+    } catch { status(t('Could not sync Kettu provider'), 'err') }
+    finally { button.disabled = protocol.disabled = false }
+  }
+  window.__kgBridge.checkListener(__kgListenerChanged)
   __kgWrapRenderLan()
-  __kgObserveInstallForm()
   __kgLanKick()
   // re-read the LAN list whenever Kettu's Gateway page becomes visible again
   const v = document.querySelector('#view-gateway')

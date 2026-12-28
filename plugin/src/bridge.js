@@ -41,8 +41,7 @@ function callWithFallback(rpcClient, methods, params, reqId) {
   var index = 0
   function attempt() {
     var method = methods[index++]
-    var callReqId = index === 1 ? reqId : undefined
-    return rpcClient.call(method, params, callReqId).catch(function (err) {
+    return rpcClient.call(method, params, reqId).catch(function (err) {
       if (err && err.code === -32601 && index < methods.length) {
         return attempt()
       }
@@ -185,7 +184,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
 
   function requestHttp(params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('http.request', p, reqId, rpcMod.HTTP_RPC_TIMEOUT_MS)
+    return rpcClient.call('http.request', p, reqId, p.path === '/api/plugins/choose' ? NATIVE_DIALOG_TIMEOUT_MS : rpcMod.HTTP_RPC_TIMEOUT_MS)
   }
 
   function requestChunk(params, reqId, locale) {
@@ -398,7 +397,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
   // minutes and answers canceled when the caller goes away).
   function nativeDialog(name, params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('bridge.' + name, p, reqId, NATIVE_DIALOG_TIMEOUT_MS)
+    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' || name === 'saveWords' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
   }
   function nativeControl(method, params, reqId, locale) {
     var p = ensureParams(params, locale)

@@ -80,7 +80,7 @@
 
   <!-- Column B: Gateway -->
   <rect x="336" y="104" width="620" height="620" rx="16" fill="#14161e" stroke="#2c2f3b"/>
-  <text x="356" y="136" font-size="15" font-weight="700" fill="#f3f4f6">Go 网关（单二进制 · 标准库）</text>
+  <text x="356" y="136" font-size="15" font-weight="700" fill="#f3f4f6">Go 网关（单二进制 · Magpie 核心）</text>
   <text x="356" y="154" font-size="11.5" fill="#8c92a1">HTTP 数据面 + JSON-RPC 2.0 控制面，监听 127.0.0.1 或 0.0.0.0:18425（可热切换）</text>
 
   <!-- B1 -->
@@ -96,7 +96,7 @@
   <!-- B2 -->
   <rect x="352" y="254" width="588" height="64" rx="12" fill="#171922" stroke="#2c2f3b"/>
   <text x="368" y="278" font-size="12.5" font-weight="700" fill="#f3f4f6">② 鉴权与配额</text>
-  <text x="368" y="298" font-size="11.5" fill="#c8ccd6">网关密钥 <tspan fill="#5fd68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">sk-kgw-…</tspan>（仅存 SHA-256） · allowedModels 白名单 · RPM / 日 Token 限流 · loopback key 不受限</text>
+  <text x="368" y="298" font-size="11.5" fill="#c8ccd6">网关密钥 · 客户端访问控制 · 配额</text>
 
   <!-- B3 -->
   <rect x="352" y="330" width="588" height="72" rx="12" fill="#171922" stroke="#2c2f3b"/>
@@ -123,10 +123,10 @@
   <!-- B5 -->
   <rect x="352" y="606" width="588" height="72" rx="12" fill="#171922" stroke="#2c2f3b"/>
   <text x="368" y="630" font-size="12.5" font-weight="700" fill="#f3f4f6">⑤ 控制面 JSON-RPC 2.0（stdin / stdout 每行一帧）</text>
-  <text x="368" y="649" font-size="10.5" fill="#9aa0ad" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">gateway.* · upstreams.*（fetchIcon）· oauth.* · groups.* · keys.* · logs.recent · stats.summary</text>
-  <text x="368" y="666" font-size="10.5" fill="#9aa0ad" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">events: event.gateway.state · event.log.entry · event.oauth.completed</text>
+  <text x="368" y="649" font-size="10.5" fill="#9aa0ad" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">gateway.status · http.request · http.chunk · bridge.*</text>
+  <text x="368" y="666" font-size="10.5" fill="#9aa0ad" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">events: event.state · event.usage · event.plugin.install · event.migration.done</text>
 
-  <text x="368" y="702" font-size="10.5" fill="#8c92a1">观测：RingBuffer 200 条路由日志（按级别 / 类型筛选） · 1440 分钟固定环统计 · 全程脱敏，不含凭证</text>
+  <text x="368" y="702" font-size="10.5" fill="#8c92a1">观测：用量页查看请求与统计 · 可选请求存档 · CSV 导出</text>
 
   <!-- Column C: Upstreams -->
   <rect x="996" y="104" width="252" height="620" rx="16" fill="#14161e" stroke="#252834"/>
@@ -181,5 +181,5 @@
   <!-- Footer strip -->
   <rect x="32" y="744" width="1216" height="48" rx="12" fill="#171922" stroke="#2c2f3b"/>
   <circle cx="54" cy="768" r="3" fill="#ff7b29"/>
-  <text x="68" y="772" font-size="11.5" fill="#a9aebb">数据与隐私：config.json / internal.key 仅存于插件数据目录（原子写入） · 转发日志不含凭证与响应正文 · 所有上游请求只发往你配置的供应商 · 单二进制约 8.6 MB，空闲 Working Set ≈ 10 MB</text>
+  <text x="68" y="772" font-size="11.5" fill="#a9aebb">数据与隐私：设置与供应商存放在插件数据目录的 magpie/ 下。请保护密钥、请求存档与导出文件。</text>
 </svg>

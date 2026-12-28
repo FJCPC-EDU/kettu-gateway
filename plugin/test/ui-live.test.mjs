@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exe = process.platform === 'win32' ? path.resolve(here, '../sh.kettu/bin/kettu-gateway-win32-x64.exe') : ''
 const skip = !exe || !fs.existsSync(exe) ? 'native gateway binary not built (run node scripts/build.mjs)' : false
+const loopbackOnly = process.env.KETTU_TEST_LOOPBACK_ONLY === '1' ? 'isolation: real LAN and tunneling disabled' : false
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -37,12 +38,12 @@ function freePort() {
   })
 }
 
-function startUpstream() {
+function startUpstream(beforeReply) {
   const calls = []
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (c) => (body += c))
-    req.on('end', () => {
+    req.on('end', async () => {
       calls.push({ method: req.method, url: req.url, body })
       if (req.url.startsWith('/v1/models')) {
         res.writeHead(200, { 'content-type': 'application/json' })
@@ -50,6 +51,7 @@ function startUpstream() {
         return
       }
       if (req.url.startsWith('/v1/chat/completions')) {
+        if (beforeReply) await beforeReply()
         let j = {}
         try { j = JSON.parse(body) } catch { /* mock */ }
         const said = (j.messages || []).map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join(' | ')
@@ -391,29 +393,33 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok(!removed.json.keys.some((k) => k.id === made.id), 'removed key is gone')
     })
 
+    await t.test('gateway settings enable LAN sharing and tunnels', { skip: loopbackOnly }, async () => {
+      for (const p of ['/api/settings/lan', '/api/settings/tunnels']) {
+        const r = await gw.http('POST', p, { on: true })
+        assert.equal(r.status, 200, p + ': ' + r.body)
+      }
+      const after = await gw.http('GET', '/api/settings')
+      assert.equal(after.json.lan, true)
+      assert.equal(after.json.tunnels, true)
+      // Turning LAN sharing on creates the gateway's own default sharing key.
+      const sharedKeys = await gw.http('GET', '/api/caller-keys')
+      assert.equal(sharedKeys.status, 200, sharedKeys.body)
+      assert.ok(sharedKeys.json.keys.some((k) => k.lan === true), 'default sharing key listed after LAN on')
+    })
+
     await t.test('gateway settings persist and the Restart button really restarts this process gateway', async () => {
-      for (const [p, body, key, want] of [
-        ['/api/settings/lan', { on: true }, 'lan', true],
-        ['/api/settings/cors', { origins: ['http://localhost:3000'] }, 'corsOrigins', ['http://localhost:3000']],
-        ['/api/settings/tunnels', { on: true }, 'tunnels', true],
-        ['/api/settings/localkey', { on: true }, 'localKey', true],
-        ['/api/settings/bare-ids', { on: true, only: false }, 'bareModelIDs', true],
+      for (const [p, body] of [
+        ['/api/settings/cors', { origins: ['http://localhost:3000'] }],
+        ['/api/settings/localkey', { on: true }],
+        ['/api/settings/bare-ids', { on: true, only: false }],
       ]) {
         const r = await gw.http('POST', p, body)
         assert.equal(r.status, 200, p + ': ' + r.body)
       }
       const after = await gw.http('GET', '/api/settings')
-      assert.equal(after.json.lan, true)
       assert.deepEqual(after.json.corsOrigins, ['http://localhost:3000'])
-      assert.equal(after.json.tunnels, true)
       assert.equal(after.json.localKey, true)
       assert.equal(after.json.bareModelIDs, true)
-
-      // Turning LAN sharing on creates the gateway's own default sharing key
-      // in the caller-keys list (the same store key management reads).
-      const sharedKeys = await gw.http('GET', '/api/caller-keys')
-      assert.equal(sharedKeys.status, 200, sharedKeys.body)
-      assert.ok(sharedKeys.json.keys.some((k) => k.lan === true), 'default sharing key listed after LAN on')
 
       const before = await gw.http('GET', '/api/providers')
       assert.equal(before.json.gateway.running, true)
@@ -450,17 +456,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.equal(onList.find((b) => b.id === 'otel').on, true)
     })
 
-    await t.test('Tier 3 native bridge: capabilities, real LAN interfaces, saveFile/readFile, openPath and the folder picker route', async () => {
-      // bridge.capabilities reports the Tier 3 host features.
-      const caps = await gw.rpc('bridge.capabilities', {})
-      assert.equal(caps.tier, 3)
-      assert.equal(caps.platform, 'windows')
-      assert.equal(caps.saveFile, true)
-      assert.equal(caps.readFile, true)
-      assert.equal(caps.revealPath, true)
-      assert.equal(caps.lanInfo, true)
-      assert.ok(Array.isArray(caps.dialogs) && caps.dialogs.includes('windows-shell'), 'Windows picker backend listed: ' + JSON.stringify(caps.dialogs))
-
+    await t.test('Tier 3 native bridge: real LAN interfaces', { skip: loopbackOnly }, async () => {
       // bridge.lan lists the real interfaces and addresses on the gateway port.
       const lan = await gw.rpc('bridge.lan', {})
       assert.equal(typeof lan.hostname, 'string')
@@ -480,6 +476,17 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       const expOn = await gw.rpc('bridge.exportInfo', { protocol: 'anthropic' })
       assert.ok(Array.isArray(expOn.lanUrls) && expOn.lanUrls.length >= 1, 'lanUrls while LAN is on: ' + JSON.stringify(expOn.lanUrls))
       assert.ok(expOn.lanUrls.every((u) => u.startsWith('http://') && u.endsWith(':' + gw.port)))
+    })
+
+    await t.test('Tier 3 native bridge: capabilities, saveFile/readFile and openPath', async () => {
+      const caps = await gw.rpc('bridge.capabilities', {})
+      assert.equal(caps.tier, 3)
+      assert.equal(caps.platform, 'windows')
+      assert.equal(caps.saveFile, true)
+      assert.equal(caps.readFile, true)
+      assert.equal(caps.revealPath, true)
+      assert.equal(caps.lanInfo, true)
+      assert.ok(Array.isArray(caps.dialogs) && caps.dialogs.includes('windows-shell'), 'Windows picker backend listed: ' + JSON.stringify(caps.dialogs))
 
       // bridge.saveFile: writes text and base64 to the chosen path, refuses
       // overwrite without overwrite:true, refuses a missing folder.
@@ -530,7 +537,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
       fs.writeFileSync(file, text.repeat(40000))
       await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
-      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.1')
+      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.2')
       assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
     })
 
@@ -607,4 +614,182 @@ test('real gateway: local model default and caller keys persist across process r
     if (gw) await gw.stop(true)
     try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
   }
+})
+
+
+test('restart withdraws status and export during drain, failed bind and recovery', { skip, timeout: 45000 }, async () => {
+  const gw = await startGateway()
+  const started = Promise.withResolvers(), drain = Promise.withResolvers()
+  const upstream = await startUpstream(() => { started.resolve(); return drain.promise })
+  const blocker = net.createServer(socket => socket.destroy())
+  try {
+    const saved = await gw.http('POST', '/api/provider/save', {
+      name: 'Drain Mock', chat: 'http://127.0.0.1:' + upstream.port + '/v1', key: 'fixture', models: ['mock-model'],
+    })
+    assert.equal(saved.status, 200)
+    const { id } = (await gw.http('GET', '/api/providers')).json.providers.find(p => p.name === 'Drain Mock')
+    const chat = fetch('http://127.0.0.1:' + gw.port + '/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture' },
+      body: JSON.stringify({ model: id + '/mock-model', messages: [{ role: 'user', content: 'hold' }] }),
+    }).then(async res => { await res.text(); return res.status })
+    await Promise.race([started.promise, chat.then(status => assert.fail('unexpected early response ' + status))])
+    let restarted = false
+    const pending = gw.http('POST', '/api/gateway/restart', {}).finally(() => { restarted = true })
+    const deadline = Date.now() + 5000
+    while ((await gw.rpc('gateway.status')).running) {
+      if (Date.now() >= deadline) assert.fail('listener still advertised during drain')
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    await assert.rejects(gw.rpc('bridge.exportInfo'), /not listening/)
+    assert.equal(restarted, false, 'existing request still draining')
+    // Claim the old port only after Shutdown has stopped accepting connections.
+    for (;;) {
+      try {
+        await new Promise((resolve, reject) => {
+          blocker.once('error', reject)
+          blocker.listen(gw.port, '127.0.0.1', resolve)
+        })
+        break
+      } catch (err) {
+        if (err.code !== 'EADDRINUSE' || Date.now() >= deadline) throw err
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+    }
+    drain.resolve()
+    assert.equal(await chat, 200)
+    assert.equal((await pending).json.ok, false)
+    assert.equal((await gw.rpc('gateway.status')).running, false)
+    await assert.rejects(gw.rpc('bridge.exportInfo'), /not listening/)
+    await new Promise(resolve => blocker.close(resolve))
+    assert.equal((await gw.http('POST', '/api/gateway/restart', {})).json.ok, true)
+    const state = await gw.rpc('gateway.status')
+    assert.equal(state.running, true)
+    assert.equal((await gw.rpc('bridge.exportInfo')).provider.baseUrl, state.baseUrl)
+  } finally {
+    drain.resolve()
+    if (blocker.listening) blocker.close()
+    upstream.server.close()
+    await gw.stop()
+  }
+})
+
+test('provider Save probes leave both stores free and cannot apply a stale result', { skip, timeout: 35000 }, async () => {
+  const gw = await startGateway()
+  const entered = new Map(), waiting = new Map(), calls = []
+  const relay = http.createServer((req, res) => {
+    if (req.url !== '/v1/models') { res.writeHead(404).end(); return }
+    const key = req.headers.authorization?.replace('Bearer ', '')
+    calls.push(key)
+    if (key === 'fixture-refused') { res.writeHead(403).end(); return }
+    const reply = () => res.end(JSON.stringify({ data: [{ id: `${key}-model` }] }))
+    if (!entered.has(key)) { reply(); return }
+    const closed = Promise.withResolvers()
+    res.on('close', closed.resolve)
+    waiting.set(key, reply)
+    entered.get(key).resolve(closed)
+  })
+  await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve))
+  const bounded = async (promise, message) => {
+    let timer
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), 2500)
+      })])
+    } finally { clearTimeout(timer) }
+  }
+  const hold = key => {
+    const signal = Promise.withResolvers()
+    entered.set(key, signal)
+    return bounded(signal.promise, `${key} probe did not start`)
+  }
+  const body = (key, extra = {}) => ({
+    id: 'relay-save', name: 'Relay save', chat: `http://127.0.0.1:${relay.address().port}/v1`,
+    models: ['typed-model'], key, ...extra,
+  })
+  const save = (key, extra) => gw.http('POST', '/api/provider/save', body(key, extra))
+  const ok = result => assert.equal(result.status, 200, result.body)
+  const stored = () => JSON.parse(fs.readFileSync(path.join(gw.dataDir, 'magpie', 'providers.json'), 'utf8'))
+  const limits = () => JSON.parse(fs.readFileSync(path.join(gw.dataDir, 'magpie', 'settings.json'), 'utf8')).modelOutputs
+  const live = path.join(gw.dataDir, 'magpie', 'models', 'relay-save.json')
+  const settings = () => gw.http('GET', '/api/settings')
+  try {
+    for (const [i, key] of ['fixture-added', 'fixture-replaced'].entries()) {
+      const probing = hold(key)
+      const pending = save(key, { new: i === 0, outputs: { '*': 100 } })
+      await probing
+      const origins = [`http://localhost:${22000 + i}`]
+      ok(await bounded(gw.http('POST', '/api/settings/cors', { origins }), 'settings save queued behind provider Save probe'))
+      ok(await bounded(gw.http('POST', '/api/groups/save', {
+        id: 'edit-during-save', name: `Edit ${i}`, members: ['relay-save/typed-model'],
+      }), 'group save queued behind provider Save probe'))
+      assert.deepEqual((await settings()).json.corsOrigins, origins)
+      assert.equal(stored().groups.find(g => g.id === 'edit-during-save').name, `Edit ${i}`)
+      if (i === 0) {
+        // A settings-only provider save must win even if it leaves Edited intact.
+        ok(await bounded(save(key, { outputs: { '*': 222 } }), 'new limit queued behind provider Save probe'))
+        waiting.get(key)()
+        ok(await pending)
+        assert.equal(limits()['relay-save/*'], 222)
+        assert.ok(fs.readFileSync(live, 'utf8').includes(`${key}-model`), 'new provider list was not published')
+      } else {
+        // The later save must commit before its fetch waits for the earlier round.
+        const newer = save('fixture-newer', { name: 'Newer edit', listOff: true })
+        const deadline = Date.now() + 2500
+        while (stored().providers.find(p => p.id === 'relay-save').key !== 'fixture-newer') {
+          assert.ok(Date.now() < deadline, 'newer save could not commit during old probe')
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+        waiting.get(key)()
+        ok(await pending)
+        ok(await newer)
+        const p = stored().providers.find(p => p.id === 'relay-save')
+        assert.equal(p.key, 'fixture-newer')
+        assert.equal(p.name, 'Newer edit')
+        assert.equal(limits()['relay-save/*'], 222, 'superseded probe changed the newer settings')
+        assert.ok(!fs.existsSync(live) || !fs.readFileSync(live, 'utf8').includes(`${key}-model`), 'the old probe published a stale model')
+      }
+    }
+    ok(await save('fixture-refused', { listOff: false }))
+    assert.equal(stored().providers.find(p => p.id === 'relay-save').key, 'fixture-refused', 'probe refusal must not undo the local save')
+
+    const probing = hold('fixture-cancel')
+    const result = new Promise(resolve => gw.onResponse('cancel-save', resolve))
+    gw.send({ jsonrpc: '2.0', id: 'cancel-save', method: 'http.request', params: {
+      method: 'POST', path: '/api/provider/save', body: JSON.stringify(body('fixture-cancel')),
+    } })
+    const closed = await probing
+    gw.send({ jsonrpc: '2.0', method: 'cancel', params: { id: 'cancel-save' } })
+    assert.match((await bounded(result, 'no aborted Save response')).error?.message, /cancel/i)
+    await bounded(closed.promise, 'provider did not stop the canceled probe')
+    assert.equal(stored().providers.find(p => p.id === 'relay-save').key, 'fixture-cancel', 'cancel leaves the already committed local save')
+    assert.deepEqual(calls, ['fixture-added', 'fixture-replaced', 'fixture-refused', 'fixture-cancel'])
+  } finally {
+    relay.closeAllConnections()
+    await new Promise(resolve => relay.close(resolve))
+    await gw.stop()
+  }
+})
+
+test('concurrent port and CORS updates keep both values and move the actual listener', { skip, timeout: 40000 }, async () => {
+  const gw = await startGateway()
+  try {
+    const port = await freePort()
+    const origins = ['http://localhost:31991']
+    const updates = await Promise.all([
+      gw.http('POST', '/api/settings/port', { port }),
+      gw.http('POST', '/api/settings/cors', { origins }),
+    ])
+    for (const result of updates) assert.equal(result.status, 200)
+    const prefs = (await gw.http('GET', '/api/settings')).json
+    assert.equal(prefs.port, port)
+    assert.deepEqual(prefs.corsOrigins, origins)
+    const st = await gw.rpc('gateway.status')
+    assert.equal(st.running, true)
+    assert.equal(st.port, port)
+    assert.equal(st.baseUrl, `http://127.0.0.1:${port}`)
+    assert.equal((await gw.rpc('bridge.exportInfo')).provider.baseUrl, st.baseUrl)
+    const res = await fetch(st.baseUrl + '/')
+    await res.text()
+    assert.equal(res.status, 200)
+  } finally { await gw.stop() }
 })

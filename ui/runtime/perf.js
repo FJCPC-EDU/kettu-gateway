@@ -129,7 +129,9 @@ function __kgSearch(input, draw) {
 // One index per Add sheet (never retain a previous providers response). The
 // short sections, signing controls and partner cards keep their original DOM.
 function __kgCatalog(root) {
-  const page = $('#view-providers')
+  const view = $('#view-providers')
+  // A first provider is inline; later additions scroll inside the dialog.
+  const page = $('#pvBack') ? $('#addSheet') : view
   const records = providers.presets
   const windowAbove = 96
   const ids = new Map(records.map(p => [p.id, p]))
@@ -259,12 +261,12 @@ function __kgCatalog(root) {
   }
   let frame = 0, cancelOpen, resized = false
   function update(measure) {
-    if (!document.hidden && !page.hidden && root.isConnected) {
+    if (!document.hidden && !view.hidden && !page.hidden && root.isConnected) {
       for (const part of sections.values()) layout(part, measure)
     }
   }
   function schedule() {
-    if (!frame && !page.hidden && !cancelOpen) frame = requestAnimationFrame(() => {
+    if (!frame && !view.hidden && !page.hidden && !cancelOpen) frame = requestAnimationFrame(() => {
       frame = 0
       update(resized)
       resized = false
@@ -287,7 +289,7 @@ function __kgCatalog(root) {
       // Typing earlier runs the filtered draw instead of the initial one.
       root.append(el('div', 'skeleton sk-line'))
       cancelOpen = __kgAfterPaint(() => {
-        if (page.hidden) providersBehind = true
+        if (view.hidden || page.hidden) providersBehind = true
         else if (root.isConnected) draw()
       })
     },

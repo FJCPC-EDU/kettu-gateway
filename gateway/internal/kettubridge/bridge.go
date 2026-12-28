@@ -5,14 +5,15 @@
 // on stdin/stdout. This package implements bridge contract v1:
 //
 //	http.request {method,path,query?,body?} -> {status,headers,body}
-//	  (or {chunked:true,transfer,bytes,chunks} when the serialized answer is
+//	  (or {status,headers,chunked:true,transfer,bytes,chunks} when the serialized answer is
 //	   larger than 700 KiB; http.chunk {transfer,seq} returns <=512 KiB base64)
 //	http.chunk {transfer,seq} -> {transfer,seq,data,last,chunks,bytes}
 //	bridge.exportInfo {protocol?} -> Kettu provider export (kettu.exportInfo shape)
 //	bridge.uiState.get -> {state,updatedAt}
 //	bridge.uiState.set {state} -> {ok,bytes,updatedAt}
 //	bridge.icon {url} -> {ok,dataUrl,sourceUrl,detail}
-//	bridge.migration -> {report}
+//	bridge.migration {force?} -> {report,skipped?}
+//	bridge.saveExport {route,query?,defaultName?,title?} -> {ok,path,bytes} or {canceled:true}
 //
 // Events are JSON-RPC notifications: method "event.state" / "event.usage" /
 // "event.plugin.install" / "event.migration.done", params = the event's data
@@ -52,8 +53,8 @@ type Options struct {
 	DataDir string
 	// Handler is gui.Handler(w, gw): the in-process Magpie JSON API.
 	Handler http.Handler
-	// Gateway is the Magpie gateway this process serves (may be nil in tests).
-	Gateway *gateway.Server
+	// ListenerAddr returns the current local listener address, or empty when down.
+	ListenerAddr func() string
 	// Version overrides Version when non-empty.
 	Version string
 	// StartedAt overrides the start time (tests); zero means now.
@@ -65,11 +66,11 @@ type Options struct {
 
 // Bridge holds the bridge state for one kettugw process.
 type Bridge struct {
-	dataDir   string
-	handler   http.Handler
-	gw        *gateway.Server
-	version   string
-	startedAt time.Time
+	dataDir      string
+	handler      http.Handler
+	listenerAddr func() string
+	version      string
+	startedAt    time.Time
 
 	out     io.Writer
 	writeMu sync.Mutex
@@ -86,7 +87,8 @@ type Bridge struct {
 
 	uiMu sync.Mutex
 
-	migrationMu sync.Mutex
+	settingsMu  sync.Mutex
+	providersMu sync.Mutex
 	keyMu       sync.Mutex
 	stateMu     sync.Mutex
 	lastState   string
@@ -118,16 +120,16 @@ func New(opts Options) (*Bridge, error) {
 		started = time.Now()
 	}
 	b := &Bridge{
-		dataDir:    abs,
-		handler:    opts.Handler,
-		gw:         opts.Gateway,
-		version:    version,
-		startedAt:  started,
-		emit:       newEventEmitter(),
-		transfers:  newTransferStore(),
-		icons:      newIconCache(128),
-		dialogs:    opts.Dialogs,
-		reqCancels: map[string]context.CancelFunc{},
+		dataDir:      abs,
+		handler:      opts.Handler,
+		listenerAddr: opts.ListenerAddr,
+		version:      version,
+		startedAt:    started,
+		emit:         newEventEmitter(),
+		transfers:    newTransferStore(),
+		icons:        newIconCache(128),
+		dialogs:      opts.Dialogs,
+		reqCancels:   map[string]context.CancelFunc{},
 	}
 	return b, nil
 }
@@ -169,41 +171,65 @@ func (b *Bridge) handleGatewayStatus() GatewayState {
 	return b.snapshotState()
 }
 
+func (b *Bridge) listening() string {
+	if b.listenerAddr == nil {
+		return ""
+	}
+	return b.listenerAddr()
+}
+
+// Never infer ownership by probing a port: another process may answer it.
+func (b *Bridge) endpoint() (running bool, port int, lan bool, host string) {
+	addr := b.listening()
+	if addr == "" {
+		addr = gateway.Addr()
+		lan = settings.Load().LAN
+	} else {
+		running = true
+	}
+	host, _, _ = net.SplitHostPort(addr)
+	return running, portFromAddr(addr), lan || host == "" || net.ParseIP(host).IsUnspecified(), host
+}
+
+func endpointURL(host string, port int) string {
+	if host == "" || net.ParseIP(host).IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}).String()
+}
+
 func (b *Bridge) snapshotState() GatewayState {
 	now := time.Now()
-	st := settings.Load()
-	port := portFromAddr(gateway.Addr())
-	base := strings.TrimRight(gateway.URL(), "/")
+	running, port, lan, listenHost := b.endpoint()
 	lanAddrs := gateway.LANHosts()
 	if lanAddrs == nil {
 		lanAddrs = []string{}
 	}
 	lanURLs := []string{}
-	if st.LAN {
+	if lan {
 		for _, h := range lanAddrs {
 			lanURLs = append(lanURLs, "http://"+net.JoinHostPort(h, strconv.Itoa(port)))
 		}
 	}
 	models := exposedModelIDs()
-	listenHost := "127.0.0.1"
-	if st.LAN {
+	if listenHost == "" {
 		listenHost = "0.0.0.0"
 	}
-	net := buildLanNetwork()
+	network := buildLanNetwork(strconv.Itoa(port), lan)
 	return GatewayState{
-		Running:      b.gw != nil,
+		Running:      running,
 		Version:      b.version,
 		StartedAt:    b.startedAt.UnixMilli(),
 		Port:         port,
-		BaseURL:      base,
-		LANEnabled:   st.LAN,
+		BaseURL:      endpointURL(listenHost, port),
+		LANEnabled:   lan,
 		ListenHost:   listenHost,
 		LANAddresses: lanAddrs,
 		LANUrls:      lanURLs,
 		ModelCount:   len(models),
 		Models:       models,
 		UptimeSec:    int64(now.Sub(b.startedAt).Seconds()),
-		Network:      &net,
+		Network:      &network,
 	}
 }
 

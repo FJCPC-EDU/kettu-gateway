@@ -417,6 +417,21 @@ test('hidden pages: 0 DOM writes on host events while Gateway is shown; idle is 
   assert.equal(d.querySelector('#status')?.textContent || '', '')
 })
 
+test('listener failure and recovery override stale provider data on both gateway labels', async () => {
+  const side = d.querySelector('#sideGw')
+  const card = () => d.querySelector('#gateway .state').textContent
+  const listener = running => w.__kgBridge.__onHostMessage({ type: 'event', event: 'state', data: { running, baseUrl: golden.providers.gateway.url } })
+  const runningLabel = card()
+  listener(false)
+  await waitFor(() => side.classList.contains('off') && card() !== runningLabel, 'stopped on both labels')
+  const stoppedLabel = side.dataset.state
+  assert.equal(d.querySelector('#gateway .gw-chat'), null)
+  listener(true)
+  await waitFor(() => !side.classList.contains('off') && card() === runningLabel, 'listener recovered')
+  assert.notEqual(side.dataset.state, stoppedLabel)
+  assert.ok(d.querySelector('#gateway .gw-chat'))
+})
+
 test('hidden document: 0 DOM writes; deferred host events flush once visible', async () => {
   // Start on Providers so the flush is observable there.
   d.querySelector('#nav [data-view="providers"]').click()
@@ -597,7 +612,8 @@ test('long Add catalog: bounded rows, IME, matched pair, selection and community
   const first = pick()
   assert.ok(first)
   assert.ok(countRows('.tile', tiles) < 250, 'window the long list')
-  const page = d.querySelector('#view-providers')
+  const page = d.querySelector('#addSheet[role=dialog]')
+  assert.ok(page?.contains(tiles), 'the preset chooser owns the scroll area')
   function wheel(y) {
     page.dispatchEvent(new w.WheelEvent('wheel', { deltaY: y - page.scrollTop, bubbles: true }))
     page.scrollTop = y
@@ -681,6 +697,87 @@ test('a background console waits for visibility then boots the saved groups view
     assert.equal(hiddenHost.calls.filter(k => k === 'uiState.get').length, 1)
     assert.ok(!hiddenHost.calls.includes('/api/gateway/trace'))
   } finally { other.window.close() }
+})
+
+test('a second panel recovers both labels after a same-address restart without an event', async () => {
+  function panel(running) {
+    const data = fixture()
+    data.uiState['magpie.lastView'] = 'gateway'
+    const host = offlineHost(data), post = host.postMessage, reads = []
+    const reply = (request, up) => host.listeners.message({ type: 'rpc.result', reqId: request.reqId, ok: true,
+      result: { running: up, baseUrl: data.providers.gateway.url } })
+    host.postMessage = msg => {
+      if (msg.method !== 'gateway.status') return post(msg)
+      reads.push(msg)
+      if (reads.length === 1) reply(msg, running)
+    }
+    const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+      beforeParse(win) { installPolyfills(win); win.kettu = host } })
+    const doc = dom.window.document
+    return { dom, reads, reply, card: () => doc.querySelector('#gateway .state')?.textContent,
+      side: () => doc.querySelector('#sideGw')?.dataset.state, chat: () => doc.querySelector('#gateway .gw-chat') }
+  }
+  const first = panel(true), second = panel(false)
+  try {
+    await waitFor(() => first.chat() && second.card() && second.side() && second.reads.length === 2, 'second panel rechecks while stopped')
+    assert.notEqual(second.card(), first.card())
+    assert.notEqual(second.side(), first.side())
+    assert.equal(second.chat(), null, 'provider data alone cannot prove recovery')
+    second.reply(second.reads[1], true)
+    await waitFor(() => second.card() === first.card() && second.side() === first.side() && second.chat(), 'both labels recover without a state event')
+    assert.equal(first.reads.length, 1)
+    assert.equal(second.reads.length, 2)
+  } finally { second.dom.window.close(); first.dom.window.close() }
+})
+
+test('migration warns once after startup, only when visible, without exposing failure details', async () => {
+  assert.equal(d.querySelector('.kg-native-toast'), null, 'ordinary startup is quiet')
+  for (const [locale, error, expected, report] of [
+    ['en-US', { code: -32001, data: { migrationReport: true } }, /Legacy import incomplete/, true],
+    ['zh-CN', null, /旧配置导入未完成/, true],
+    ['zh-CN', { code: -32000, message: 'Gateway RPC timeout' }, /未能完成旧配置迁移检查/, false],
+    ['en-US', { code: -32000, message: 'Gateway exited' }, /Could not complete the legacy migration check/, false],
+    ['en-US', { code: -32001, message: 'too many pending requests' }, /Could not complete the legacy migration check/, false],
+  ]) {
+    const host = offlineHost(fixture())
+    const post = host.postMessage
+    const requests = []
+    const failure = 'synthetic-private-diagnostic'
+    host.locale = locale
+    host.postMessage = msg => {
+      if (msg.method !== 'migration') return post(msg)
+      requests.push(msg)
+      if (!error) host.listeners.message({ type: 'bridge.result', reqId: msg.reqId, ok: true,
+        result: { report: { ok: false, errors: [failure] } } })
+    }
+    const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/',
+      beforeParse(win) { installPolyfills(win); win.kettu = host } })
+    try {
+      const doc = dom.window.document
+      const notices = () => doc.querySelectorAll('.kg-native-toast.err[role="status"]')
+      await waitFor(() => doc.querySelector('.row.provider'), 'providers render without waiting for migration')
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].params.force, false)
+      if (error) {
+        Object.defineProperty(doc, 'hidden', { configurable: true, value: true })
+        doc.dispatchEvent(new dom.window.Event('visibilitychange'))
+        host.listeners.message({ type: 'bridge.result', reqId: requests[0].reqId, ok: false,
+          error: { ...error, message: (error.message || 'conflict') + ': ' + failure } })
+        await wait(30)
+        assert.equal(notices().length, 0)
+        Object.defineProperty(doc, 'hidden', { configurable: true, value: false })
+        doc.dispatchEvent(new dom.window.Event('visibilitychange'))
+      }
+      host.listeners.message({ event: 'migration.done', data: { ok: false, errors: [failure] } })
+      await waitFor(() => notices().length, 'migration warning')
+      assert.equal(notices().length, 1)
+      assert.match(notices()[0].textContent, expected)
+      assert.equal(notices()[0].textContent.includes('migration-report.json'), report)
+      if (!report) assert.doesNotMatch(notices()[0].textContent, /import incomplete|导入未完成/)
+      assert.ok(!doc.body.textContent.includes(failure))
+      assert.equal(requests.length, 1, 'never retry automatically')
+    } finally { dom.window.close() }
+  }
 })
 
 test('production view without Kettu reports an error and never boots a fake gateway', async () => {
@@ -1046,7 +1143,6 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
   // The in-process gateway route the Plugins page's browse button posts to
   // (the Go bridge answers POST /api/plugins/choose with the native picker).
   data['plugins/choose'] = { dir: 'C:\\plugins\\demo-plugin' }
-  const saved = []
   const savedPaths = []
   const lanNet = {
     hostname: 'kettu-pc', primary: '192.168.1.50', primaryUrl: 'http://192.168.1.50:18425', gatewayPort: 18425, lanEnabled: false,
@@ -1058,10 +1154,17 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
   }
   const native = {
     'kettu.lan': () => lanNet,
+    'kettu.syncRegisteredProvider': () => ({ synced: true }),
     'kettu.capabilities': () => ({ tier: 3, platform: 'win32', folderPicker: true, saveDialog: true, openFileDialog: true, saveFile: true, readFile: true }),
     'kettu.chooseFolder': (p) => ({ path: p.defaultPath || 'C:\\plugins\\demo-plugin', canceled: false }),
-    'kettu.saveDialog': (p) => ({ path: 'C:\\Users\\me\\Downloads\\' + (p.defaultName || 'out.bin'), canceled: false }),
-    'kettu.saveFile': (p) => { saved.push(p); savedPaths.push(p.path); return { ok: true, path: p.path, bytes: (p.text || p.base64 || '').length, overwritten: false } },
+    'kettu.saveWords': (p) => {
+      const path = 'C:\\Users\\me\\Downloads\\' + p.defaultName
+      savedPaths.push(path)
+      const win = ndom.window
+      Object.defineProperty(win.document, 'hidden', { configurable: true, value: true })
+      win.document.dispatchEvent(new win.Event('visibilitychange'))
+      return { ok: true, path, bytes: p.text.length }
+    },
     'kettu.readFile': (p) => ({ ok: true, path: p.path, text: 'imported-word\n' }),
     'kettu.openDialog': () => ({ path: 'C:\\in\\list.txt', canceled: false }),
   }
@@ -1088,6 +1191,17 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     // live list).
     assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.lan'), 'bridge.lan was called')
 
+    const protocols = nd.querySelector('#kgProtocol')
+    const sync = nd.querySelector('#kgSyncProvider')
+    assert.match(sync.textContent, /同步注册到 Kettu/)
+    assert.deepEqual(Array.from(protocols.options, o => o.value), ['anthropic', 'chat', 'responses', 'gemini'])
+    for (const protocol of ['anthropic', 'chat', 'responses', 'gemini']) {
+      protocols.value = protocol
+      sync.click()
+      assert.equal(sync.disabled, true)
+      await waitFor(() => !sync.disabled, 'sync ready')
+      assert.equal(nhost.nativeCalls.filter(c => c.method === 'kettu.syncRegisteredProvider').at(-1).params.protocol, protocol)
+    }
     // --- Plugins: the upstream .pm-browse button is shown again and the
     // native folder picker fills the install field with the returned path.
     // /api/plugins reports picker:true (the native gateway has a picker).
@@ -1097,13 +1211,15 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     nd.querySelectorAll('#view-plugins .lib-tabs button')[1].click()
     await waitFor(() => nd.querySelector('#view-plugins .pm-manual .pm-browse') && countRows('#view-plugins .pm-card', nd) > 0, 'discovery + native browse button')
     const browseBtn = nd.querySelector('#view-plugins .pm-browse')
+    await wait(120)
+    assert.equal(countRows('#view-plugins .pm-manual .pm-browse', nd), 1)
     assert.ok(!browseBtn.hidden, 'pm-browse present')
     browseBtn.click()
     await waitFor(() => nd.querySelector('#view-plugins .pm-minput')?.value === 'C:\\plugins\\demo-plugin', 'picked folder in install field')
     assert.ok(nhost.requests.some((r) => r.path === '/api/plugins/choose' && r.http === 'POST'), 'browse button posts to /api/plugins/choose')
 
     // --- Masking: Export › Save as a file now asks the native Save dialog and
-    // writes the words there through bridge.saveFile (not the gateway).
+    // writes the words within the same native operation.
     nd.querySelector('#nav [data-view="masking"]').click()
     await waitFor(() => nd.querySelector('#view-masking #redactList .word-export, #view-masking .word-export'), 'masking word export')
     const exp = nd.querySelector('#view-masking .word-export')
@@ -1115,13 +1231,52 @@ test('Tier 3 native host: real LAN addresses on Gateway, folder picker on Plugin
     assert.ok(saveAs, 'Save as a file item present: ' + menuText.slice(0, 120))
     const before = nhost.requests.length
     saveAs.click()
-    await waitFor(() => nhost.nativeCalls.some((c) => c.method === 'kettu.saveFile'), 'native saveFile called')
-    const call = nhost.nativeCalls.find((c) => c.method === 'kettu.saveFile')
-    assert.equal(call.params.path, 'C:\\Users\\me\\Downloads\\magpie-masked-words.txt')
+    await waitFor(() => savedPaths.length, 'native saveWords called')
+    assert.equal(nd.hidden, true)
+    Object.defineProperty(nd, 'hidden', { configurable: true, value: false })
+    nd.dispatchEvent(new nw.Event('visibilitychange'))
+    await wait(100)
+    const call = nhost.nativeCalls.find((c) => c.method === 'kettu.saveWords')
+    assert.equal(savedPaths[0], 'C:\\Users\\me\\Downloads\\magpie-masked-words.txt')
+    assert.equal(call.params.path, undefined)
+    assert.equal(call.params.overwrite, undefined)
     assert.ok(typeof call.params.text === 'string' && call.params.text.trim().length > 0, 'word list text written: ' + JSON.stringify(call.params.text))
     assert.ok(call.params.text.endsWith('\n'), 'one word per line')
-    assert.ok(nhost.nativeCalls.some((c) => c.method === 'kettu.saveDialog'), 'saveDialog asked first')
+    assert.equal(nhost.nativeCalls.filter(c => c.method === 'kettu.saveWords').length, 1)
+    assert.ok(!nhost.nativeCalls.some(c => ['kettu.saveDialog', 'kettu.saveFile'].includes(c.method)), 'no delayed path round trip')
     assert.ok(!nhost.requests.slice(before).some((r) => r.path === '/api/masking/words/export'), 'the gateway Downloads export is not used when the native dialog works')
+
+    const choose = nd.querySelector('#view-masking .word-import-file')
+    const area = choose.closest('.word-import').querySelector('textarea')
+    area.value = 'existing'
+    native['kettu.readFile'] = () => { throw new Error('fixture error') }
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /读取脱敏词表失败/)
+    native['kettu.openDialog'] = () => ({ path: '', canceled: true })
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /已取消导入/)
+    delete native['kettu.openDialog']
+    let fallback = 0
+    choose.closest('.word-import').querySelector('input[type=file]').click = () => { fallback++ }
+    await choose.onclick()
+    assert.match(nd.querySelector('#status').textContent, /原生对话框不可用/)
+    assert.equal(fallback, 1)
+    assert.equal(area.value, 'existing')
+
+    nd.querySelector('#nav [data-view="usage"]').click()
+    await waitFor(() => nd.querySelector('#ledExport')?.onclick, 'CSV handler')
+    const exportCSV = () => nd.querySelector('#ledExport').onclick()
+    const downloads = () => nhost.requests.filter(r => r.path === '/api/usage/requests/export').length
+    native['kettu.saveExport'] = () => ({ canceled: true })
+    await exportCSV()
+    native['kettu.saveExport'] = () => { throw new Error('disk error') }
+    await exportCSV()
+    assert.match(nd.querySelector('#status').textContent, /文件保存失败/)
+    assert.equal(downloads(), 0)
+    delete native['kettu.saveExport']
+    await exportCSV()
+    assert.equal(downloads(), 1)
+
   } finally {
     ndom.window.close()
   }

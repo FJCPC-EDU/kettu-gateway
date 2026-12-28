@@ -77,20 +77,25 @@ function buildGateway(targets, version) {
     // desktop window); gateway/cmd/kettugw mounts gui.Handler in process.
     // grpcnotrace is the upstream Makefile's LEAN tag (drops gRPC request
     // tracing, which magpie never serves).
-    execFileSync(
-      goBin,
-      ['build', '-trimpath', '-tags', 'nogui,grpcnotrace', `-ldflags=${ldflags}`, '-o', outPath, './cmd/kettugw'],
-      {
-        cwd: gatewayRoot,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          CGO_ENABLED: '0',
-          GOOS: target.goos,
-          GOARCH: target.goarch,
-        },
-      }
-    )
+    const overlay = execFileSync(process.execPath, [path.join(__dirname, 'provider-transaction-overlay.mjs')], { encoding: 'utf8' }).trim()
+    try {
+      execFileSync(
+        goBin,
+        ['build', `-overlay=${overlay}`, '-trimpath', '-tags', 'nogui,grpcnotrace', `-ldflags=${ldflags}`, '-o', outPath, './cmd/kettugw'],
+        {
+          cwd: gatewayRoot,
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            CGO_ENABLED: '0',
+            GOOS: target.goos,
+            GOARCH: target.goarch,
+          },
+        }
+      )
+    } finally {
+      fs.rmSync(path.dirname(overlay), { recursive: true, force: true })
+    }
 
     const stat = fs.statSync(outPath)
     const mb = (stat.size / (1024 * 1024)).toFixed(2)

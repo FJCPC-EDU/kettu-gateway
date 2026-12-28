@@ -8,7 +8,7 @@
 把多模型供应商登录、路由组编排与局域网 `/v1` 共享网关带进 Kettu。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.1">
+  <img src="https://img.shields.io/badge/version-0.3.2-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.2">
   <img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License">
   <img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin">
 </p>
@@ -42,15 +42,15 @@ The page sends `ui.message` envelopes and gets back matching result envelopes fr
 { "type": "bridge", "reqId": "kgb-2", "method": "uiState.get",  "params": {} }
 ```
 
-Tier 2 replies to the originating page/frame with `{type:"rpc.result", reqId, ok, result|error}` for `rpc` envelopes and `{type:"bridge.result", reqId, ok, result|error}` for `bridge` envelopes. Native events reach the page as `{type:"event", event, data}`.
+Tier 2 uses independent monotonic native IDs. A page `{type:"cancel", reqId}` targets the native call for that frame only. Tier 2 replies to the originating page/frame with `{type:"rpc.result", reqId, ok, result|error}` for `rpc` envelopes and `{type:"bridge.result", reqId, ok, result|error}` for `bridge` envelopes. Native events reach the page as `{type:"event", event, data}`.
 
 | Page method | Native bridge method | Notes |
 |---|---|---|
-| `http.request` | `http.request` | `{method, path, query?, body?, headers?}` -> `{status, headers, body}`; answers over 700 KiB serialized become `{chunked:true, transfer, bytes, chunks}`. 120 s Tier 2 timeout (the page itself times out at 60 s); HTTP statuses stay normal results, RPC errors are reserved for invalid params / bridge failures. |
+| `http.request` | `http.request` | `{method, path, query?, body?, headers?}` → `{status, headers, body}`; above 700 KiB status and headers accompany `{chunked:true, transfer, bytes, chunks}`. HTTP errors retain their original status. |
 | `http.chunk` | `http.chunk` | The page's first round is 1-based (`seq` 1..chunks) and it retries from 0 on failure; the native bridge uses 0-based `seq`. Tier 2 maps the sequence, decodes the native base64 `data` into UTF-8 text chunks (carrying a split multi-byte character into the next chunk) and answers `{transfer, seq, data, last, chunks, bytes}`; each reply stays under 1 MB. |
 | `kettu.exportInfo`, `bridge.exportInfo`, `exportInfo` | `bridge.exportInfo` (fallback `kettu.exportInfo`) | Returns `{provider, loopbackKey, importLinks, lanUrls}`; the provider shape is `kettu-gateway-<protocol>` with `baseUrl`, `models[]`, `keySetting:"loopbackKey"`, `auth:"bearer"`. |
 | `bridge uiState.get` / `uiState.set` | `bridge.uiState.get` / `bridge.uiState.set` | `state` is mapped to the page's `{values, updatedAt}`; key mode returns `{key, value, updatedAt}`; set answers `{ok, saved, bytes, updatedAt}`. A `null` value is sent as-is (the native store keeps it as `null`, which the page treats as absent). |
-| `bridge migration` | `bridge.migration` | Native `{report}` is answered with the page's `{values:{}, migrated, ok}` plus the report. Tier 2 does not migrate data itself; legacy import stays with the bridge/legacyimport track. |
+| `bridge migration` | `bridge.migration` | `{force?:boolean}`. The Go bridge skips successful imports unless explicitly forced. |
 | `bridge icon` | `bridge.icon` or `http.request` | `{url}` / `http(s)` / `data:image/...` go to native `bridge.icon`; `{name}` names (Magpie built-ins like `openai.svg` or stored `api/icons/<file>`) are fetched from the in-process Magpie UI at `/icons/<name>` or `/api/icons/<name>` through `http.request` and returned as `{ok, url, dataUrl, sourceUrl}` (cached). Binary PNG/JPEG/ICO icons cannot cross `http.request`'s UTF-8 JSON string losslessly; those answer `{ok:false, detail}` and the page keeps its monogram placeholder. |
 | `bridge loopbackKey` | `bridge.loopbackKey` (fallback `bridge.exportInfo`) | Normalized to `{key, loopbackKey}`; when the native build has no `bridge.loopbackKey`, the loopback key is read from `bridge.exportInfo`. |
 | `kettu.openExternal`, `bridge openExternal` | Kettu host (`system.open` / `system.clipboard`) | `http`/`https`/`mailto` open in the browser; `kettu://...` import links, other schemes and failed opens are copied to the clipboard with a toast; `mode:"copy"` only copies. |
@@ -70,7 +70,7 @@ Size and timeout limits enforced by Tier 2:
 
 - Tier 2 -> page messages (results, chunk replies, events) are checked to stay at or below 1,000,000 serialized UTF-8 bytes; an oversized reply becomes a small `-32000` error reply.
 - Page -> native JSON-RPC frames are checked to stay at or below 1,000,000 serialized UTF-8 bytes before `native.send`; oversized requests answer `-32602` without calling `native.send`.
-- Default control-plane timeout is 45 s; `http.request` / `http.chunk` use 120 s. Timeouts answer `-32000` (`Gateway RPC timeout for <method>`); native JSON-RPC errors keep their `code` / `message` / `data`; `native.exited` rejects all pending calls with `-32000` (`Gateway exited (<outcome>)`) and updates status/views/badge.
+- Default control-plane timeout is 45 s; `http.request` / `http.chunk` use 120 s except folder selection (310 s); `bridge.saveExport` and `bridge.saveWords` allow 375 s for selection and saving. Timeouts answer `-32000` (`Gateway RPC timeout for <method>`); native JSON-RPC errors keep their `code` / `message` / `data`; `native.exited` rejects all pending calls with `-32000` (`Gateway exited (<outcome>)`) and updates status/views/badge.
 - `settings.changed` for `loopbackKey` / `gatewayOrigin` (and turning `autoSyncProvider` on) retries the silent provider sync; `loopbackKey` changes also emit the page's `host.settings` event with the secret masked.
 
 ## Kettu page adaptation (0.3.0, Tier 3 native host)
@@ -80,7 +80,7 @@ Size and timeout limits enforced by Tier 2:
 - **Restored / improved capabilities** (each falls back to the 0.2.8 route on a host without the native bridge):
   - Plugins page `.pm-browse` "choose a local folder" button is shown again: `POST /api/plugins/choose` is answered by the bridge's context-bound native picker (Windows Shell IFileOpenDialog, osascript on macOS, zenity/kdialog on Linux); the path goes into the install field. Cancelling leaves the field as typed.
   - Gateway page shows the real LAN interfaces: `bridge.lan` lists the host name, up non-loopback interfaces with their IPv4, and the usable LAN addresses (same filter as Magpie's `/api/providers`: private/shared/static-public first, proxy TUNs and container/VM host-only bridges left out) with `http://<ip>:<port>` and kind (`local`/`internet`). A "本机局域网地址" row appears under the embedded LAN settings even while LAN sharing is off (the gateway's `lanUrls` only lists addresses while sharing is on); `gateway.status` also carries the same `network` block.
-  - Native "Save as": masking words export (`Save as a file`), usage requests CSV export, and request-archive download ask the system save dialog (`bridge.saveDialog`) and write to the chosen path (`bridge.saveFile`); cancelling writes nothing. Without the native bridge the gateway's Downloads export paths remain as the fallback.
+  - Masking words use a single `kettu.saveWords` → `bridge.saveWords` operation to select and commit the destination. Archives and request CSV use `kettu.saveExport` → `bridge.saveExport` with a native dialog and validated in-process export. Downloads is only a fallback for unavailable dialogs, never for cancellation or errors.
   - Native "Open file": masking words import (`Choose a file…`) reads the chosen file through `bridge.openDialog` + `bridge.readFile`; otherwise a plain `<input type=file>` fallback is used.
   - `bridge.capabilities` reports `{tier:3, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs}` so the page can show or hide native buttons per host.
 - Tier 2 handles `ui.message` asynchronously and returns at once. Kettu's `PluginFrames.say()` serializes a page's messages and waits for the listener promise, so one slow gateway call (plugin catalogue/GitHub/market) must never hold up masking or other buttons.
@@ -105,7 +105,7 @@ Size and timeout limits enforced by Tier 2:
 ## Settings
 
 - `gatewayOrigin` (`url`, default `http://127.0.0.1:18425`): Local origin allowed for registering the Kettu provider; Tier 2 checks it against the native `bridge.exportInfo` `provider.baseUrl` before registering.
-- `loopbackKey` (`secret`): Internal gateway loopback key. Clicking **Sync Kettu Provider** copies the key reported by `bridge.exportInfo` to the clipboard when the secret is unset or stale; saving it completes the sync.
+- `loopbackKey` (`secret`): On Gateway select Anthropic, OpenAI Chat, OpenAI Responses or Gemini and click **Sync to Kettu**. Only paste the key after a successful copy. Save settings, then retry sync.
 - `autoSyncProvider` (`boolean`, default `true`): Automatically updates registered Kettu providers (silently, for the protocols synced before, defaulting to `anthropic`) on `event.state`, `settings.changed` and when the setting is turned on.
 
 ## Build & Test
@@ -128,11 +128,11 @@ The development manifest lists only win32-x64. Kettu validates every program, in
 ## Known bridge gaps (to align with the Go track)
 
 - Native `http.chunk` answers base64 `data` with **0-based** `seq`; the page expects UTF-8 text chunks and starts at **1-based** `seq`. Tier 2 adapts both, including split multi-byte UTF-8 across chunk boundaries.
-- Native chunked `http.request` responses currently carry only `{chunked, transfer, bytes, chunks}` (no `status` / `headers`); the page falls back to status 200 and empty headers. Large non-200 responses would need those fields added in `kettubridge/http.go`.
+- Chunked HTTP replies retain status, status text and headers, including X-Magpie-Tag/Same/Delta. Native storage is bounded to 32 transfers / 128 MiB, with idle expiry.
 - Native `bridge.icon` only fetches favicons from a URL (`{url}`); the page asks by Magpie icon name (`{name}`). Tier 2 resolves built-in/stored names through the in-process `http.request` path. `http.request` returns binary responses (non-textual `Content-Type` or non-UTF-8 body, e.g. PNG icons) as `bodyBase64`, and Tier 2 decodes that (or the raw `http.chunk` bytes) into a `data:` URL; SVG/text icons still travel as `body`.
 - `bridge.loopbackKey` is not present in the current Go branch (`gateway/internal/kettubridge`); Tier 2 probes it and falls back to `bridge.exportInfo`.
 - `bridge.uiState.set` with `value: null` stores JSON `null` in the Go bridge instead of deleting the key; the page treats `null` as absent so behavior matches, but the state document keeps null entries.
-- `bridge.migration` returns `{report}` in Go while the page expects `{values}`; Tier 2 maps the shape and passes the report through. Data migration UX is left to the separate legacyimport track.
+- `bridge.migration` preserves successful imports unless explicitly forced. `config.json` is read-only and never replayed on normal page opens after success.
 - 0.3.0 native host methods (`bridge.lan`, `bridge.chooseFolder`, `bridge.saveDialog`, `bridge.openDialog`, `bridge.saveFile`, `bridge.readFile`, `bridge.openPath`, `bridge.capabilities`) answer `-32601` on an older gateway; Tier 2 forwards them unchanged and the page falls back to its pre-0.3.0 paths. `bridge.chooseFolder`/`bridge.saveDialog`/`bridge.openDialog` can wait up to 5 minutes (cancel with a `cancel` notification naming the request id); a second concurrent dialog answers `-32001`.
 - Windows reports `windows-shell` without launching anything. On explicit request the gateway uses in-process `IFileOpenDialog` / `IFileSaveDialog` (no script host). The existing fallback remains available if the dialog cannot be shown. Non-chunked file messages must fit the 1 MB JSON budget, including encoding and envelope.
 

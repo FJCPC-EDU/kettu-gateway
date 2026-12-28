@@ -90,10 +90,10 @@ func run() int {
 	handler = gatewayRestartHandler(handler, runner)
 
 	bridge, err := kettubridge.New(kettubridge.Options{
-		DataDir: dataDir,
-		Handler: handler,
-		Gateway: gw,
-		Version: Version,
+		DataDir:      dataDir,
+		Handler:      handler,
+		ListenerAddr: runner.Addr,
+		Version:      Version,
 	})
 	if err != nil {
 		log.Printf("[kettugw] bridge init failed: %v", err)

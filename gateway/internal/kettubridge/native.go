@@ -11,13 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/settings"
 )
 
 // Tier 3 (0.3.0): native host capabilities the Tier 2 QuickJS sandbox cannot
@@ -140,9 +140,8 @@ func (b *Bridge) picker() Dialogs {
 
 // buildLanNetwork reads the host's interfaces with the same filter Magpie's
 // gateway.LANHosts uses and joins every entry with the current gateway port.
-func buildLanNetwork() LanNetwork {
+func buildLanNetwork(port string, lan bool) LanNetwork {
 	host, _ := os.Hostname()
-	port := gatewayPort()
 	hosts := append([]string(nil), lanHostsFn()...)
 	ifaces := make([]LanInterface, 0, 4)
 	ifaces = append(ifaces, ifaceLister()...)
@@ -167,7 +166,7 @@ func buildLanNetwork() LanNetwork {
 		Interfaces:  ifaces,
 		Addresses:   infos,
 		GatewayPort: parseIntOr(port, DefaultPort),
-		LANEnabled:  settings.Load().LAN,
+		LANEnabled:  lan,
 	}
 	if len(infos) > 0 {
 		out.Primary = infos[0].Address
@@ -264,7 +263,8 @@ func (b *Bridge) handleLan(raw json.RawMessage) (LanNetwork, error) {
 	if err := decodeParams(raw, &params); err != nil {
 		return LanNetwork{}, err
 	}
-	return buildLanNetwork(), nil
+	_, port, lan, _ := b.endpoint()
+	return buildLanNetwork(strconv.Itoa(port), lan), nil
 }
 
 // handleChooseFolder opens the system folder picker (Windows: the shell's
@@ -328,7 +328,7 @@ func (b *Bridge) runPickFolder(ctx context.Context, picker Dialogs, title, def s
 // {path, canceled}: the destination the page then writes through
 // bridge.saveFile. It runs the same one-dialog-at-a-time rule and five
 // minute cap as bridge.chooseFolder.
-func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
+func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage, target *exportTarget) (map[string]any, error) {
 	var params struct {
 		Title       string `json:"title"`
 		DefaultName string `json:"defaultName"`
@@ -348,7 +348,7 @@ func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map
 	dir := cleanDialogText(params.DefaultDir, 1024)
 	picker := b.picker()
 	if picker == nil {
-		return nil, rpcError(CodeInternal, "no native save dialog is available on this host", nil)
+		return nil, rpcError(CodeInternal, "no native save dialog is available on this host", map[string]bool{"unavailable": true})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -362,6 +362,9 @@ func (b *Bridge) handleSaveDialog(ctx context.Context, raw json.RawMessage) (map
 		}
 		if err != nil {
 			return "", rpcError(CodeInternal, "save dialog failed: "+err.Error(), nil)
+		}
+		if target != nil && strings.TrimSpace(p) != "" {
+			err = target.selectPath(p)
 		}
 		return p, err
 	})
@@ -399,7 +402,7 @@ func (b *Bridge) handleOpenDialog(ctx context.Context, raw json.RawMessage) (map
 	dir := cleanDialogText(params.DefaultDir, 1024)
 	picker := b.picker()
 	if picker == nil {
-		return nil, rpcError(CodeInternal, "no native file dialog is available on this host", nil)
+		return nil, rpcError(CodeInternal, "no native file dialog is available on this host", map[string]bool{"unavailable": true})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -462,6 +465,9 @@ func (b *Bridge) handleReadFile(raw json.RawMessage) (map[string]any, error) {
 	}
 	out := map[string]any{"ok": true, "path": p, "bytes": len(data)}
 	asText := params.As == "text" || (params.As == "" && looksLikeText(data))
+	if asText && !looksLikeText(data) {
+		return nil, invalidParams("path", "expected UTF-8 text")
+	}
 	if asText {
 		out["text"] = string(data)
 	} else {
@@ -522,7 +528,7 @@ func cleanDialogText(s string, max int) string {
 // chose (a native "Save as" dialog's answer or a folder the user picked).
 // The parent folder must exist; an existing file is only replaced with
 // overwrite:true. Answer: {ok, path, bytes, overwritten}.
-func (b *Bridge) handleSaveFile(raw json.RawMessage) (map[string]any, error) {
+func (b *Bridge) handleSaveFile(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
 	var params struct {
 		Path      string `json:"path"`
 		Name      string `json:"name"`
@@ -563,20 +569,17 @@ func (b *Bridge) handleSaveFile(raw json.RawMessage) (map[string]any, error) {
 	if fi, serr := os.Stat(dir); serr != nil || !fi.IsDir() {
 		return nil, rpcError(CodeNotFound, "folder does not exist: "+dir, nil)
 	}
-	overwritten := false
-	if fi, serr := os.Stat(path); serr == nil {
-		if fi.IsDir() {
-			return nil, invalidParams("path", "path is a folder")
-		}
-		if !params.Overwrite {
-			return nil, rpcError(CodeConflict, "file already exists: "+path, nil)
-		}
-		overwritten = true
+	var target exportTarget
+	if err := target.selectPath(path); err != nil {
+		return nil, err
 	}
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
-		return nil, rpcError(CodeInternal, "save file: "+err.Error(), nil)
+	if target.selected != nil && !params.Overwrite {
+		return nil, rpcError(CodeConflict, "file already exists: "+path, nil)
 	}
-	return map[string]any{"ok": true, "path": path, "bytes": len(data), "overwritten": overwritten}, nil
+	return target.save(ctx, func(f *os.File) (int64, error) {
+		n, err := f.Write(data)
+		return int64(n), err
+	})
 }
 
 // handleOpenPath reveals a file or folder in the system file manager (or

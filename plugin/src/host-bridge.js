@@ -48,11 +48,11 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function exportInfo(protocol) {
+  function exportInfo(protocol, call) {
     var params = { protocol: protocol }
-    return rpcClient.call('bridge.exportInfo', params).catch(function (err) {
+    return rpcClient.call('bridge.exportInfo', params, call).catch(function (err) {
       if (err && err.code === -32601) {
-        return rpcClient.call('kettu.exportInfo', params)
+        return rpcClient.call('kettu.exportInfo', params, call)
       }
       throw err
     })
@@ -67,7 +67,17 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
-    return exportInfo(protocol).then(function (info) {
+    function checkActive() {
+      if (opts.call && opts.call.cancelled) throw utils.makeRpcError(-32000, 'Request cancelled')
+    }
+    return exportInfo(protocol, opts.call).catch(function (err) {
+      // Queue saturation also uses -32001; only the export guard marks a listener outage.
+      if (silent && opts.call && err && err.code === -32001 && err.data && err.data.listenerDown === true) {
+        opts.call.listenerDown = true
+      }
+      throw err
+    }).then(function (info) {
+      checkActive()
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
       }
@@ -78,6 +88,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         kettuApi.call('settings.secret', 'loopbackKey'),
         kettuApi.call('settings.get', 'gatewayOrigin'),
       ]).then(function (pair) {
+        checkActive()
         var savedSecret = pair[0]
         var savedOrigin = pair[1]
 
@@ -93,27 +104,27 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
             }
           }
           var copyPromise = loopbackKey
-            ? kettuApi.call('system.clipboard.write', loopbackKey).catch(function () {
-                return null
-              })
-            : Promise.resolve(null)
-
-          return copyPromise.then(function () {
-            var notice = utils.t(
+            ? kettuApi.call('system.clipboard.write', loopbackKey).then(function () { return true }, function () { return false })
+            : Promise.resolve(false)
+          return copyPromise.then(function (copied) {
+            checkActive()
+            var notice = copied ? utils.t(
               locale,
               'Loopback key copied. Paste it into Plugin Settings -> Loopback Gateway Key to finish syncing.',
               '已复制本机回环密钥，请前往插件设置「本机回环密钥」粘贴保存以完成同步。',
-            )
+            ) : utils.t(locale, 'Could not copy the loopback key. Check clipboard access and retry.', '未能复制本机回环密钥，请检查剪贴板权限后重试。')
             return kettuApi
-              .call('ui.toast', notice, 'info')
+              .call('ui.toast', notice, copied ? 'info' : 'warning')
               .catch(function () {
                 return null
               })
               .then(function () {
+                checkActive()
+                if (copied) lastSyncedProtocols[protocol] = true
                 return {
                   synced: false,
                   needsLoopbackKey: true,
-                  copiedKey: !!loopbackKey,
+                  copiedKey: copied,
                   protocol: protocol,
                   providerId: provider.id,
                   message: notice,
@@ -143,10 +154,10 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           }
           return kettuApi
             .call('ui.toast', originMsg, 'warning')
-            .catch(function () {
-              return null
-            })
-            .then(function () {
+            .then(function () { return true }, function () { return false })
+            .then(function (notified) {
+              checkActive()
+              if (notified) lastSyncedProtocols[protocol] = true
               return {
                 synced: false,
                 needsGatewayOrigin: true,
@@ -190,7 +201,9 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         var doRegister = function () {
+          checkActive()
           return kettuApi.call('providers.register', registration).then(function (res) {
+            checkActive()
             registeredIds[registration.id] = true
             lastSyncedProtocols[protocol] = true
             return {
@@ -209,6 +222,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           promise = kettuApi
             .call('providers.update', registration)
             .then(function (res) {
+              checkActive()
               lastSyncedProtocols[protocol] = true
               return {
                 synced: true,
@@ -227,6 +241,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         return promise.then(function (out) {
+          checkActive()
           if (!silent) {
             var okMsg = utils.t(
               locale,
@@ -241,30 +256,25 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function autoSyncIfEnabled(locale) {
+  function autoSyncIfEnabled(locale, call) {
     return kettuApi
       .call('settings.get', 'autoSyncProvider')
       .then(function (enabled) {
-        if (enabled === false) return null
+        if (enabled === false || call.cancelled) return false
         var protocols = Object.keys(lastSyncedProtocols)
         if (protocols.length === 0) protocols = ['anthropic']
         var chain = Promise.resolve()
         for (var i = 0; i < protocols.length; i++) {
           ;(function (proto) {
             chain = chain.then(function () {
-              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale }).catch(
-                function () {
-                  return null
-                },
-              )
+              if (call.cancelled || call.listenerDown) return
+              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale, call: call }).catch(function () {})
             })
           })(protocols[i])
         }
-        return chain
+        return chain.then(function () { return !!call.listenerDown })
       })
-      .catch(function () {
-        return null
-      })
+      .catch(function () { return false })
   }
 
   function openExternal(params, locale) {

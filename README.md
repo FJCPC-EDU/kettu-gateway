@@ -7,10 +7,9 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.1"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.2-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.2"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
-  <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
   <a href="#安装与快速开始"><img src="https://img.shields.io/badge/platform-Windows%20x64-52525b?style=flat-square&labelColor=27272a" alt="Windows x64"></a>
 </p>
 
@@ -29,9 +28,9 @@
 
 Kettu 网关是一个运行在本机的 **多上游 AI 模型路由与协议转换网关**：它把 API Key 供应商和订阅账号（GitHub Copilot、ChatGPT / Codex、Google Gemini、Claude Code）统一接进一个 Go 单进程网关，对外暴露 Anthropic、OpenAI Chat、OpenAI Responses 与 Google Gemini 四种协议端点，并通过 Kettu 插件的一键同步能力直接注册为 Kettu 模型服务商——本机和局域网设备都可以用同一个 `/v1` 地址访问。
 
-- **一个面板管全部**：左侧边栏「Kettu 网关」入口（`sidebar.page`）与会话侧栏面板共享同一个管理台，覆盖概览接入、上游与订阅、路由组与规则、网关密钥、实时日志五块。
-- **零外部依赖**：Go 网关只用标准库，单个 Windows x64 精简二进制约 **8.6 MB**，空闲 Working Set **≈ 10 MB**；Tier 2 脚本在 QuickJS Wasm 沙箱内运行，不读文件、不调用 Shell；Tier 3 原生宿主通过 Go 网关 stdio JSON-RPC 提供沙箱拿不到的能力（真实局域网 IP、原生文件夹/文件对话框与另存为）。
-- **数据留在本机**：配置与密钥只写入插件数据目录，日志与统计全程脱敏，不包含凭证与上游响应正文。
+- **七页控制台**：左侧边栏与会话侧栏共用供应商、路由、路由组、网关、用量、脱敏、插件七页。
+- **单进程网关**：Go 入口嵌入 Magpie 引擎与控制面，编译为单个原生程序。第三方依赖见 `gateway/go.mod` 与 `plugin/THIRD_PARTY_NOTICES`。
+- **本机存储**：请保护插件数据目录、请求存档、导出文件及剪贴板中的敏感信息。
 
 ## 目录
 
@@ -64,10 +63,10 @@ flowchart LR
 
     subgraph Gateway["Go 网关（单二进制 · 127.0.0.1 或 0.0.0.0:18425）"]
         P["协议入口<br/>/v1/messages · /v1/chat/completions<br/>/v1/responses · /v1beta/models/…"]
-        Auth["鉴权与配额<br/>sk-kgw-… 密钥 · allowedModels<br/>RPM / 每日 Token 限流"]
+        Auth["访问密钥与配额<br/>网关密钥管理"]
         Codec["协议编解码<br/>4 协议流式互转 · 同协议快速透传"]
         Router["路由组与故障转移<br/>5 策略 · 嵌套组 · 规则分流<br/>粘性会话 · 冷却 · 账号池"]
-        RPC["JSON-RPC 2.0 控制面<br/>gateway.* · upstreams.* · oauth.*<br/>groups.* · keys.* · logs.* · stats.*"]
+        RPC["JSON-RPC 2.0 控制面<br/>gateway.status · bridge.*<br/>http.request · http.chunk"]
     end
 
     subgraph Upstreams["上游供应商"]
@@ -96,11 +95,11 @@ flowchart LR
 | **路由组** | 把多个上游模型聚合为 `group/<id>`、`auto/<model>` 或 `<upstream>/<model>`；**5 种策略**：顺序 `order`、加权 `weight`（Nginx 平滑加权轮询）、轮换 `rotate`、速度优先 `fast`（EWMA 延迟）、智能 `smart`（配额 + 健康 + 权重 + 延迟）；支持**嵌套路由组**（最多 8 层、防环）、**粘性会话** `turn` / `session`（LRU 2048）、**规则分流**（`prefer` / `pause`，条件覆盖长上下文、图片、推理、时段、星期、模型通配、系统提示词正则）。 |
 | **故障转移** | 任一候选返回 429 / 5xx / 408 或超时即写入冷却（默认 60 秒）并自动切到下一个候选；流式请求在首个事件发出前同样可切换；每次尝试都记录进路由日志。 |
 | **自定义图标** | 自定义上游可一键抓取网站 Favicon / Icon（5 秒超时、≤ 32 KB、校验图片类型并转成 `data:` URL 缓存），内置预设显示品牌图标，抓取失败回退到字母徽标。 |
-| **网关密钥与限流** | `sk-kgw-…` 格式密钥，仅保存 SHA-256 哈希；支持 `allowedModels` 白名单、每分钟请求数 `rpmLimit` 与每日 Token 限额 `dailyTokenLimit`；内部 loopback 密钥供 Kettu 使用且不受限。 |
+| **网关密钥** | 在网关页新建、复制、重命名、停用或移除访问密钥。 |
 | **局域网共享** | 默认只监听 `127.0.0.1:18425`，可在面板开启 `0.0.0.0` 局域网监听、修改端口与 CORS 来源，**热切换无需重启进程**；面板列出本机与局域网接入地址。 |
-| **实时日志与统计** | 内存环形缓冲保留最近 200 条日志，按级别 / 类型 / 关键字筛选，实时推送；可按模型、上游、密钥查看请求数、错误数、Token 与平均延迟统计（近 1 小时 / 今日 / 全部）。 |
+| **用量** | 通过用量页查看请求、会话和统计；可以导出请求 CSV 与已保存的存档。 |
 | **4 协议流式互转** | Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Google Gemini 四种协议任意入任意出，统一归一化工具调用、推理内容、图片与缓存 Token；同协议请求走快速透传路径。 |
-| **低开销** | Go 标准库单二进制，精简构建约 **8.6 MB**，空闲 Working Set **≈ 10 MB**；统计采用 1440 个固定分钟桶的常驻内存结构，不随请求无限增长。 |
+| **消息预算** | JSON 消息上限为 1,000,000 字节；大响应分片，存档和 CSV 在 Go 内部保存。 |
 
 ## 路由与故障转移
 
@@ -148,39 +147,39 @@ node scripts/build.mjs          # 打包 Tier 2 main.js，并构建当前平台�
 # 可选：node scripts/build.mjs --all 交叉编译 win32-x64、linux-x64/arm64、darwin-x64/arm64 的裸程序，不改清单。
 ```
 
-0.3.1 的本地开发清单只声明 Windows x64 可执行文件。Kettu 在所有系统上校验每一项；跨平台构建不等于可安装包，macOS 需要先制作 `.app`，不能声明裸程序。
+0.3.2 的本地开发清单只声明 Windows x64 可执行文件。Kettu 在所有系统上校验每一项；跨平台构建不等于可安装包，macOS 需要先制作 `.app`，不能声明裸程序。
 
 然后在 Kettu 中安装插件：打开「市场 → 已安装 → 从文件夹安装」，选择本仓库的 `plugin/` 目录；也可以把 `plugin/` 目录复制到 Kettu 的插件目录后重启。安装后 Kettu 会自动启动后台网关进程，左侧边栏出现 **Kettu 网关** 入口。
 
-> 也可以直接运行网关做本地调试：`gateway/bin/kettu-gateway-win32-x64.exe --data <数据目录>`，数据目录中会生成 `config.json` 与 `internal.key`。
+> 本机调试：`plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe --data <数据目录>`。设置与供应商保存在 `magpie/` 下；旧 `config.json` 只作迁移源。
 
 ### 2. 打开左侧边栏「Kettu 网关」
 
-1. 在 **概览与接入** 页确认网关状态为「运行中」，监听地址为 `http://127.0.0.1:18425`。
-2. 在 **上游与订阅** 页添加供应商：选择内置预设快捷填充、填写 API Key 并拉取模型；或点击 OAuth 订阅登录按钮 / 「扫描本机 CLI 凭证」导入已登录的 CLI。
-3. 在 **路由组与规则** 页新建路由组（例如 `main`），添加成员 `codex/gpt-5.2-codex`、`openai/gpt-5.2` 等并选择策略。
+1. 在 **网关** 页确认运行状态与监听地址，默认 `http://127.0.0.1:18425`。
+2. 在 **供应商** 页添加供应商并选择模型。
+3. 可在 **路由组** 页新建路由组并选择成员和策略。
 
 ### 3. 同步注入 Kettu 供应商
 
-回到 **概览与接入** 页，在「一键接入 Kettu 供应商」中选择协议（`anthropic` / `chat` / `responses` / `gemini`）并点击 **同步注册到 Kettu 供应商**。首次同步时：
+回到 **网关 → 网关设置 → Kettu 模型服务商**，选择协议（`anthropic` / `chat` / `responses` / `gemini`），点击 **同步注册到 Kettu**。首次同步时：
 
-- 内部 loopback key 会自动复制到剪贴板，请到 Kettu「插件设置 → Kettu 网关」把它粘贴到 **本机回环密钥（loopbackKey）** 并保存；
-- 若提示网关来源不匹配，把 `http://127.0.0.1:18425` 填入 **网关监听地址（gatewayOrigin）** 并保存。
+- 仅在提示复制成功时，将密钥粘贴到插件设置的 **本机回环密钥（loopbackKey）**；复制失败请检查剪贴板权限并重试。
+- 若来源不匹配，将 **网关监听地址（gatewayOrigin）** 设为实际的本机网关地址，不带 `/v1`。
 
-保存后插件会自动完成注册（`kettu-gateway-<protocol>`）；此后路由组或模型变化且开启「自动同步 Kettu 服务商」时会静默更新。需要给另一台设备上的 Kettu 使用时，可复制 `kettu://provider/import?...` 导入链接（内含密钥，请勿泄露）。
+保存后再次点击同步，注册 `kettu-gateway-<protocol>`。开启自动同步时，模型或路由组变化会触发静默更新。
 
 ### 4. 开启局域网共享
 
-在 **概览与接入** 页的「网关监听与局域网共享」中：
+在 **网关 → 网关设置** 中：
 
 1. 打开 **允许局域网访问 (0.0.0.0)** 开关（必要时修改端口，默认 `18425`，或填写 CORS 允许来源）；
-2. 点击 **应用监听配置**，网关热切换监听地址，不重启进程；
+2. 保存后核实实际监听地址和状态；端口被占用时，请改用空闲端口。
 3. 面板会列出 `http://<LAN_IP>:18425/v1` 地址，局域网设备用同一份网关密钥访问即可。
 
 ### 5. 用 curl 验证
 
 ```bash
-# 先在「网关密钥」页创建一个密钥（sk-kgw-…），或使用本机回环密钥
+# 在「网关」页创建访问密钥，下文使用占位值
 export KGW_KEY="sk-kgw-..."
 
 # 查看对外模型目录（group/main、auto/…、上游/模型）
@@ -261,14 +260,14 @@ print(resp.choices[0].message.content)
 | 供应商 Providers | 添加 / 编辑 / 移除 / 启停供应商，自定义 OpenAI/Anthropic/Gemini/System One 地址与密钥，拉取/测试模型、图标、高级路由项，从其他应用（Claude Code、Codex、Alma、OpenCode、CC Switch）导入草稿，按预设添加订阅或 API 厂商 |
 | 路由 Routing | 实时路由决策、请求追踪、路由组入口、账号打码、路由展开深度 |
 | 路由组 Groups | 新建 / 编辑路由组、成员与权重、策略选择、自动成组与模板、导入、智能创建、路由组市场（usemagpie.ai） |
-| 网关 Gateway | 状态与聊天页/重启网关、密钥管理（默认 `kettu` 本机密钥与网关密钥的新建、显示/隐藏、复制、重命名、启停、移除）、局域网共享、接入地址、端口切换、允许来源网页（CORS）、实例名称、隧道接入、本机访问也需密钥、不带供应商的模型 ID、模型与接入示例 |
+| 网关 Gateway | 四协议注册与同步、状态与聊天页/重启网关、密钥管理（默认 `kettu` 本机密钥与网关密钥的新建、显示/隐藏、复制、重命名、启停、移除）、局域网共享、接入地址、端口切换、允许来源网页（CORS）、实例名称、隧道接入、本机访问也需密钥、不带供应商的模型 ID、模型与接入示例 |
 | 用量 Usage | 概览 / 请求 / 会话 / 上下文页签、时间范围、刷新周期、请求详情与请求存档下载、导出 CSV、年度回顾、清除用量 |
 | 脱敏 Masking | 打开 / 关闭脱敏、按请求/按值列表、脱敏词与永不打码词（导入/导出/复制/添加）、自定义脱敏规则、试一试、脱敏开关与本地模型、订阅账号与登录页设置 |
 | 插件 Plugins | 内置插件开关、发现（社区插件目录、npm/GitHub/本机路径安装、国内镜像）、已安装 |
 
 **Kettu 自定义页（沙箱）适配要点（0.2.8）**
 
-- Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词导出、请求存档下载、用量 CSV 导出、分享图片保存**改由网关写入系统「下载」目录，分享图片复制由网关写入剪贴板。
+- Kettu 自定义页运行在 `sandbox="allow-scripts"` + 严格 CSP 中，没有浏览器下载、页面剪贴板、`window.confirm`、原生文件夹选择器。**复制**改走 Kettu 宿主 `system.clipboard.write`（`kettu.openExternal` 的 `copy` 模式）；**脱敏词、请求存档和用量 CSV** 通过原生「另存为」选择保存位置，仅在不支持原生对话框时回退到「下载」目录（见下文 `bridge.saveExport` 说明）。**分享图片**仍由网关保存到「下载」目录或复制到剪贴板。
 - Tier 2 对 `ui.message` 立即返回、按 `reqId` 异步回包：Kettu 宿主会串行投递同一页面的消息并等待监听器 Promise，慢的网关 API（插件目录、市场、GitHub 检查）不再阻塞脱敏页加载和后续按钮点击。
 - 未迁移进七页控制台的 Settings 子页入口在 0.2.8 全部清除：Routing / Usage 的「设置 ›」按钮从标记与页面移除，供应商编辑器的「在设置中修改」保持隐藏，内置插件行只链接到真实页面；Gateway 的「端口、允许的地址和模型 id › 设置 › 网络与共享」行删除（真实输入项保留在页内嵌设置），Masking 的「设置 › 隐私与安全」入口（开启/关闭脱敏后、无请求卡片、规则按钮、请求详情、上下文文本）改为无死链文案或页内「脱敏设置」锚点。构建期同时清理词典中的旧设置页面包屑（`设置 › 隐私与安全`、`设置 › 网络与共享` 等）。脱敏页的「统计数据接收方（第三方）」折叠块已整体删除。
 - **密钥管理**：Gateway 页常驻显示，直接复用上游 `/api/caller-keys` 密钥库（`caller-keys.json`）：列出内置本机回环默认密钥 `kettu` 与已创建密钥；「新建密钥」填写名称/备注后由网关随机生成 key，明文仅在创建时显示一次（也可在行内点「显示密钥」按需查看），复制通过现有 `/api/copy` → Kettu 宿主剪贴板；支持行内重命名、启停、轮换与移除/吊销，新密钥可用于 `/v1` 鉴权，重启后列表保留。
@@ -286,13 +285,15 @@ print(resp.choices[0].message.content)
 | `bridge.capabilities` | 报告 `tier:3`、平台与可用对话框（`windows-shell`/`osascript`/`zenity`/`kdialog`） | 页面按能力显示原生按钮，不再假设宿主一定有 | 只读、无参数 |
 | `bridge.lan` | 本机主机名、上线的非回环网卡（名称 + IPv4）、可用局域网 IPv4 列表（与 Magpie `/api/providers` 同一过滤：私网/共享/静态公网优先，代理 TUN、容器/VM 虚拟网桥排除），带 `http://<ip>:<端口>` 与类型（`local`/`internet`） | Gateway 页新增「本机局域网地址」行：即使局域网共享关闭也显示真实网卡 IP、所属网卡与主机名（旧版 `lanURLs` 只在共享开启时返回，关闭时只看到 127.0.0.1）；`gateway.status` 也带 `network` 字段 | 只读本机网络接口，不探测、不外发 |
 | `bridge.chooseFolder` | 原生文件夹选择对话框，回答 `{path, canceled}` | 插件页 `.pm-browse`「选择本机文件夹」按钮恢复显示并可用（`POST /api/plugins/choose` 也改走同一带上下文的原生选择器）；旧版 `ChooseFolder` 是空操作，只能手填路径 | 只回答用户选中的路径；请求的 `cancel` 帧或 5 分钟超时可关闭对话框；同一时间只允许一个对话框（并发 `-32001`） |
-| `bridge.saveDialog` | 原生「另存为」对话框，回答 `{path, canceled}` | 脱敏词「存为文件」、用量请求 CSV 导出、请求存档下载可用原生另存为；旧版固定写系统 Downloads | 取消则不写；默认文件名和起始目录作为参数传给对话框，不拼接脚本 |
+| `bridge.saveDialog` | 原生「另存为」对话框 | 仅选择路径 | 取消不写 |
+| `bridge.saveWords` | 一次原生调用选择目标并写入词表 | 脱敏词另存为 | 取消或目标变化时不覆盖 |
+| `bridge.saveExport` | 原生对话框确认后直接保存请求存档或 CSV | 不让大文件跨越页面消息通道 | 只允许两个导出端点；检查状态、类型与内容后原子替换 |
 | `bridge.openDialog` | 原生「打开文件」对话框，回答 `{path, canceled}` | 脱敏词「导入 › 选择文件」等文件选择可用原生打开对话框 | 仅返回用户选中的路径 |
 | `bridge.saveFile` | `{path, text\|base64, overwrite}` 写文件，回答 `{ok, path, bytes, overwritten}` | 原生另存为的实际写盘；旧版页面无法下载 | 仅接受绝对文件路径；父目录必须存在（否则 `-32002`）；同名文件默认拒绝覆盖（`-32001`），只有对话框确认后的 `overwrite:true` 才替换；单次 ≤ 24 MiB 文本/二进制 |
 | `bridge.readFile` | `{path, as}` 读文件（UTF-8 文本或 base64） | 原生打开对话框选中的文件内容回传页面（如脱敏词导入、证书导入） | 仅绝对文件路径、≤ 8 MiB，不存在 `-32002`、目录 `-32602` |
 | `bridge.openPath` | 在系统文件管理器中定位已存在的文件/文件夹 | 导出完成后的「在文件夹中显示」 | 路径必须存在；空路径/相对路径 `-32602`、不存在 `-32002` |
 
-Tier 2 转发：`kettu.chooseFolder` / `kettu.saveDialog` / `kettu.openDialog` / `kettu.saveFile` / `kettu.readFile` / `kettu.openPath` / `kettu.lan` / `kettu.capabilities`（以及 `bridge.*`/裸名别名）→ 原生 `bridge.*`；对话框方法单独用 5 分钟 + 余量超时（`NATIVE_DIALOG_TIMEOUT_MS = 310000`），其余走默认 45 s。页面侧 `ui/runtime/bridge.js` 暴露 `__kgBridge.nativeFolder / nativeSavePath / nativeSaveFile / nativeReadFile / nativeOpenFile / nativeReveal / nativeLan / nativeCapabilities`；原生方法不可用（旧网关 `-32601`、宿主无对话框、取消或失败）时，调用方回退到 0.2.8 的旧路径（手填路径、网关写 Downloads），页面布局与 0.2.8 一致。
+页面经 Tier 2 将 `kettu.saveExport` 等原生方法转发为 `bridge.*`。目录选择超时依次为 Go 300 秒、Tier 2 310 秒、页面 320 秒。只有明确不支持原生对话框时才回退到 Downloads；取消、超时和实际读写失败不会改存其他目录。
 
 Tier 2 原生生命周期健壮性（0.3.0）：`native.send` 在程序已退出但 `native.exited` 尚未到达时失败，Tier 2 会重置运行标记并 `native.start` 重试该调用一次；程序被 Kettu 连续 3 次后「保持停止」（`down`）时 `native.start` 被拒绝，调用得到 `-32000` 且不再继续发送。`bridge.saveDialog`/`bridge.chooseFolder` 期间发送 `{"jsonrpc":"2.0","method":"cancel","params":{"id":"<请求 id>"}}` 通知可取消该请求。0.3.1 起 Windows 在点击后通过进程内 Shell COM 调用 `IFileOpenDialog`（文件夹模式 `FOS_PICKFOLDERS`）和 `IFileSaveDialog`（确认覆盖），不启动脚本宿主；启动、刷新和能力探测不打开对话框。macOS 用 `osascript`、Linux 用 `zenity`/`kdialog`；Go 侧使用无界面模拟验证取消。
 
@@ -329,18 +330,11 @@ kettu-gateway/
 │   │   └── ui/index.html         # Tier 1 管理面板（自包含 HTML）
 │   ├── src/                      # Tier 2 源码与打包脚本
 │   └── test/tier2.test.mjs       # Tier 2 沙箱测试（@kettuai/plugin-api 测试框架）
-├── gateway/                      # Go 网关（标准库，无第三方依赖）
-│   ├── cmd/gateway/              # 入口：HTTP 数据面 + stdin/stdout JSON-RPC
-│   └── internal/
-│       ├── auth/                 # 网关密钥鉴权与限流
-│       ├── config/               # config.json 原子存储与校验
-│       ├── oauth/                # Copilot Device Flow / Codex & Gemini PKCE / 本机凭证发现 / 令牌刷新
-│       ├── obs/                  # 日志环形缓冲、脱敏、统计
-│       ├── protocol/             # Anthropic / Chat / Responses / Gemini 编解码
-│       ├── proxy/                # HTTP 服务、请求管线、故障转移、同协议透传
-│       ├── router/               # 路由引擎、5 策略、规则、粘性会话
-│       ├── rpc/                  # JSON-RPC 2.0 方法与事件
-│       └── upstream/             # 5 类上游适配器 + Favicon 抓取
+├── gateway/                      # Go 原生网关
+│   ├── cmd/kettugw/              # 入口、数据目录与监听生命周期
+│   └── internal/kettubridge/     # 进程内 HTTP、JSON-RPC、导出与迁移
+├── upstream/magpie/              # 固定版本的上游引擎与界面资源，不在此直接修改
+├── ui/                           # 控制台桥、页面适配与主题
 ├── docs/
 │   ├── assets/                   # README 图示（architecture.svg、routing-flow.svg）
 │   └── contracts/                # rpc-protocol.md 与 config-schema.json 契约
@@ -357,13 +351,14 @@ kettu-gateway/
 # 安装插件测试依赖（链接 packages/plugin-api）
 npm.cmd --prefix plugin ci
 
-# 先构建本机二进制以运行隔离网关集成测试；默认不显示选择器。
+node scripts/ui-port.mjs upstream/magpie
 node scripts/build.mjs
 node --test plugin/test/*.test.mjs
 
 # 运行 Go 网关测试（含 kettubridge）
-cd gateway && "$LOCALAPPDATA/Programs/Go/bin/go.exe" test -tags nogui -count=1 ./...
-# 同目录：go vet -tags nogui ./... 及 gofmt -l .
+go -C gateway test -tags nogui -count=1 ./...
+go -C gateway vet -tags nogui ./...
+gofmt -l gateway
 
 # 重建单文件控制台（≤ 5,000,000 B）
 node scripts/ui-port.mjs upstream/magpie
@@ -377,13 +372,13 @@ node scripts/build.mjs
 
 默认套件通过模拟选择器覆盖完整 RPC 取消流程。仅在需要人工验证、允许弹窗的 Windows 桌面，显式设置 `KETTU_TEST_REAL_DIALOG=1` 后运行 `node --test plugin/test/ui-live.test.mjs`。文件方法的大小上限不替代 Kettu 单条 JSON 1 MB 限制，超限时直接返回错误。
 
-改动协议或配置结构前请先阅读 [`docs/contracts/rpc-protocol.md`](./docs/contracts/rpc-protocol.md) 与 [`docs/contracts/config-schema.json`](./docs/contracts/config-schema.json)：两条轨道（Go 网关 / 插件）都按契约实现，需要变更时先改契约再改代码。
+当前桥协议见 [gateway/README.md](./gateway/README.md) 和 [ui/README.md](./ui/README.md)。`docs/contracts/` 保留重建前的协议和旧配置迁移参考。
 
 ## 安全与隐私
 
-- **凭证只存本机**：`config.json`（原子写入）与 `internal.key` 仅位于插件数据目录（开发时为 `--data` 指定目录）；网关不读取环境变量里的凭证，也不写入工作目录之外的位置。
-- **脱敏返回**：`upstreams.list` 等 RPC 只返回 `"***"` 占位，保存时按占位规则合并保留原凭证；日志、事件与统计不包含任何密钥、令牌、`Authorization` 值或上游响应正文全文（仅保留最多 500 字符的脱敏摘要）。
-- **密钥哈希**：网关密钥只保存 SHA-256 哈希与前缀/尾号提示，明文仅在创建时展示一次；`internal` 密钥不可撤销。
+- **数据目录**：`magpie/settings.json`、`magpie/providers.json`、`magpie/caller-keys.json` 与 `internal.key` 等文件可能包含敏感内容，不要公开。
+- **迁移**：导入旧 `config.json` 前先原子写入进行中标记，完成后更新 `migration-report.json`。成功、未完成或部分写入的导入不会自动重放。`bridge.migration` 的 `force:true` 会重新导入并可能覆盖改动。
+- **导出**：请求存档可能包含请求和响应正文。仅保存到可信位置。
 - **最小权限**：插件仅申请上表所列 7 项权限；页面在沙箱中运行，无网络访问能力；OAuth 回调只监听本机临时端口。
 - **上游直连**：请求只发往你在上游配置中填写的端点，不经过任何第三方中转；`kettu://provider/import` 导入链接含密钥，请按机密对待。
 

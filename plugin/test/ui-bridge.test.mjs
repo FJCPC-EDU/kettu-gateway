@@ -36,6 +36,7 @@ function makeEnv(opts = {}) {
   const historyCalls = { replaceState: 0, pushState: 0 }
   const sandbox = {
     console: opts.console || console,
+    Date,
     setTimeout,
     clearTimeout,
     setInterval,
@@ -167,19 +168,37 @@ test('http.request envelope, same-origin URLs and external URL refusal', async (
   assert.equal(requests.length, 2)
 })
 
-test('rate limiter caps at <=50 messages/s with no drops or reordering', async () => {
+test('rate limiter caps at <=50 messages/s with no drops or reordering', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const arrivals = []
   const seen = []
   const host = fakeHost((msg, h) => {
-    arrivals.push({ at: Date.now(), method: msg.method, type: msg.type, reqId: msg.reqId })
     seen.push(msg.reqId)
     h.reply(msg, { values: {} })
   })
+  // Measure the host boundary, not the reply microtask, which can run much later.
+  const post = host.postMessage
+  host.postMessage = msg => {
+    arrivals.push({ at: Date.now(), method: msg.method, type: msg.type, reqId: msg.reqId })
+    post(msg)
+  }
   const env = makeEnv({ host })
   const b = env.bridge
   assert.ok(b.RATE_MAX_PER_WINDOW <= 50, 'window cap must sit at or below Kettu 50/s')
   const total = 112
-  const out = await Promise.all(Array.from({ length: total }, (_, i) => b.bridge('uiState.get', { i })))
+  const send = i => b.bridge('uiState.get', { i })
+  const requests = Array.from({ length: 12 }, (_, i) => send(i))
+  // A busy turn can spread out the sends without running the fake host's
+  // microtasks. Those replies must not be counted as arrivals at the boundary.
+  t.mock.timers.tick(25)
+  for (let i = requests.length; i < total; i++) requests.push(send(i))
+  await Promise.resolve()
+  t.mock.timers.tick(979)
+  await Promise.resolve()
+  t.mock.timers.tick(25)
+  await Promise.resolve()
+  t.mock.timers.tick(1004)
+  const out = await Promise.all(requests)
   assert.equal(out.length, total)
   assert.equal(host.received.length, total)
   assert.equal(b.stats().dropped, 0)
@@ -193,6 +212,7 @@ test('rate limiter caps at <=50 messages/s with no drops or reordering', async (
     assert.equal(typeof msg.params.i, 'number')
   }
   assert.equal(new Set(seen).size, total)
+  assert.deepEqual(host.received.map(msg => msg.params.i), Array.from({ length: total }, (_, i) => i))
   // Sliding 1s window: at most 50 arrivals, whatever the scheduler did.
   let maxInWindow = 0
   for (let i = 0; i < arrivals.length; i++) {
@@ -323,6 +343,7 @@ test('uiState hydrates whitelisted keys, persists debounced changes only', async
   order.push(host.received.findIndex((m) => m.method === 'uiState.get'))
   order.push(host.received.findIndex((m) => m.method === 'migration'))
   assert.ok(order[0] >= 0 && order[1] > order[0], 'migration runs after uiState.get')
+  assert.equal(host.received[order[1]].params.force, false)
 
   // Whitelist rules
   for (const key of ['magpie.lastView', 'magpie.pluginTab', 'magpie.usageEvery', 'magpie.maskSeen', 'magpie.gwScroll', 'magpie.sort.x']) {
@@ -754,4 +775,183 @@ test('oversized JSON is refused before it can stop the page', async () => {
   const b = makeEnv({ host }).bridge
   await assert.rejects(b.rpc('http.request', { body: '汉'.repeat(360000) }), /1 MB/)
   assert.equal(host.received.length, 0)
+})
+
+
+test('stopped listener gets one visible recheck; events and teardown invalidate old reads', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  function panel() {
+    const host = fakeHost(() => {})
+    const env = makeEnv({ host })
+    const events = new EventTarget()
+    env.w.AbortController = AbortController
+    env.w.addEventListener = events.addEventListener.bind(events)
+    env.w.removeEventListener = events.removeEventListener.bind(events)
+    const seen = []
+    const update = state => seen.push(state.running)
+    env.w.__kgAppEvents = { state: update }
+    env.bridge.checkListener(update)
+    return {
+      seen,
+      reads: () => host.received.filter(m => m.method === 'gateway.status'),
+      reply: async (i, running, hostRecheck = false) => { host.reply(host.received[i], { running, hostRecheck }); await Promise.resolve() },
+      event: running => env.bridge.emitEvent('state', { running }),
+      hidden(value) { env.document.hidden = value; env.dispatchDoc('visibilitychange') },
+      destroy: () => events.dispatchEvent(new Event('pagehide')),
+    }
+  }
+  // A host-owned recovery survives suspension and needs no second page timer.
+  const suspended = panel(), removed = panel(), visible = panel()
+  for (const p of [suspended, removed, visible]) await p.reply(0, false, true)
+  t.mock.timers.tick(300)
+  suspended.hidden(true)
+  removed.destroy()
+  t.mock.timers.tick(500)
+  suspended.event(true)
+  assert.deepEqual(suspended.seen, [false])
+  suspended.hidden(false)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(suspended.seen, [false, true])
+  for (const p of [suspended, removed, visible]) assert.equal(p.reads().length, 1)
+
+  const slow = panel(), hidden = panel(), closed = panel(), live = panel()
+  await live.reply(0, true)
+  for (const p of [slow, hidden, closed]) await p.reply(0, false)
+  hidden.hidden(true)
+  closed.destroy()
+  t.mock.timers.tick(500)
+  assert.equal(slow.reads().length, 1)
+  t.mock.timers.tick(200)
+  assert.equal(slow.reads().length, 2)
+  await slow.reply(1, false)
+  t.mock.timers.tick(60000)
+  assert.equal(slow.reads().length, 2, 'no permanent polling while down')
+  assert.deepEqual(slow.seen, [false, false])
+  slow.event(true)
+  assert.equal(slow.seen.at(-1), true, 'later recovery still comes through the watcher')
+  for (const p of [hidden, closed, live]) assert.equal(p.reads().length, 1)
+  hidden.hidden(false)
+  t.mock.timers.tick(1)
+  assert.equal(hidden.reads().length, 2)
+  hidden.event(true)
+  await hidden.reply(1, false)
+  assert.deepEqual(hidden.seen, [false, true], 'an old reply cannot undo recovery')
+  const repeated = panel()
+  await repeated.reply(0, false)
+  t.mock.timers.tick(700)
+  repeated.event(false)
+  await repeated.reply(1, true)
+  assert.equal(repeated.seen.at(-1), false, 'even an identical newer event invalidates a stale reply')
+  const gone = panel()
+  await gone.reply(0, false)
+  t.mock.timers.tick(700)
+  gone.destroy()
+  await gone.reply(1, true)
+  assert.deepEqual(gone.seen, [false])
+})
+
+test('migration check timeout is inconclusive, not proof of an interrupted import', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost((msg, h) => { if (msg.method === 'uiState.get') h.reply(msg, {}) })
+  const { bridge } = makeEnv({ host })
+  const { migrationIssue } = await bridge.ready()
+  t.mock.timers.tick(45001)
+  assert.equal(await migrationIssue, 'check')
+  assert.equal(host.received.at(-1).type, 'cancel')
+  assert.equal(host.received.filter(msg => msg.method === 'migration').length, 1)
+})
+
+test('rate-limited cancel wakes while hidden but normal messages wait', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost((msg, h) => { if (msg.method === 'fast') h.reply(msg, {}) })
+  const env = makeEnv({ host })
+  for (let i = 1; i < env.bridge.RATE_MAX_PER_WINDOW; i++) await env.bridge.rpc('fast')
+  const ctrl = new AbortController()
+  const draft = env.bridge.rpc('draft', {}, { signal: ctrl.signal })
+  const reqId = host.received.at(-1).reqId
+  ctrl.abort()
+  env.document.hidden = true
+  env.dispatchDoc('visibilitychange')
+  await assert.rejects(draft, { name: 'AbortError' })
+  const next = env.bridge.rpc('fast')
+  assert.equal(host.received.at(-1).method, 'draft')
+  t.mock.timers.tick(1200)
+  assert.deepEqual(plain(host.received.at(-1)), { type: 'cancel', reqId })
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  await next
+  assert.equal(host.received.filter(m => m.type === 'cancel').length, 1)
+})
+
+test('hidden timeout frees the request and cancels now, but rejects on return', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const host = fakeHost(() => {})
+  const env = makeEnv({ host })
+  let failure
+  const result = env.bridge.rpc('sync').catch(e => { failure = e })
+  env.document.hidden = true
+  env.dispatchDoc('visibilitychange')
+  t.mock.timers.tick(30001)
+  await Promise.resolve()
+  assert.equal(failure, undefined)
+  assert.deepEqual(plain(host.received[1]), { type: 'cancel', reqId: host.received[0].reqId })
+  host.reply(host.received[0], 'late')
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  await result
+  assert.match(failure.message, /timeout: sync/)
+})
+
+test('draft abort removes queued work, cancels only sent work and preserves AbortError', async () => {
+  const host = fakeHost(() => {})
+  const env = makeEnv({ host })
+  const draft = signal => env.w.fetch('api/groups/draft', { method: 'POST', signal })
+  env.document.hidden = true
+  const queued = new AbortController()
+  const q = draft(queued.signal)
+  queued.abort()
+  await assert.rejects(q, { name: 'AbortError' })
+  assert.equal(env.bridge.stats().queued, 0)
+  env.document.hidden = false
+  env.dispatchDoc('visibilitychange')
+  assert.equal(host.received.length, 0)
+  const running = new AbortController()
+  const active = draft(running.signal)
+  running.abort()
+  await assert.rejects(active, { name: 'AbortError' })
+  assert.equal(host.received.length, 2)
+  assert.deepEqual(plain(host.received[1]), { type: 'cancel', reqId: host.received[0].reqId })
+  const timed = env.bridge.httpRequest({ path: '/api/groups/draft' }, { method: 'POST', timeout: 10 })
+  await Promise.all([assert.rejects(timed, /timeout/), wait(25)])
+  assert.equal(host.received[3].type, 'cancel')
+  assert.equal(host.received[3].reqId, host.received[2].reqId)
+})
+
+test('chunk errors keep HTTP status and upstream cache headers on the page', async () => {
+  const headers = { 'content-type': 'application/json', 'x-magpie-tag': 't', 'x-magpie-same': '1', 'x-magpie-delta': 'd' }
+  const host = fakeHost((m, h) => h.reply(m, m.method === 'http.request'
+    ? { status: 422, statusText: 'Unprocessable Entity', headers, chunked: true, transfer: 'T', bytes: 4, chunks: 2 }
+    : { data: m.params.seq === 1 ? 'ba' : 'd!' }))
+  const res = await makeEnv({ host }).w.fetch('api/state')
+  assert.equal(res.ok, false)
+  assert.equal(res.status, 422)
+  assert.equal(res.statusText, 'Unprocessable Entity')
+  assert.equal(await res.text(), 'bad!')
+  for (const [k, v] of Object.entries(headers)) assert.equal(res.headers.get(k), v)
+})
+
+test('only a missing native dialog permits Downloads fallback; no file data crosses the page', async () => {
+  const host = fakeHost((m, h) => {
+    if (m.params.title === 'cancel') return h.reply(m, { canceled: true })
+    if (m.params.title === 'error') return h.replyError(m, 'disk full')
+    if (m.params.title === 'missing') return bridge.__onHostMessage({ type: 'rpc.result', reqId: m.reqId, ok: false, error: { code: -32601 } })
+    h.reply(m, { ok: true, bytes: 2000000, path: 'picked' })
+  })
+  const { bridge } = makeEnv({ host })
+  const save = title => bridge.nativeSaveExport('/api/usage/requests.csv', 'period=today', 'rows.csv', title)
+  assert.equal((await save('ok')).bytes, 2000000)
+  assert.equal((await save('cancel')).canceled, true)
+  await assert.rejects(save('error'), /disk full/)
+  assert.equal(await save('missing'), null)
+  assert.ok(host.received.every(m => m.method === 'kettu.saveExport' && JSON.stringify(m).length < 512))
 })

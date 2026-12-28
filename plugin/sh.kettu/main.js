@@ -697,19 +697,16 @@ function createRpcClient(kettuApi, options) {
   var startingPromise = null
   var pending = Object.create(null)
 
-  function nextId(preferred) {
-    if (typeof preferred === 'string' && preferred.length > 0 && !pending[preferred]) {
-      return preferred
+  // Page IDs repeat across frames and reloads. Only native IDs go on the wire.
+  function cancel(id, error) {
+    var entry = pending[id]
+    if (!entry) return
+    delete pending[id]
+    clearTimeout(entry.timer)
+    entry.reject(error || utils.makeRpcError(-32000, 'Request cancelled'))
+    if (entry.sent) {
+      kettuApi.call('native.send', { jsonrpc: '2.0', method: 'cancel', params: { id: id } }).catch(function () {})
     }
-    var id = ''
-    do {
-      id = 'r-' + seq++
-    } while (pending[id])
-    if (typeof preferred === 'string' && preferred.length > 0) {
-      var candidate = preferred + '-' + seq++
-      if (!pending[candidate]) return candidate
-    }
-    return id
   }
 
   function rejectAllPending(code, message, data) {
@@ -749,14 +746,16 @@ function createRpcClient(kettuApi, options) {
   // more for this call (Kettu's `ended`/`stopped` can call native.start
   // again; a program kept `down` after three crashes answers with the
   // keep-down error and the caller still gets a clean -32000).
-  function sendFrame(method, frame, id, limit) {
+  function sendFrame(method, frame, id) {
     function attempt(retried) {
       return Promise.resolve()
         .then(function () {
+          if (!pending[id]) return
+          pending[id].sent = true
           return kettuApi.call('native.send', frame)
         })
         .catch(function (err) {
-          if (!retried) {
+          if (!retried && pending[id]) {
             running = false
             startingPromise = null
             return ensureStarted().then(function () {
@@ -779,11 +778,15 @@ function createRpcClient(kettuApi, options) {
     })
   }
 
-  function call(method, params, reqId, callTimeoutMs) {
+  function call(method, params, pageCall, callTimeoutMs) {
     var limit = typeof callTimeoutMs === 'number' ? callTimeoutMs : timeoutMs
     return ensureStarted().then(function () {
       return new Promise(function (resolve, reject) {
-        var id = nextId(reqId)
+        var id = 'r-' + seq++
+        if (pageCall && typeof pageCall === 'object') {
+          if (pageCall.cancelled) return reject(utils.makeRpcError(-32000, 'Request cancelled'))
+          pageCall.cancel = function () { cancel(id) }
+        }
         var frame = {
           jsonrpc: '2.0',
           id: id,
@@ -811,15 +814,9 @@ function createRpcClient(kettuApi, options) {
           return
         }
         var timer = setTimeout(function () {
-          if (pending[id]) {
-            delete pending[id]
-            reject(
-              utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
-                method: method,
-                timeoutMs: limit,
-              }),
-            )
-          }
+          cancel(id, utils.makeRpcError(-32000, 'Gateway RPC timeout for ' + method, {
+            method: method, timeoutMs: limit,
+          }))
         }, limit)
 
         pending[id] = {
@@ -829,7 +826,7 @@ function createRpcClient(kettuApi, options) {
           method: method,
         }
 
-        sendFrame(method, frame, id, limit).catch(function (err) {
+        sendFrame(method, frame, id).catch(function (err) {
           reject(err)
         })
       })
@@ -1049,8 +1046,7 @@ function callWithFallback(rpcClient, methods, params, reqId) {
   var index = 0
   function attempt() {
     var method = methods[index++]
-    var callReqId = index === 1 ? reqId : undefined
-    return rpcClient.call(method, params, callReqId).catch(function (err) {
+    return rpcClient.call(method, params, reqId).catch(function (err) {
       if (err && err.code === -32601 && index < methods.length) {
         return attempt()
       }
@@ -1193,7 +1189,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
 
   function requestHttp(params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('http.request', p, reqId, rpcMod.HTTP_RPC_TIMEOUT_MS)
+    return rpcClient.call('http.request', p, reqId, p.path === '/api/plugins/choose' ? NATIVE_DIALOG_TIMEOUT_MS : rpcMod.HTTP_RPC_TIMEOUT_MS)
   }
 
   function requestChunk(params, reqId, locale) {
@@ -1406,7 +1402,7 @@ function createBridgeAdapter(rpcClient, chunkBridge) {
   // minutes and answers canceled when the caller goes away).
   function nativeDialog(name, params, reqId, locale) {
     var p = ensureParams(params, locale)
-    return rpcClient.call('bridge.' + name, p, reqId, NATIVE_DIALOG_TIMEOUT_MS)
+    return rpcClient.call('bridge.' + name, p, reqId, name === 'saveExport' || name === 'saveWords' ? 375000 : NATIVE_DIALOG_TIMEOUT_MS)
   }
   function nativeControl(method, params, reqId, locale) {
     var p = ensureParams(params, locale)
@@ -1489,11 +1485,11 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function exportInfo(protocol) {
+  function exportInfo(protocol, call) {
     var params = { protocol: protocol }
-    return rpcClient.call('bridge.exportInfo', params).catch(function (err) {
+    return rpcClient.call('bridge.exportInfo', params, call).catch(function (err) {
       if (err && err.code === -32601) {
-        return rpcClient.call('kettu.exportInfo', params)
+        return rpcClient.call('kettu.exportInfo', params, call)
       }
       throw err
     })
@@ -1508,7 +1504,17 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         ? params.protocol
         : 'anthropic'
 
-    return exportInfo(protocol).then(function (info) {
+    function checkActive() {
+      if (opts.call && opts.call.cancelled) throw utils.makeRpcError(-32000, 'Request cancelled')
+    }
+    return exportInfo(protocol, opts.call).catch(function (err) {
+      // Queue saturation also uses -32001; only the export guard marks a listener outage.
+      if (silent && opts.call && err && err.code === -32001 && err.data && err.data.listenerDown === true) {
+        opts.call.listenerDown = true
+      }
+      throw err
+    }).then(function (info) {
+      checkActive()
       if (!info || !info.provider) {
         throw utils.makeRpcError(-32000, utils.t(locale, 'Gateway returned empty exportInfo', '网关返回的导出信息为空'))
       }
@@ -1519,6 +1525,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         kettuApi.call('settings.secret', 'loopbackKey'),
         kettuApi.call('settings.get', 'gatewayOrigin'),
       ]).then(function (pair) {
+        checkActive()
         var savedSecret = pair[0]
         var savedOrigin = pair[1]
 
@@ -1534,27 +1541,27 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
             }
           }
           var copyPromise = loopbackKey
-            ? kettuApi.call('system.clipboard.write', loopbackKey).catch(function () {
-                return null
-              })
-            : Promise.resolve(null)
-
-          return copyPromise.then(function () {
-            var notice = utils.t(
+            ? kettuApi.call('system.clipboard.write', loopbackKey).then(function () { return true }, function () { return false })
+            : Promise.resolve(false)
+          return copyPromise.then(function (copied) {
+            checkActive()
+            var notice = copied ? utils.t(
               locale,
               'Loopback key copied. Paste it into Plugin Settings -> Loopback Gateway Key to finish syncing.',
               '已复制本机回环密钥，请前往插件设置「本机回环密钥」粘贴保存以完成同步。',
-            )
+            ) : utils.t(locale, 'Could not copy the loopback key. Check clipboard access and retry.', '未能复制本机回环密钥，请检查剪贴板权限后重试。')
             return kettuApi
-              .call('ui.toast', notice, 'info')
+              .call('ui.toast', notice, copied ? 'info' : 'warning')
               .catch(function () {
                 return null
               })
               .then(function () {
+                checkActive()
+                if (copied) lastSyncedProtocols[protocol] = true
                 return {
                   synced: false,
                   needsLoopbackKey: true,
-                  copiedKey: !!loopbackKey,
+                  copiedKey: copied,
                   protocol: protocol,
                   providerId: provider.id,
                   message: notice,
@@ -1584,10 +1591,10 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           }
           return kettuApi
             .call('ui.toast', originMsg, 'warning')
-            .catch(function () {
-              return null
-            })
-            .then(function () {
+            .then(function () { return true }, function () { return false })
+            .then(function (notified) {
+              checkActive()
+              if (notified) lastSyncedProtocols[protocol] = true
               return {
                 synced: false,
                 needsGatewayOrigin: true,
@@ -1631,7 +1638,9 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         var doRegister = function () {
+          checkActive()
           return kettuApi.call('providers.register', registration).then(function (res) {
+            checkActive()
             registeredIds[registration.id] = true
             lastSyncedProtocols[protocol] = true
             return {
@@ -1650,6 +1659,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
           promise = kettuApi
             .call('providers.update', registration)
             .then(function (res) {
+              checkActive()
               lastSyncedProtocols[protocol] = true
               return {
                 synced: true,
@@ -1668,6 +1678,7 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
         }
 
         return promise.then(function (out) {
+          checkActive()
           if (!silent) {
             var okMsg = utils.t(
               locale,
@@ -1682,30 +1693,25 @@ function createHostBridge(kettuApi, rpcClient, getLocale) {
     })
   }
 
-  function autoSyncIfEnabled(locale) {
+  function autoSyncIfEnabled(locale, call) {
     return kettuApi
       .call('settings.get', 'autoSyncProvider')
       .then(function (enabled) {
-        if (enabled === false) return null
+        if (enabled === false || call.cancelled) return false
         var protocols = Object.keys(lastSyncedProtocols)
         if (protocols.length === 0) protocols = ['anthropic']
         var chain = Promise.resolve()
         for (var i = 0; i < protocols.length; i++) {
           ;(function (proto) {
             chain = chain.then(function () {
-              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale }).catch(
-                function () {
-                  return null
-                },
-              )
+              if (call.cancelled || call.listenerDown) return
+              return syncRegisteredProvider({ protocol: proto }, { silent: true, locale: locale, call: call }).catch(function () {})
             })
           })(protocols[i])
         }
-        return chain
+        return chain.then(function () { return !!call.listenerDown })
       })
-      .catch(function () {
-        return null
-      })
+      .catch(function () { return false })
   }
 
   function openExternal(params, locale) {
@@ -1925,6 +1931,8 @@ var FORWARDED_METHODS = {
   'kettu.openDialog': 'bridge.openDialog',
   'bridge.openDialog': 'bridge.openDialog',
   openDialog: 'bridge.openDialog',
+  'kettu.saveExport': 'bridge.saveExport',
+  'kettu.saveWords': 'bridge.saveWords',
   'kettu.saveFile': 'bridge.saveFile',
   'bridge.saveFile': 'bridge.saveFile',
   saveFile: 'bridge.saveFile',
@@ -1953,6 +1961,23 @@ var LOCAL_METHODS = {
 
 function init(kettuApi) {
   var currentLocale = 'en'
+  // Panels share this badge. An earlier read must not roll back a later reply or event.
+  var statusSeq = 0, appliedStatus = 0
+  var statusRetry = null, syncOnRecovery = false, activeSync = null, recoverySyncState = null
+  function clearStatusRetry() {
+    if (statusRetry !== null) clearTimeout(statusRetry)
+    statusRetry = null
+  }
+
+  // The host outlives panels. Do not discard a pending check merely because
+  // another read started: that panel can disappear before its reply.
+  function scheduleStatusRetry() {
+    if (statusRetry !== null) return
+    statusRetry = setTimeout(function () {
+      statusRetry = null
+      if (rpcClient.isRunning()) refreshGatewayStatus(true)
+    }, 600)
+  }
   var latestState = {
     running: false,
     port: 18425,
@@ -2025,14 +2050,19 @@ function init(kettuApi) {
     onEvent: function (method, params) {
       if (method === 'event.state' || method === 'event.gateway.state') {
         if (params && typeof params === 'object') {
+          clearStatusRetry()
+          // The watcher may report the same recovery after a status read did.
+          var alreadySyncingRecovery = recoverySyncState && !syncOnRecovery &&
+            stateFingerprint(recoverySyncState) === stateFingerprint(params)
+          recoverySyncState = null
+          appliedStatus = ++statusSeq
           latestState = params
-          rpcClient.setRunning(!!params.running)
+          rpcClient.setRunning(true) // The native control plane survives listener failures.
           updateStatusBar()
           updateSidebarBadge(params.running ? null : true)
           refreshDeclarativeViews()
-          if (hostBridge && params.running) {
-            hostBridge.autoSyncIfEnabled(currentLocale)
-          }
+          if (!params.running) cancelAutoSync()
+          else if (hostBridge && !alreadySyncingRecovery) autoSync(false)
         }
       }
       var uiEvent = EVENT_MAP[method]
@@ -2041,6 +2071,10 @@ function init(kettuApi) {
     },
     onExit: function (info) {
       var outcome = info && info.outcome ? info.outcome : 'ended'
+      clearStatusRetry()
+      appliedStatus = ++statusSeq
+      cancelAutoSync()
+      syncOnRecovery = false
       latestState = {
         running: false,
         port: latestState && latestState.port ? latestState.port : 18425,
@@ -2063,20 +2097,67 @@ function init(kettuApi) {
   var bridgeApi = bridgeMod.createBridgeAdapter(rpcClient, chunkBridge)
   hostBridge = hostMod.createHostBridge(kettuApi, rpcClient, getLocale)
 
-  function refreshGatewayStatus() {
-    return rpcClient
-      .call('gateway.status', {})
-      .then(function (st) {
-        if (st && typeof st === 'object') {
-          latestState = st
-          updateStatusBar()
-          updateSidebarBadge(st.running ? null : true)
+  function stateFingerprint(state) {
+    return JSON.stringify(state, function (key, value) { return key === 'uptimeSec' ? undefined : value })
+  }
+
+  function cancelAutoSync() {
+    recoverySyncState = null
+    if (!activeSync) return
+    activeSync.cancelled = true
+    if (activeSync.cancel) activeSync.cancel()
+    activeSync = null
+  }
+
+  function autoSync(recovery) {
+    cancelAutoSync()
+    syncOnRecovery = !latestState.running
+    if (syncOnRecovery) return
+    if (recovery) recoverySyncState = latestState
+    var call = activeSync = {}
+    hostBridge.autoSyncIfEnabled(currentLocale, call).then(function (listenerDown) {
+      if (activeSync !== call) return
+      activeSync = null
+      if (!listenerDown) return
+      // Reads dispatched before the outage cannot spend the recovery attempt.
+      appliedStatus = ++statusSeq
+      syncOnRecovery = true
+      // A second outage keeps the intent for the next real status change,
+      // but must never start a status/export polling loop.
+      if (!recovery) scheduleStatusRetry()
+    })
+  }
+
+  function readGatewayStatus(params, call, recheck) {
+    var seq = ++statusSeq
+    return rpcClient.call('gateway.status', params || {}, call).then(function (st) {
+      // An unanswered read cannot replace a snapshot; its panel may close.
+      if (seq < appliedStatus || (call && call.cancelled)) return latestState
+      if (st && typeof st.running === 'boolean') {
+        var recovered = appliedStatus > 0 && !latestState.running && st.running
+        appliedStatus = seq
+        latestState = st
+        updateStatusBar()
+        updateSidebarBadge(st.running ? null : true)
+        if (!st.running) {
+          if (activeSync) syncOnRecovery = true
+          cancelAutoSync()
+          if (!recheck) scheduleStatusRetry()
+        } else {
+          clearStatusRetry()
+          if (recovered) {
+            refreshDeclarativeViews()
+            eventQueue.enqueue('state', st)
+          }
+          if (syncOnRecovery) autoSync(true)
         }
-        return latestState
-      })
-      .catch(function () {
-        return latestState
-      })
+      }
+      return call && statusRetry !== null ? utils.copyOwn({ hostRecheck: true }, latestState) : latestState
+    })
+  }
+
+  function refreshGatewayStatus(recheck) {
+    return readGatewayStatus(null, null, recheck).catch(function () { return latestState })
   }
 
   function dispatchRpc(method, params, reqId, locale) {
@@ -2085,7 +2166,7 @@ function init(kettuApi) {
       return hostBridge.importProvidersDraft()
     }
     if (local === 'syncRegisteredProvider') {
-      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale })
+      return hostBridge.syncRegisteredProvider(params || {}, { silent: false, locale: locale, call: reqId })
     }
     if (local === 'openExternal') {
       return hostBridge.openExternal(params || {}, locale)
@@ -2110,7 +2191,7 @@ function init(kettuApi) {
     // Tier 3 native calls: the picker and dialogs may stay open for minutes
     // (the page's own timeout is longer too); everything else uses the
     // default control-plane timeout. Params must be an object.
-    if (nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
+    if (nativeMethod === 'bridge.saveWords' || nativeMethod === 'bridge.saveExport' || nativeMethod === 'bridge.chooseFolder' || nativeMethod === 'bridge.saveDialog' || nativeMethod === 'bridge.openDialog') {
       return bridgeApi.nativeDialog(nativeMethod.slice('bridge.'.length), params, reqId, locale)
     }
     if (
@@ -2122,16 +2203,7 @@ function init(kettuApi) {
     ) {
       return bridgeApi.nativeControl(nativeMethod, params, reqId, locale)
     }
-    if (nativeMethod === 'gateway.status') {
-      return rpcClient.call('gateway.status', params || {}, reqId).then(function (st) {
-        if (st && typeof st === 'object') {
-          latestState = st
-          updateStatusBar()
-          updateSidebarBadge(st.running ? null : true)
-        }
-        return st
-      })
-    }
+    if (nativeMethod === 'gateway.status') return readGatewayStatus(params, reqId)
     return Promise.reject(
       utils.makeRpcError(-32601, utils.t(locale, 'Unknown RPC method: ' + method, '未知的 RPC 方法：' + method), {
         method: method,
@@ -2184,36 +2256,44 @@ function init(kettuApi) {
 
   kettuApi.on('settings.changed', function (payload) {
     if (!payload || typeof payload !== 'object') return
-    if (payload.key === 'loopbackKey' || payload.key === 'gatewayOrigin') {
-      if (payload.key === 'loopbackKey') {
-        broadcastToConsole({
-          type: 'event',
-          event: 'host.settings',
-          data: {
-            key: payload.key,
-            secret: !!payload.secret,
-            value: payload.secret ? null : payload.value,
-          },
-        })
-      }
-      if (rpcClient.isRunning()) {
-        hostBridge.autoSyncIfEnabled(currentLocale)
-      }
+    if (payload.key === 'loopbackKey') {
+      broadcastToConsole({
+        type: 'event',
+        event: 'host.settings',
+        data: {
+          key: payload.key,
+          secret: !!payload.secret,
+          value: payload.secret ? null : payload.value,
+        },
+      })
+    } else if (payload.key === 'autoSyncProvider' && payload.value === false) {
+      cancelAutoSync()
+      syncOnRecovery = false
       return
-    }
-    if (payload.key === 'autoSyncProvider' && payload.value !== false && rpcClient.isRunning()) {
-      hostBridge.autoSyncIfEnabled(currentLocale)
-    }
+    } else if (payload.key !== 'gatewayOrigin' && payload.key !== 'autoSyncProvider') return
+    if (!rpcClient.isRunning()) return
+    // Keep only the intent, never a setting value. Recovery reads the latest settings.
+    if (!syncOnRecovery || statusRetry === null) autoSync(false)
   })
 
   kettuApi.on('background.wake', function () {
     return refreshGatewayStatus()
   })
 
+  var pageCalls = new Map()
   kettuApi.on('ui.message', function (payload) {
     if (!payload || typeof payload !== 'object') return
     var msg = payload.message
     if (!msg || typeof msg !== 'object') return
+    var key = JSON.stringify([payload.frame || payload.view || 'console', msg.reqId])
+    if (msg.type === 'cancel') {
+      var active = pageCalls.get(key)
+      if (active) {
+        active.cancelled = true
+        if (active.cancel) active.cancel()
+      }
+      return
+    }
     var envelope = msg.type === 'bridge' ? 'bridge' : msg.type === 'rpc' ? 'rpc' : ''
     if (!envelope) return
 
@@ -2224,6 +2304,8 @@ function init(kettuApi) {
     var target = frame ? { frame: frame } : { view: payload.view || 'console' }
     var replyType = envelope === 'bridge' ? 'bridge.result' : 'rpc.result'
 
+    var call = {}
+    pageCalls.set(key, call)
     // Kettu's custom-view host (PluginFrames.say) delivers a page's messages
     // strictly one at a time and waits for this listener's returned promise
     // before it passes the next one. Never return the RPC promise here: the
@@ -2235,9 +2317,10 @@ function init(kettuApi) {
         if (!method) {
           throw utils.makeRpcError(-32600, utils.t(locale, 'Missing RPC method', '缺少 RPC 方法名'))
         }
-        return dispatchRpc(method, msg.params, reqId, locale)
+        if (!call.cancelled) return dispatchRpc(method, msg.params, call, locale)
       })
       .then(function (result) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -2246,6 +2329,7 @@ function init(kettuApi) {
         })
       })
       .catch(function (err) {
+        if (call.cancelled || pageCalls.get(key) !== call) return
         return deliverReply(target, replyType, {
           type: replyType,
           reqId: reqId,
@@ -2253,6 +2337,7 @@ function init(kettuApi) {
           error: utils.normalizeError(err, -32000),
         })
       })
+      .finally(function () { if (pageCalls.get(key) === call) pageCalls.delete(key) })
     return undefined
   })
 

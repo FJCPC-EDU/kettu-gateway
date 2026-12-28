@@ -1076,3 +1076,8 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
 #view-usage .subscription-usage:not(.tabled) { align-items: stretch; }
 #view-usage .subscription-usage.packed:not(.tabled) { grid-auto-rows: auto; row-gap: 7px; }
 #view-usage .subscription-usage:not(.tabled) > .subscription-card { height: 100%; box-sizing: border-box; }
+
+#kgRegistration { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; }
+#kgRegistration label { margin-right: auto; color: var(--fg); font-weight: 500; }
+#kgRegistration :is(select, button) { height: 30px; padding: 0 10px; border-radius: 7px; font: inherit; }
+#kgRegistration select { background: var(--card); color: var(--fg); border: 1px solid var(--line); }

@@ -91,7 +91,7 @@ func newNativeTestBridge(t *testing.T, d Dialogs) *Bridge {
 	if err := os.WriteFile(filepath.Join(magpieDir, "settings.json"), []byte(`{"port":18425}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := New(Options{DataDir: dir, Version: "0.3.1", Dialogs: d})
+	b, err := New(Options{DataDir: dir, Version: "0.3.2", Dialogs: d})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestLanNetworkWithoutAddresses(t *testing.T) {
 	t.Cleanup(func() { lanHostsFn, ifaceLister = wasHosts, wasIfaces })
 	lanHostsFn = func() []string { return nil }
 	ifaceLister = func() []LanInterface { return nil }
-	net := buildLanNetwork()
+	net := buildLanNetwork(gatewayPort(), false)
 	if net.Addresses == nil || len(net.Addresses) != 0 || net.Primary != "" || net.PrimaryURL != "" {
 		t.Fatalf("empty network = %+v", net)
 	}

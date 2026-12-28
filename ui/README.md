@@ -35,7 +35,7 @@ Settings 不作为独立页面。
 | 供应商 `providers` | `app.js` Providers 视图 | — |
 | 路由 `routing` | `plugins/routing` | — |
 | 路由组 `groups` | `plugins/routing` 路由组视图 | — |
-| 网关 `gateway` | `plugins/gateway` | 端口、局域网、允许地址、mTLS/HTTPS、CORS、高级等（原 Settings › 网络）；常驻密钥管理（内置 `kettu` 默认密钥 + `caller-keys` 密钥） |
+| 网关 `gateway` | `plugins/gateway` | 网关设置中的四协议选择与「同步注册到 Kettu」、端口、局域网、允许地址、CORS、常驻密钥管理 |
 | 用量 `usage` | `plugins/usage/page.js`（概览 / 请求 / 会话 / 上下文） | — |
 | 脱敏 `masking` | `plugins/redact` | 全部脱敏设置（原 Settings › 隐私）；第三方统计接收方块已删除 |
 | 插件 `plugins` | `plugins.js`（内置 / 发现 / 已安装） | 内置插件行只链接真实页面（不再有设置链接） |
@@ -89,16 +89,15 @@ node scripts/ui-port.mjs upstream/magpie --out /tmp/kg-out --no-minify
   - `plugins/usage/page.js`：`renderUsageEvery()` 在 `#view-usage` 隐藏时直接
     返回（读取完成晚于离开页面时不再写隐藏页；重新打开时 `open()` 会重绘）。
   - `plugins/redact/settings.js`：`saveWords` 去掉 web Blob 下载。Tier 3（0.3.0）
-    先弹原生「另存为」对话框（`__kgNativeSaveAs` → `kettu.saveDialog` +
-    `kettu.saveFile`）写到用户选中的路径，取消则不写；宿主没有原生对话框时回退到
+    通过一次原生「另存为」调用（`__kgNativeSaveAs` → `kettu.saveWords`）
+    写到用户选中的路径，取消则不写；宿主没有原生对话框时回退到
     网关 `POST /api/masking/words/export` 写入用户 Downloads。词表导入的
     「Choose a file…」同样先走原生打开对话框（`__kgNativeOpenText` →
     `kettu.openDialog` + `kettu.readFile`），不可用时回退上游隐藏 `<input type=file>`。
   - `plugins/usage/page.js`：`downloadArchive` 与 `#ledExport` 去掉浏览器直链
-    下载。Tier 3（0.3.0）先弹原生「另存为」（`__kgNativeSavePath`），
-    存档经 `__kgNativeReadArchive`（`GET /api/archive/file` 的原始字节，
-    `nativeFileBase64`）写入选中的路径，CSV 经 `__kgNativeReadCsv`
-    （`GET /api/usage/requests.csv` 文本）写入；取消不写，没有原生对话框时回退
+    下载。`kettu.saveExport` 在 Go 内完成另存为、读取和校验，避免大文件经过页面。
+    只支持 `/api/archive/file` 和 `/api/usage/requests.csv`；取消或错误不写，
+    只有原生对话框不可用时才回退到
     网关 `archive/export`、`usage/requests/export` 导出到 Downloads；
     `#usageToSet` 标记直接删除（Settings › Allowances 不存在）。`packUsage`
     改为按行分带（`grid-row` 自动高度、`/ auto / span 1`，`usagePlace` 返回
@@ -220,11 +219,11 @@ window.kettu = {
 - `seq` 约定为 **1 起始**（`1..chunks`）；若第一轮任意分片失败，页面会从
   `seq: 0`（`0..chunks-1`）整体重试一次，以兼容 0 起始的实现。
 - `http.chunk` 的 `result` 可以是字符串，或 `{data}` / `{body}` / `{chunk}`。
-- 页面按 `bytes` 校验 UTF-8 字节数，不一致时 `console.warn`（不丢数据）。
-- `http.request` 超时 60 s，`http.chunk` 同样 60 s。
+- 页面按 `bytes` 校验 UTF-8 字节数，不一致时拒绝不完整响应。
+- 普通 `http.request` 与 `http.chunk` 超时 60 s，目录选择例外。
 - RPC 失败/超时/错误时，页面的 `fetch` 返回 HTTP `502`（正文为错误消息），
   走上游自己的错误提示；外部绝对 URL（非同源）直接以 `TypeError` 拒绝。
-- 请求支持 `AbortSignal`（分片阶段会停止后续请求）。
+- `AbortSignal` 和超时撤销排队请求，已发请求用 `{type:"cancel",reqId}` 按页面定位原生调用，通知 Go 取消。
 
 ### `bridge` 方法
 
@@ -232,7 +231,7 @@ window.kettu = {
 |---|---|---|
 | `uiState.get` | `{}` 或 `{key}` | `{values:{k:v,...}}`（或 `{value}`） |
 | `uiState.set` | `{key, value}`（`value:null` 表示删除） | `{saved:true}` |
-| `migration` | `{}` | `{values:{...}}`（仅首次启动尽力迁移旧控制台状态） |
+| `migration` | `{force?:boolean}` | 首次成功导入旧配置后默认跳过，明确强制才重放。 |
 | `icon` | `{name}` 或 `{name, mask:true}` | `data:`/`blob:` URL 字符串，或 `{url}`/`{dataUrl}`/`{icon}` |
 | `loopbackKey` | `{}` | 回环密钥结构（透传 `__kgBridge.loopbackKey()`） |
 | `openExternal` | `{url, mode:'open'\|'copy'}` | `{opened, copied}`（`kettu.openExternal` rpc 失败时的回退） |
@@ -248,13 +247,14 @@ window.kettu = {
 | `kettu.lan` | `{}` | 本机主机名、上线网卡（名称 + IPv4）、可用局域网 IPv4（带 `http://<ip>:<端口>`、`kind`、所属网卡）；Tier 2 转发到原生 `bridge.lan`（0.3.0） |
 | `kettu.capabilities` | `{}` | 原生宿主能力 `{tier:3, platform, folderPicker, saveDialog, openFileDialog, saveFile, readFile, revealPath, lanInfo, dialogs}`；旧网关 `-32601` |
 | `kettu.chooseFolder` | `{title?, defaultPath?}` | `{path, canceled}`，原生文件夹选择对话框（由用户点击触发，可取消） |
+| `kettu.saveWords` | `{text, defaultName?, title?}` | 原生选址并写入词表，目标变化则拒绝覆盖 |
 | `kettu.saveDialog` | `{title?, defaultName?, defaultDir?}` | `{path, canceled}`，原生「另存为」对话框 |
 | `kettu.openDialog` | `{title?, defaultDir?}` | `{path, canceled}`，原生「打开文件」对话框 |
 | `kettu.saveFile` | `{path, text\|base64, overwrite?}` | `{ok, path, bytes, overwritten}`，只写用户在原生对话框里选中的路径 |
 | `kettu.readFile` | `{path, as?}` | `{ok, path, bytes, text?\|base64?}`，读原生打开对话框选中的文件 |
 | `kettu.openPath` | `{path, mode?}` | 在系统文件管理器中定位已存在的文件/文件夹 |
 
-以上 `kettu.*`（以及 `bridge.*`/裸名别名）在 Tier 2 转发为原生 `bridge.*`。原生调用不可用（旧网关 `-32601`、宿主无对话框、用户取消或失败）时，页面回退到 0.2.8 的路径（手填路径、网关导出到 Downloads）；原生对话框超时 5 分钟 + 余量（Tier 2 `NATIVE_DIALOG_TIMEOUT_MS = 310000`）。
+文件夹选择（包括 `/api/plugins/choose`）超时：Go 300 s、Tier 2 310 s、页面 320 s。只有明确不可用才回退；取消和失败不回退。
 
 ### Tier 3 原生宿主（0.3.0）
 
@@ -264,11 +264,11 @@ window.kettu = {
 - `__kgBridge.nativeSaveFile(path, data, overwrite)` / `nativeReadFile(path, as)` / `nativeReveal(path)`。
 - `__kgBridge.nativeLan()`：真实局域网接口列表（Gateway 页「本机局域网地址」行、局域网地址下拉）。
 - `__kgBridge.nativeCapabilities()`：宿主能力。
-- `__kgBridge.nativeFileBase64(path, query)` / `nativeReadCsv(query)`：原生导出读取网关响应原始字节/CSV 文本。
+- `__kgBridge.nativeSaveExport(route, query, defaultName, title)`：在 Go 内直接保存存档或 CSV，页面只接收结果。
 
 `ui/runtime/app-helpers.js` 在 `__kgApp` 作用域内注入：
-`__kgNativeFolder`、`__kgNativeSavePath`、`__kgNativeSaveAs`、`__kgNativeSaveFile`、
-`__kgNativeOpenFiles`、`__kgNativeOpenText`、`__kgNativeReadArchive`、`__kgNativeReadCsv`；
+`__kgNativeSaveAs`、
+`__kgNativeOpenText`、`__kgSaveExport`；
 并包装 `renderLAN` 在 `#lanList` 上方绘制 `#kgNativeLanRow`（主机名、网卡数、
 每个可用 IPv4 + 所属网卡；共享关闭时也显示），把 `bridge.lan` 的地址并进
 `providers.gateway.lanURLs` / `prefs.lanURLs`，并在 Gateway 页面可见时最多每
@@ -409,10 +409,10 @@ node --test test/ui-live.test.mjs     # 真实网关集成：临时数据目录�
   `preventDefault`、带自有 `onclick` 的链接不重复打开、控件不被拦截。
 - **Tier 3 原生宿主回归（0.3.0）**：`ui-pages.test.mjs` 用一个支持原生能力的
   离线夹具（`offlineHost(data, 60, native)` 回答 `kettu.lan` / `chooseFolder` /
-  `saveDialog` / `saveFile` / `readFile`）验证：Gateway 页 `#kgNativeLanRow`
+  `saveWords` / `readFile`）验证：Gateway 页 `#kgNativeLanRow`
   列出真实网卡地址（共享关闭时也显示）；插件页 `.pm-browse` 显示且点击后
-  `POST /api/plugins/choose` 返回的文件夹写入安装输入框；脱敏词「存为文件」先问
-  `kettu.saveDialog` 再经 `kettu.saveFile` 写入选中路径、不走网关 Downloads 导出。
+  `POST /api/plugins/choose` 返回的文件夹写入安装输入框；脱敏词「存为文件」通过
+  `kettu.saveWords` 一次性选址并写入、不走网关 Downloads 导出。
   没有原生能力的离线夹具对 `kettu.*` 回答 `-32601`，页面按 0.2.8 的回退路径
   工作。`tier2.test.mjs` 覆盖原生方法名转发/别名、5 分钟对话框超时、旧网关
   `-32601`、`native.send` 失败后重启一次重试、程序被「保持停止」时 `-32000`。
