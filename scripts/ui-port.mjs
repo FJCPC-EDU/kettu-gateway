@@ -228,8 +228,7 @@ function rewriteImports(src, file, collectedDeps) {
     if (collectedDeps) collectedDeps.add(target)
     return `__kgDep(${JSON.stringify(target)});${comment ? ' ' + comment : ''}`
   })
-  // A page has no navigation: a mailto/links jump goes through openExternal
-  // (window.open is bridged). Upstream assigned location.href in web mode.
+  // The separate Plugins page still uses the shared mail link.
   out = out.replace(/location\.href = SPONSOR_MAIL/g, 'window.open(SPONSOR_MAIL, "_blank")')
   // Kettu stops a plugin page the moment it reloads or navigates itself.
   // Neutralise every location.reload()/replace()/assign() call here (core
@@ -300,10 +299,6 @@ function patchAppJs(src) {
   const osAnchor = '  jumpFrom("settings");\n  if (!await show("settings")) return;\n  if (setQuery) {'
   if (!out.includes(osAnchor)) throw new Error('app.js openSettingsAt patch anchor missing')
   out = out.replace(osAnchor, '  jumpFrom("settings");\n  if (!await show(tab === "privacy" ? "masking" : "gateway")) return;\n  if (setQuery) {')
-
-  // Web-mode external links go through window.open (overridden to openExternal);
-  // this one assignment to location.href would navigate away.
-  out = out.replace('web ? (location.href = SPONSOR_MAIL) : api("open", { url: SPONSOR_MAIL })', 'api("open", { url: SPONSOR_MAIL })')
 
   // Kettu performance gate: a hidden page gets zero DOM writes when state
   // reloads. These three cross-page refreshers otherwise touch widgets that
@@ -488,8 +483,16 @@ function renderSettings() {
     change('setInterval(renderUpdateBadge, 15 * 60 * 1000);', 'if (!web) setInterval(renderUpdateBadge, 15 * 60 * 1000);')
     change('  renderUpdateBadge();\n  cliBehindOnce();', '  if (!again || !updateLast) renderUpdateBadge();\n  cliBehindOnce();')
 
-    // Preserve the upstream subscription/sign-in, plugin, sponsored, removed
-    // and no-results paths. Only the long regular preset grids are windowed.
+    // Keep preset metadata for existing accounts in the editor and leave
+    // the Plugins page's notification independent of Add.
+    const replaceBlock = (start, end, replacement = '') => {
+      const i = src.indexOf(start), j = src.indexOf(end, i + start.length)
+      if (i < 0 || j < 0) throw new Error('Missing Add catalog anchor: ' + start)
+      src = src.slice(0, i) + replacement + src.slice(j)
+    }
+    replaceBlock('    // partners pay to be listed first', '    if (subs.length || inPlugins)')
+    replaceBlock('function markNewPartners() {', '  window.pluginPartnerDot?.();', 'function markNewPartners() {\n')
+    change('  if (pr.sponsored) b.querySelector(".nm").append(el("span", "badge", t("sponsored")));', '')
     change('  adding = true;\n  reEdit(null);\n  readerScrolls(200);', `  const isolated = providers && !adding && !editing && !importing && !importingApps && $("#modal").hidden;
   adding = true;
   if (isolated) {
@@ -518,14 +521,8 @@ function renderSettings() {
   renderAdd.close = catalog.close;
   const drawTiles = () => {
     const tiles = document.createDocumentFragment(), grids = [];`)
-    change(`      const rows = providers.presets.filter((p) => p.kind === kind && !globalOf(p))
-        .map((p) => [p, chinaOf(p)]).filter(([p, cn]) => hit(p) || (cn && hit(cn)));
-      if (!rows.length) continue;
-      any = true;
-      const grid = section(title, hint);
-      for (const [pr, cn] of rows) grid.append(cn ? pairTile(pr, cn) : tile(pr));`,
-    `      grids.push(...catalog.section(kind, () => section(title, hint), f));
-      if (grids.length) any = true;`)
+    replaceBlock("    // another computer's magpie is no relay", '    if (!any) {',
+      "    grids.push(...catalog.groups(section, f));\n    if (grids.length) any = true;\n")
     change('      tiles.append(none);\n    }\n  };', `      tiles.append(none);
     }
     replaceKeeping(root, [...tiles.childNodes, ...grids]);

@@ -7,7 +7,7 @@
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.1-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.1"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.3-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.3"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="./gateway/go.mod"><img src="https://img.shields.io/badge/Go%20single%20binary-8.5%20MB%20%C2%B7%20idle%20~10%20MB-0ea5e9?style=flat-square&labelColor=27272a" alt="Go 单二进制 8.5 MB / 空闲 ~10 MB"></a>
@@ -88,6 +88,8 @@ flowchart LR
 
 ## 功能一览
 
+0.3.3 的「添加供应商」按官方直连、聚合平台、本地模型、免费额度分组，支持跨组搜索。赞助预设和赞助入口已移除，已添加的供应商保持不变。免费额度仅适用于部分模型，OpenRouter 和 ClinePass 仍需密钥。
+
 | 模块 | 能力 |
 | --- | --- |
 | **上游供应商** | 内置 **49+ 个供应商预设**（覆盖订阅、模型厂商、中转与本地推理四类），包括 OpenAI、Anthropic、Google Gemini、Vertex AI、DeepSeek、xAI、Kimi、Zhipu GLM、MiniMax、Qwen、OpenRouter、SiliconFlow、Groq、Mistral、Together AI、Fireworks、Ollama、LM Studio、vLLM、llama.cpp 等；也支持任意自定义端点、额外请求头、模型别名与上下文/推理标记。 |
@@ -141,7 +143,7 @@ node scripts/build.mjs          # 打包 Tier 2 main.js，并构建当前平台�
 # 可选：node scripts/build.mjs --all 交叉编译 win32-x64、linux-x64/arm64、darwin-x64/arm64 的裸程序，不改清单。
 ```
 
-0.3.1 的本地开发清单只声明 Windows x64 可执行文件。Kettu 在所有系统上校验每一项；跨平台构建不等于可安装包，macOS 需要先制作 `.app`，不能声明裸程序。
+0.3.3 的本地开发清单只声明 Windows x64 可执行文件。Kettu 在所有系统上校验每一项；跨平台构建不等于可安装包，macOS 需要先制作 `.app`，不能声明裸程序。
 
 然后在 Kettu 中安装插件：打开「市场 → 已安装 → 从文件夹安装」，选择本仓库的 `plugin/` 目录；也可以把 `plugin/` 目录复制到 Kettu 的插件目录后重启。安装后 Kettu 会自动启动后台网关进程，左侧边栏出现 **Kettu 网关** 入口。
 

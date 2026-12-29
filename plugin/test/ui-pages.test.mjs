@@ -574,8 +574,17 @@ test('provider editor opens from a row and closes without leaving errors', async
   assert.equal(errors.length, 0, errors.join('\n'))
 })
 
-test('long Add catalog: bounded rows, IME, matched pair, selection and community handoff', async () => {
+test('Add catalog: sponsor exclusion, unique groups, cross-group search, bounded rows, IME and selection', async () => {
   const data = fixture(1200, 200)
+  const probes = [
+    ['partner', 'partner', { new: true }], ['vendor', 'paid', { sponsored: true }],
+    ['relay', 'kilo', { noKey: true }], ['local', 'local', { noKey: true }],
+    ['relay', 'relay'], ['vendor', 'vendor'], ['relay', 'openrouter'],
+    ['relay', 'opencode-zen', { noKey: true }], ['relay', 'clinepass'], ['vendor', 'vendor'],
+  ]
+  for (const [kind, id, flags] of probes) {
+    data.providers.presets.push({ kind, id, name: 'Probe ' + id, chat: 'https://probe.invalid', ...flags })
+  }
   data.providers.presets.push({ kind: 'vendor', name: '国内版专属', id: 'demo-1199-cn', chat: 'https://cn.invalid/v1' })
   const savedPresets = golden.providers.presets
   const savedListings = golden['plugins-listings']
@@ -620,6 +629,18 @@ test('long Add catalog: bounded rows, IME, matched pair, selection and community
   input('中文模型')
   await wait(80)
   assert.equal(pick(), first, 'unchanged results retain their nodes')
+  input('PrObE')
+  await waitFor(() => tiles.querySelector('[data-pick="Probe vendor"]'), 'cross-group search')
+  assert.deepEqual([...tiles.querySelectorAll('.kind b')].map(b => [b.textContent,
+    [...b.parentElement.nextElementSibling.querySelectorAll('.tile')].map(t => t.dataset.pick),
+  ]), [
+    ['官方直连 / Official', ['Probe vendor']],
+    ['聚合平台 / Aggregators', ['Probe relay']],
+    ['本地模型 / Local', ['Probe local']],
+    ['免费额度 / Free tier', ['Probe kilo', 'Probe openrouter', 'Probe opencode-zen', 'Probe clinepass']],
+  ])
+  assert.equal(tiles.querySelector('.sponsor-me, .badge, [href^="mailto:"]'), null)
+  assert.equal(d.getElementById('addProvider').classList.contains('has-new'), false)
   input('国内版专属')
   await waitFor(() => countRows('.tile', tiles) === 1, 'China preset matched')
   assert.equal(tiles.querySelector('.tile').dataset.pick, '中文模型供应商 1199')
