@@ -127,31 +127,45 @@ function __kgSearch(input, draw) {
 }
 
 // One index per Add sheet (never retain a previous providers response). The
-// short sections, signing controls and partner cards keep their original DOM.
+// short sections and signing controls keep their original DOM.
 function __kgCatalog(root) {
   const view = $('#view-providers')
   // A first provider is inline; later additions scroll inside the dialog.
   const page = $('#pvBack') ? $('#addSheet') : view
-  const records = providers.presets
+  const groups = [
+    ['vendor', '官方直连 / Official'],
+    ['relay', '聚合平台 / Aggregators'],
+    ['local', '本地模型 / Local'],
+    ['free', '免费额度 / Free tier'],
+    // Remote Magpie connects to another installation, outside the API groups.
+    ['remote', "Another computer's magpie", 'shared on its network'],
+  ]
+  // presets.go marks keyless relays. OpenRouter and ClinePass also list
+  // free models with a key (balance.go and cline.go).
+  const freeWithKey = new Set(['openrouter', 'clinepass'])
   const windowAbove = 96
-  const ids = new Map(records.map(p => [p.id, p]))
+  const ids = new Map()
+  for (const p of providers.presets) {
+    if (p.kind !== 'partner' && !p.sponsored) ids.set(p.id, p)
+  }
   const sections = new Map()
   const byKind = new Map()
-  for (const p of records) {
+  for (const p of ids.values()) {
     if (p.id.endsWith('-cn') && ids.has(p.id.slice(0, -3))) continue
-    if (!byKind.has(p.kind)) byKind.set(p.kind, [])
-    byKind.get(p.kind).push({ p, cn: ids.get(p.id + '-cn') })
+    const kind = p.kind === 'relay' && (p.noKey || freeWithKey.has(p.id)) ? 'free' : p.kind
+    if (!byKind.has(kind)) byKind.set(kind, [])
+    byKind.get(kind).push({ p, cn: ids.get(p.id + '-cn') })
   }
   const words = new WeakMap()
-  function match(p, f) {
-    if (!f) return true
+  function keywords(p) {
     if (!words.has(p)) words.set(p, [p.name, p.id, hostOf(p.chat || p.responses || p.anthropic), p.note, p.note && t(p.note)].join('\n').toLowerCase())
-    return words.get(p).includes(f)
+    return words.get(p)
   }
-  function section(kind, make, f) {
+  function section(kind, make, terms) {
     const all = byKind.get(kind)
     if (!all) return []
-    const rows = f ? all.filter(({ p, cn }) => match(p, f) || (cn && match(cn, f))) : all
+    const rows = terms.length ? all.filter(({ p, cn }) =>
+      terms.every(term => keywords(p).includes(term) || (cn && keywords(cn).includes(term)))) : all
     let part = sections.get(kind)
     if (!rows.length) {
       sections.delete(kind)
@@ -219,7 +233,7 @@ function __kgCatalog(root) {
     // Keep an ordered set of actual buttons in place on fast wheel scrolls.
     // Signed-in, paired and decorated choices are never recycled, nor is a
     // focused/pressed button: those follow their records below.
-    const plain = ({ p, cn }) => !cn && !p.added && !p.sponsored
+    const plain = ({ p, cn }) => !cn && !p.added
     if (long && !measure && !editing && at < 0 && !grid.matches(':active') && [...nodes.keys()].every(plain)) {
       const next = rows.slice(start, end)
       if (next.every(plain)) {
@@ -277,14 +291,20 @@ function __kgCatalog(root) {
   ro.observe(root)
   page.addEventListener('scroll', schedule, { passive: true })
   return {
-    section,
+    groups(make, f) {
+      const terms = f ? f.split(/\s+/) : []
+      return groups.flatMap(([kind, title, hint]) => {
+        const label = title.toLowerCase()
+        return section(kind, () => make(title, hint), terms.filter(term => !label.includes(term)))
+      })
+    },
     update() {
       cancelOpen?.()
       cancelOpen = null
       update(true)
     },
     open(draw) {
-      if (records.length <= windowAbove) return draw()
+      if (ids.size <= windowAbove) return draw()
       // The search field and actions are live before the first grid layout.
       // Typing earlier runs the filtered draw instead of the initial one.
       root.append(el('div', 'skeleton sk-line'))
