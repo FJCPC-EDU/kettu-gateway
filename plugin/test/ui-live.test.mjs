@@ -537,7 +537,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
       fs.writeFileSync(file, text.repeat(40000))
       await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
-      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.2')
+      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.4')
       assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
     })
 
@@ -713,6 +713,8 @@ test('provider Save probes leave both stores free and cannot apply a stale resul
   const live = path.join(gw.dataDir, 'magpie', 'models', 'relay-save.json')
   const settings = () => gw.http('GET', '/api/settings')
   try {
+    // The HTTP listener can start before the bridge. Time only the save probe.
+    ok(await settings())
     for (const [i, key] of ['fixture-added', 'fixture-replaced'].entries()) {
       const probing = hold(key)
       const pending = save(key, { new: i === 0, outputs: { '*': 100 } })
