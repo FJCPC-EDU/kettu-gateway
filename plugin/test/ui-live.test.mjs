@@ -537,7 +537,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
       fs.writeFileSync(file, text.repeat(40000))
       await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
-      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.4')
+      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.5')
       assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
     })
 

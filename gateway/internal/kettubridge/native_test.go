@@ -91,7 +91,7 @@ func newNativeTestBridge(t *testing.T, d Dialogs) *Bridge {
 	if err := os.WriteFile(filepath.Join(magpieDir, "settings.json"), []byte(`{"port":18425}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := New(Options{DataDir: dir, Version: "0.3.4", Dialogs: d})
+	b, err := New(Options{DataDir: dir, Version: "0.3.5", Dialogs: d})
 	if err != nil {
 		t.Fatal(err)
 	}

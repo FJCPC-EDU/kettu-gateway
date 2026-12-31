@@ -156,15 +156,17 @@ function __kgCatalog(root) {
     if (!byKind.has(kind)) byKind.set(kind, [])
     byKind.get(kind).push({ p, cn: ids.get(p.id + '-cn') })
   }
+  const protocols = ['chat', 'responses', 'anthropic']
   const words = new WeakMap()
   function keywords(p) {
-    if (!words.has(p)) words.set(p, [p.name, p.id, hostOf(p.chat || p.responses || p.anthropic), p.note, p.note && t(p.note)].join('\n').toLowerCase())
+    if (!words.has(p)) words.set(p, [p.name, p.id, ...protocols.map(key => p[key] && hostOf(p[key])), p.note, p.note && t(p.note)].join('\n').toLowerCase())
     return words.get(p)
   }
-  function section(kind, make, terms) {
+  function section(kind, make, terms, required) {
     const all = byKind.get(kind)
     if (!all) return []
-    const rows = terms.length ? all.filter(({ p, cn }) =>
+    const rows = terms.length || required.length ? all.filter(({ p, cn }) =>
+      required.every(key => p[key] || cn?.[key]) &&
       terms.every(term => keywords(p).includes(term) || (cn && keywords(cn).includes(term)))) : all
     let part = sections.get(kind)
     if (!rows.length) {
@@ -293,9 +295,12 @@ function __kgCatalog(root) {
   return {
     groups(make, f) {
       const terms = f ? f.split(/\s+/) : []
+      const required = terms.filter(term => term.startsWith('proto:')).map(term => term.slice(6))
+      const text = terms.filter(term => !term.startsWith('proto:'))
+      if (required.some(key => !protocols.includes(key))) return []
       return groups.flatMap(([kind, title, hint]) => {
         const label = title.toLowerCase()
-        return section(kind, () => make(title, hint), terms.filter(term => !label.includes(term)))
+        return section(kind, () => make(title, hint), text.filter(term => !label.includes(term)), required)
       })
     },
     update() {

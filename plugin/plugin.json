@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kettu-gateway",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Local multi-provider AI model gateway and protocol router.",
   "license": "MIT",
   "author": {
