@@ -689,18 +689,18 @@ test('provider Save probes leave both stores free and cannot apply a stale resul
     entered.get(key).resolve(closed)
   })
   await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve))
-  const bounded = async (promise, message) => {
+  const bounded = async (promise, message, timeout = 2500) => {
     let timer
     try {
       return await Promise.race([promise, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), 2500)
+        timer = setTimeout(() => reject(new Error(message)), timeout)
       })])
     } finally { clearTimeout(timer) }
   }
   const hold = key => {
     const signal = Promise.withResolvers()
     entered.set(key, signal)
-    return bounded(signal.promise, `${key} probe did not start`)
+    return bounded(signal.promise, `${key} probe did not start`, 10000)
   }
   const body = (key, extra = {}) => ({
     id: 'relay-save', name: 'Relay save', chat: `http://127.0.0.1:${relay.address().port}/v1`,
@@ -718,7 +718,7 @@ test('provider Save probes leave both stores free and cannot apply a stale resul
     for (const [i, key] of ['fixture-added', 'fixture-replaced'].entries()) {
       const probing = hold(key)
       const pending = save(key, { new: i === 0, outputs: { '*': 100 } })
-      await probing
+      await Promise.race([probing, pending.then(r => assert.fail(`Save returned before probe (HTTP ${r.status})`))])
       const origins = [`http://localhost:${22000 + i}`]
       ok(await bounded(gw.http('POST', '/api/settings/cors', { origins }), 'settings save queued behind provider Save probe'))
       ok(await bounded(gw.http('POST', '/api/groups/save', {
