@@ -508,6 +508,8 @@ function renderSettings() {
   readerScrolls(200);`)
     change('function renderAdd() {', 'function renderAdd(opening) {\n  renderAdd.close?.(); renderAdd.close = null;')
     change('  drawTiles();\n  if (hadFocus', '  if (opening) catalog.open(drawTiles); else drawTiles();\n  if (hadFocus')
+    change('  addFloat(() => wholeHint(q, t("Find a provider")));',
+      '  q.title = t("Find a provider") + " · proto:chat / proto:responses / proto:anthropic";\n  addFloat(() => wholeHint(q, q.title));')
     change('q.oninput = () => { presetQuery = q.value; drawTiles(); };',
       '__kgSearch(q, () => { if (presetQuery !== q.value) { presetQuery = q.value; if (view === "providers") drawTiles(); else providersBehind = true; } });')
     change('  q.onkeydown = (e) => {\n    if (e.key !== "Escape") return;',

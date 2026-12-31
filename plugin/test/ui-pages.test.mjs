@@ -594,13 +594,13 @@ test('Add catalog: sponsor exclusion, unique groups, cross-group search, bounded
   const probes = [
     ['partner', 'partner', { new: true }], ['vendor', 'paid', { sponsored: true }],
     ['relay', 'kilo', { noKey: true }], ['local', 'local', { noKey: true }],
-    ['relay', 'relay'], ['vendor', 'vendor'], ['relay', 'openrouter'],
+    ['relay', 'relay', { responses: 'https://alternate.invalid/v1', anthropic: 'https://messages.invalid' }], ['vendor', 'vendor'], ['relay', 'openrouter'],
     ['relay', 'opencode-zen', { noKey: true }], ['relay', 'clinepass'], ['vendor', 'vendor'],
   ]
   for (const [kind, id, flags] of probes) {
     data.providers.presets.push({ kind, id, name: 'Probe ' + id, chat: 'https://probe.invalid', ...flags })
   }
-  data.providers.presets.push({ kind: 'vendor', name: '国内版专属', id: 'demo-1199-cn', chat: 'https://cn.invalid/v1' })
+  data.providers.presets.push({ kind: 'vendor', name: '国内版专属', id: 'demo-1199-cn', chat: 'https://cn.invalid/v1', responses: 'https://east.invalid' })
   const savedPresets = golden.providers.presets
   const savedListings = golden['plugins-listings']
   golden.providers.presets = data.providers.presets
@@ -659,7 +659,11 @@ test('Add catalog: sponsor exclusion, unique groups, cross-group search, bounded
   assert.equal(d.getElementById('addProvider').classList.contains('has-new'), false)
   for (const [query, expected] of [
     ['免费　 OPENrouter', 'Probe openrouter'],
+    ['probe PROTO:responses proto:anthropic', 'Probe relay'],
     ['probe Official', 'Probe vendor'],
+    ['alternate.invalid', 'Probe relay'],
+    ['demo-1199 proto:responses', '中文模型供应商 1199'],
+    ['messages.invalid proto:chat', 'Probe relay'],
     ['demo-1199 国内版专属', '中文模型供应商 1199'],
   ]) {
     input(query)

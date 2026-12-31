@@ -15,7 +15,7 @@ let reqCounter = 0
 function makeGatewayState(overrides = {}) {
   return {
     running: true,
-    version: '0.3.4',
+    version: '0.3.5',
     startedAt: 1766500000000,
     port: 18425,
     baseUrl: 'http://127.0.0.1:18425',
@@ -186,8 +186,8 @@ test('plugin package carries the MIT license and third-party notices', () => {
 test('manifest, version and bundle meet Kettu plugin constraints', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'))
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-  assert.equal(manifest.version, '0.3.4')
-  assert.equal(pkg.version, '0.3.4')
+  assert.equal(manifest.version, '0.3.5')
+  assert.equal(pkg.version, '0.3.5')
   const ext = manifest.extensions['sh.kettu']
   assert.equal(ext.format, 1)
   assert.equal(ext.api, 1)
@@ -1729,7 +1729,7 @@ test('declarative views, actions, status.set and ui.setBadge keep working', asyn
   const pageData = await harness.hook('view.data', { view: 'status', params: {}, locale: 'zh-CN' })
   assert.equal(pageData.title, 'Kettu 网关')
   assert.ok(pageData.fields.some((f) => f.value === 'http://127.0.0.1:18425'))
-  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.4'))
+  assert.ok(pageData.fields.some((f) => f.label === '网关版本' && f.value === '0.3.5'))
   assert.equal(pageData.actions, undefined)
 
   const fallbackData = await harness.hook('view.data', { view: 'status-fallback', params: {}, locale: 'en' })
