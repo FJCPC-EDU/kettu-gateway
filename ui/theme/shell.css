@@ -1083,5 +1083,5 @@ body.window.kg-port #view-plugins { --pm-stick: 0px; scroll-padding-bottom: 16px
 #kgRegistration select { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
 /* Protocol controls wrap inside both the inline chooser and the Add dialog. */
 .kg-catalog-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
-.kg-catalog-filters .on { background: var(--accent); color: var(--accent-fg); }
+.kg-port .kg-catalog-filters .on { background: var(--accent); color: var(--accent-fg); }
 .kg-catalog-filters [role="status"] { margin-inline-start: auto; font-size: 12px; }

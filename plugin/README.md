@@ -8,7 +8,7 @@
 把多模型供应商登录、路由组编排与局域网 `/v1` 共享网关带进 Kettu。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.5-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.5">
+  <img src="https://img.shields.io/badge/version-0.3.6-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.6">
   <img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License">
   <img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin">
 </p>

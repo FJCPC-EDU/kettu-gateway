@@ -307,7 +307,7 @@ function __kgCatalog(root) {
         q.dispatchEvent(new Event('input', { bubbles: true }))
       }
       for (const [key, label] of [['chat', 'OpenAI Chat'], ['responses', 'Responses'], ['anthropic', 'Anthropic']]) {
-        const b = el('button', 'btn sm', label)
+        const b = el('button', 'text action', label)
         b.type = 'button'
         b.dataset.protocol = key
         b.onclick = () => {
@@ -323,7 +323,7 @@ function __kgCatalog(root) {
       count.setAttribute('role', 'status')
       count.setAttribute('aria-live', 'polite')
       count.setAttribute('aria-atomic', 'true')
-      const reset = el('button', 'btn sm', t('Reset filters'))
+      const reset = el('button', 'text action', t('Reset filters'))
       reset.type = 'button'
       reset.onclick = () => { search(''); q.focus() }
       bar.append(count, reset)

@@ -659,6 +659,7 @@ test('Add catalog: sponsor exclusion, unique groups, cross-group search, bounded
   assert.equal(d.getElementById('addProvider').classList.contains('has-new'), false)
   const filters = d.querySelector('.kg-catalog-filters')
   const responses = filters.querySelector('[data-protocol=responses]')
+  assert.ok(responses.matches('button.text.action'), 'use the shared styled control')
   const anthropic = filters.querySelector('[data-protocol=anthropic]')
   const resultCount = filters.querySelector('[role=status]')
   const reset = filters.querySelector('button:last-child')
