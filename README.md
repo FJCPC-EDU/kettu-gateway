@@ -4,12 +4,12 @@
 
 # Kettu 网关（kettu-gateway）
 
-[更新日志](./CHANGELOG.md) · 添加供应商时可以输入「免费 OpenRouter」或「Official OpenAI」，用空格组合分组、名称和域名。输入「proto:responses 官方」可筛选标有 Responses 接口的官方预设。支持 proto:chat、proto:responses 和 proto:anthropic，多个条件需同时满足。筛选依据为预设地址，无需联网检测。
+[更新日志](./CHANGELOG.md) · 添加供应商时可点击 **OpenAI Chat / Responses / Anthropic** 快捷按钮，组合筛选协议；也可输入「免费 OpenRouter」或「proto:responses 官方」组合搜索。面板显示匹配的 API 预设数量，支持一键重置。多个条件需同时满足；筛选依据为预设地址，无需联网检测。[使用说明](./docs/provider-filters-036.md)
 
 <p><b>把多模型供应商登录、路由组编排与局域网 <code>/v1</code> 共享网关带进 Kettu，做 Kettu 的 Magpie。</b></p>
 
 <p>
-  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.5-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.5"></a>
+  <a href="https://github.com/FJCPC-EDU/kettu-gateway"><img src="https://img.shields.io/badge/version-0.3.6-ff7b29?style=flat-square&labelColor=27272a" alt="version 0.3.6"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-52525b?style=flat-square&labelColor=27272a" alt="MIT License"></a>
   <a href="./plugin/plugin.json"><img src="https://img.shields.io/badge/Kettu-Tier%203%20native%20%2B%20Tier%202%20plugin-52525b?style=flat-square&labelColor=27272a" alt="Kettu Tier 3 native + Tier 2 plugin"></a>
   <a href="#安装与快速开始"><img src="https://img.shields.io/badge/platform-Windows%20x64-52525b?style=flat-square&labelColor=27272a" alt="Windows x64"></a>

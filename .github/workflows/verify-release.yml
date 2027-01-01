@@ -1,0 +1,87 @@
+name: Regression and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GOTOOLCHAIN: go1.27.5
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - run: npm ci --prefix plugin
+      - name: Rebuild and check generated files
+        shell: pwsh
+        run: |
+          node scripts/ui-port.mjs upstream/magpie
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/build.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content plugin/plugin.json | ConvertFrom-Json).version
+          $actual = & ./plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe --version
+          if ($actual -ne $version) { throw 'Native binary version mismatch' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag version mismatch' }
+      - name: Plugin and live gateway regression
+        run: node --test plugin/test/*.test.mjs
+      - name: Go tests and static checks
+        shell: pwsh
+        run: |
+          $overlay = node scripts/provider-transaction-overlay.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location gateway
+          go test "-overlay=$overlay" -tags nogui -count=1 ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go vet "-overlay=$overlay" -tags nogui ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (gofmt -l .) { throw 'Go formatting differs' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-win32-x64
+          path: plugin/sh.kettu/bin/kettu-gateway-win32-x64.exe
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: gateway-win32-x64
+          path: release
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/kettu-gateway-win32-x64.exe
+      - name: Publish with Chinese release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME release/kettu-gateway-win32-x64.exe --verify-tag --title "Kettu Gateway $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file docs/release-notes.md

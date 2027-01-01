@@ -15,6 +15,10 @@ function __kgStrings() {
     if (en !== key) copy(key, en, I18N.zh[key].replace(product, 'Kettu 网关'))
   }
   Object.assign(I18N.zh, {
+    'Filter API presets by protocol': '按协议筛选 API 预设',
+    'Select multiple protocols to require all of them.': '可多选；仅显示同时支持所选协议的 API 预设。',
+    'API presets: {n}': 'API 预设：{n}',
+    'Reset filters': '重置筛选',
     'Kettu provider': 'Kettu 模型服务商',
     'Sync to Kettu': '同步注册到 Kettu',
     'Kettu provider synced': '已同步 Kettu 模型服务商',
