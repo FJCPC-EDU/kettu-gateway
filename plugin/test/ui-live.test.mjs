@@ -23,6 +23,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+const pluginVersion = JSON.parse(fs.readFileSync(path.resolve(here, '../plugin.json'), 'utf8')).version
 const exe = process.platform === 'win32' ? path.resolve(here, '../sh.kettu/bin/kettu-gateway-win32-x64.exe') : ''
 const skip = !exe || !fs.existsSync(exe) ? 'native gateway binary not built (run node scripts/build.mjs)' : false
 const loopbackOnly = process.env.KETTU_TEST_LOOPBACK_ONLY === '1' ? 'isolation: real LAN and tunneling disabled' : false
@@ -537,7 +538,7 @@ test('real gateway: masking, providers, groups, live redaction, exports, setting
       assert.ok((await gw.rpc('bridge.readFile', { path: file })).text === text)
       fs.writeFileSync(file, text.repeat(40000))
       await assert.rejects(gw.rpc('bridge.readFile', { path: file }, 5000), /1 MB/)
-      assert.equal((await gw.rpc('bridge.capabilities')).version, '0.3.5')
+      assert.equal((await gw.rpc('bridge.capabilities')).version, pluginVersion)
       assert.ok(!gw.stderr().includes(marker), 'file contents reached the gateway log')
     })
 

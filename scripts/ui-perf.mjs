@@ -145,7 +145,7 @@ async function run() {
     const ready = {
       routing: '#rt .rt-stage', groups: '#view-groups .rt-group',
       gateway: '#kgGatewaySettings #lanList .row', usage: '#stats .kpi:not(.loading-kpi)',
-      masking: '#view-masking .msk-row', plugins: '#builtinList .feat-row',
+      masking: '#view-masking .msk-row', plugins: '#builtinList .feat-row, #view-plugins .pm-card:not(.ghost)',
       providers: '#view-providers .row.provider', add: '#addSheet [data-pick="中文模型供应商 0"]',
       discover: '#view-plugins .pm-card:not(.ghost)',
     }

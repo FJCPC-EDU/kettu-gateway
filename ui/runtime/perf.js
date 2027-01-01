@@ -157,6 +157,7 @@ function __kgCatalog(root) {
     byKind.get(kind).push({ p, cn: ids.get(p.id + '-cn') })
   }
   const protocols = ['chat', 'responses', 'anthropic']
+  let matched = 0, syncFilters
   const words = new WeakMap()
   function keywords(p) {
     if (!words.has(p)) words.set(p, [p.name, p.id, ...protocols.map(key => p[key] && hostOf(p[key])), p.note, p.note && t(p.note)].join('\n').toLowerCase())
@@ -168,6 +169,7 @@ function __kgCatalog(root) {
     const rows = terms.length || required.length ? all.filter(({ p, cn }) =>
       required.every(key => p[key] || cn?.[key]) &&
       terms.every(term => keywords(p).includes(term) || (cn && keywords(cn).includes(term)))) : all
+    matched += rows.length
     let part = sections.get(kind)
     if (!rows.length) {
       sections.delete(kind)
@@ -293,7 +295,52 @@ function __kgCatalog(root) {
   ro.observe(root)
   page.addEventListener('scroll', schedule, { passive: true })
   return {
+    controls(q) {
+      const bar = el('div', 'kg-catalog-filters')
+      bar.setAttribute('role', 'group')
+      bar.setAttribute('aria-label', t('Filter API presets by protocol'))
+      bar.title = t('Select multiple protocols to require all of them.')
+      const buttons = new Map()
+      const terms = () => q.value.trim().split(/\s+/).filter(Boolean)
+      function search(value) {
+        q.value = value
+        q.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      for (const [key, label] of [['chat', 'OpenAI Chat'], ['responses', 'Responses'], ['anthropic', 'Anthropic']]) {
+        const b = el('button', 'btn sm', label)
+        b.type = 'button'
+        b.dataset.protocol = key
+        b.onclick = () => {
+          const token = 'proto:' + key, parts = terms()
+          search(parts.some(p => p.toLowerCase() === token)
+            ? parts.filter(p => p.toLowerCase() !== token).join(' ')
+            : [...parts, token].join(' '))
+        }
+        buttons.set(key, b)
+        bar.append(b)
+      }
+      const count = el('span', 'muted')
+      count.setAttribute('role', 'status')
+      count.setAttribute('aria-live', 'polite')
+      count.setAttribute('aria-atomic', 'true')
+      const reset = el('button', 'btn sm', t('Reset filters'))
+      reset.type = 'button'
+      reset.onclick = () => { search(''); q.focus() }
+      bar.append(count, reset)
+      root.before(bar)
+      syncFilters = () => {
+        const active = new Set(terms().map(p => p.toLowerCase()))
+        for (const [key, b] of buttons) {
+          const pressed = active.has('proto:' + key)
+          b.setAttribute('aria-pressed', String(pressed))
+          b.classList.toggle('on', pressed)
+        }
+        count.textContent = t('API presets: {n}', { n: matched })
+        reset.disabled = !q.value.trim()
+      }
+    },
     groups(make, f) {
+      matched = 0
       const terms = f ? f.split(/\s+/) : []
       const required = terms.filter(term => term.startsWith('proto:')).map(term => term.slice(6))
       const text = terms.filter(term => !term.startsWith('proto:'))
@@ -307,6 +354,7 @@ function __kgCatalog(root) {
       cancelOpen?.()
       cancelOpen = null
       update(true)
+      syncFilters?.()
     },
     open(draw) {
       if (ids.size <= windowAbove) return draw()

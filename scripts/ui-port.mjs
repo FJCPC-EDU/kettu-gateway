@@ -507,7 +507,7 @@ function renderSettings() {
   } else reEdit(null);
   readerScrolls(200);`)
     change('function renderAdd() {', 'function renderAdd(opening) {\n  renderAdd.close?.(); renderAdd.close = null;')
-    change('  drawTiles();\n  if (hadFocus', '  if (opening) catalog.open(drawTiles); else drawTiles();\n  if (hadFocus')
+    change('  drawTiles();\n  if (hadFocus', '  catalog.controls(q);\n  if (opening) catalog.open(drawTiles); else drawTiles();\n  if (hadFocus')
     change('  addFloat(() => wholeHint(q, t("Find a provider")));',
       '  q.title = t("Find a provider") + " · proto:chat / proto:responses / proto:anthropic";\n  addFloat(() => wholeHint(q, q.title));')
     change('q.oninput = () => { presetQuery = q.value; drawTiles(); };',
